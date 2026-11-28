@@ -86,9 +86,10 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
   bytes anywhere still return the descriptor, honestly.
   **An unauthenticatable blob is not a server error (2026-11-28).** If the
   stored envelope fails AES-GCM authentication (lost/rotated storage key,
-  damaged bytes), `GET /api/objects/:id` answers the same honest 404 as missing
-  bytes instead of a 500 with a stack trace. The row and the blob are kept; the
-  client falls through to the verified content-addressed/swarm ladder.
+  damaged bytes), `GET /api/objects/:id` returns the same `p2p` descriptor as a
+  register-only row instead of a 500 with a stack trace. The descriptor carries
+  the row's `content_hash`, so the client finds real bytes in its own vault or
+  on the swarm. The row and the blob are kept; nothing is deleted or rewritten.
 - A row is never dropped for missing bytes (1.6.8): the tile shows "No preview"
   while the post keeps its author, caption and counts. Hiding the row would
   erase a real post just because this device does not hold its media.

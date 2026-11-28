@@ -62,7 +62,7 @@ describe('Objects blobless rows survive reads', () => {
     expect((await res.json()).error).toBe('Object not found')
   })
 
-  it('an unauthenticatable blob 404s like missing bytes and keeps the row', async () => {
+  it('an unauthenticatable blob returns a p2p descriptor and keeps the row', async () => {
     const owner = createTestIdentity()
     await env.DB.prepare('INSERT INTO Users (id, public_key, display_name) VALUES (?, ?, ?)').bind(owner.orbitId, owner.publicKeyHex, 'Owner').run().catch(() => {})
     const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(64).fill(0x41)])
@@ -79,8 +79,10 @@ describe('Objects blobless rows survive reads', () => {
     await env.BUCKET.put(`objects/${id}`, new Uint8Array(96).fill(0x7f))
     const path = `/api/objects/${id}`
     const res = await app.request(path, { method: 'GET', headers: signRequestHeaders(owner, 'GET', path) }, env)
-    expect(res.status).toBe(404)
-    expect((await res.json()).error).toBe('Object bytes unavailable')
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.type).toBe('p2p')
+    expect(body.id).toBe(id)
     expect(await rowExists(id)).toBeTruthy()
   })
 

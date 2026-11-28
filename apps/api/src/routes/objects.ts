@@ -727,6 +727,22 @@ objects.get('/:id', async (c, next) => {
     })
   }
 
+  // One descriptor for every case where THIS node cannot serve the bytes:
+  // a register-only row, or a blob we cannot authenticate. The client uses the
+  // content_hash to find the bytes in its own vault/store or on the swarm.
+  const p2pDescriptor = () => c.json({
+    type: 'p2p',
+    id: row.id,
+    content_url: row.content_url,
+    content_hash: row.content_hash,
+    mime_type: row.mime_type,
+    size_bytes: row.size_bytes,
+    created_at: row.created_at,
+  }, 200, {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Credentials': 'true',
+  })
+
   // Zero-media (register-only) rows: bytes live on the P2P swarm, never on the
   // server. Return a descriptor the client resolves from its local store /
   // swarm peers. NEVER fall through to BUCKET purge — there is no blob to
@@ -743,18 +759,7 @@ objects.get('/:id', async (c, next) => {
     if (localBytes?.body) {
       try { await localBytes.body.cancel() } catch { /* already closed */ }
     }
-    if (!localBytes) return c.json({
-      type: 'p2p',
-      id: row.id,
-      content_url: row.content_url,
-      content_hash: row.content_hash,
-      mime_type: row.mime_type,
-      size_bytes: row.size_bytes,
-      created_at: row.created_at,
-    }, 200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Credentials': 'true',
-    })
+    if (!localBytes) return p2pDescriptor()
   }
 
   // Encrypted-at-rest uploads store mime_type='application/octet-stream', so
@@ -881,12 +886,11 @@ objects.get('/:id', async (c, next) => {
     plaintext = decryptBlob(encryptedData)
   } catch {
     // Bytes that cannot be authenticated are UNUSABLE, not a server error.
-    // Answer like missing bytes so the client falls through to the verified
-    // content-addressed/swarm ladder instead of retrying a doomed signed GET
-    // every minute. Never delete or overwrite the row: the storage key may be
-    // restored later, and the bytes may still matter to their owner.
+    // Return the same descriptor as a register-only row so the client's
+    // content-hash ladder can find real bytes in its vault or on the swarm.
+    // Never delete or overwrite the row or the blob: the key may be restored.
     console.warn(`[objects] unreadable blob for row ${id} (row kept)`)
-    return c.json({ error: 'Object bytes unavailable' }, 404)
+    return p2pDescriptor()
   }
 
   const headers = new Headers()
