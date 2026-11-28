@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from 'react';
 import { playPress } from '../../utils/sounds';
+import { useObjectImage } from '../../hooks/useObjectImage';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import { resolveMediaUrl } from '../../utils/media';
 import { contentHashFromRef } from '../../utils/contentAddressedMedia';
@@ -47,9 +48,55 @@ import { groupMessagesByDay } from '../../utils/chatDays';
 import { searchThread } from '../../utils/dmSearch';
 import { UNKNOWN_NAME } from '../../utils/displayName';
 import { Button, Checkbox, FeedbackState, Input, Textarea } from '../../ui/kit';
-import { BUTTON_FEEDBACK, CHAT, classes, COLOR, FEEDBACK, FIELD, ICON, STATUS } from '../../ui/tokens';
+import { BUTTON_FEEDBACK, CHAT, CHROME, classes, COLOR, FEEDBACK, FIELD, ICON, STATUS } from '../../ui/tokens';
 
 import { logger } from '../../utils/logger'
+import { GameCard } from '../cards/GameCard';
+import { SendCardModal } from '../cards/SendCardModal';
+import { useMediaPicker } from '../media/MediaPickerModal';
+import { selectionToFile } from '../media/picker';
+import { registerLocalObject } from '../../utils/p2pSwarm';
+import { EmojiReaction } from '../ui/EmojiReaction';
+import {
+  cardShareFromCanonical, encodeCardToken, parseCardText, type CardShare,
+} from '../../utils/cardChat';
+import { isClickerCard, type CanonicalCard } from '../../utils/cardCollection';
+import {
+  EMOTE_MAX_BYTES, emoteCode, hashEmoteBytes, loadEmotes, normaliseEmoteKey,
+  saveEmote, validateEmoteBlob, type CustomEmote,
+} from '../../utils/customEmotes';
+import {
+  challengerOf, commit, encodeCommitToken, encodeRevealToken, matchIdFor,
+  parseDuelToken, randomSeed, verify, winner,
+} from '../../utils/duelSeed';
+import type { DmEmoteRef } from '../../utils/mail-dm';
+
+/**
+ * A wager lives only in this session's DM surface — no node, no reward ledger.
+ * shortcut: session-only, no replay after reload; upgrade only if a real
+ * local pts/shards chat action is added by the game store owner.
+ */
+interface Wager {
+  matchId: string
+  seed: string
+  commitment: string
+  share: CardShare
+  peerId: string
+  /** A = the lexicographically smaller orbit id, shared by both sides. */
+  role: 'A' | 'B'
+  peerCommitment?: string
+  peerSeed?: string
+}
+
+/** One reaction glyph: bytes from the local object store, or the short code. */
+function EmoteGlyph({ code, hash, identity }: { code: string; hash?: string; identity: OrbitIdentity | null }) {
+  const img = useObjectImage(hash || null, identity);
+  if (hash && img.url) {
+    return <img src={img.url} alt={code} title={code} className="w-5 h-5 rounded object-cover border border-edge" />;
+  }
+  return <span className="text-2xs font-semibold">{code}</span>;
+}
+
 export interface PeerInfo {
   orbitId: string;
   name?: string;
@@ -159,6 +206,7 @@ export function GMatchDMs({
   onLoadHistory,
   users = NO_USERS,
   roster,
+  cards,
 }: {
   identity: OrbitIdentity | null;
   chatMessages?: ChatMessage[];
@@ -181,7 +229,7 @@ export function GMatchDMs({
   onLeaveRoom?: (roomId: string) => void;
   getRoomMessages?: (roomId: string) => ChatMessage[];
   onSendMessage?: (text: string, channel?: string, attachment?: { id: string; url: string; isVideo?: boolean }) => void;
-  onSendPm?: (peerId: string, text: string, replyToId?: string, attachment?: { id: string; url: string; isVideo?: boolean }) => void;
+  onSendPm?: (peerId: string, text: string, replyToId?: string, attachment?: { id: string; url: string; isVideo?: boolean }, card?: CardShare) => void;
   /**
    * Open the attachment modal, optionally pre-seeded from a paste: `files` for
    * a copied image, `url` for a pasted image link. Pre-seeding (rather than
@@ -206,7 +254,7 @@ export function GMatchDMs({
    *  the UI can say the correction stayed local instead of implying delivery. */
   onEditMessage?: (peerId: string, messageId: string, text: string) => Promise<boolean>;
   /** Toggle one emoji reaction on a message. */
-  onReactMessage?: (peerId: string, messageId: string, emoji: string, on: boolean) => void;
+  onReactMessage?: (peerId: string, messageId: string, emoji: string, on: boolean, em?: DmEmoteRef) => void;
   /** Sealed delete for everyone. False => local delete happened, peer not told. */
   onDeleteForEveryone?: (peerId: string, messageId: string) => Promise<boolean>;
   /** Game invite from the directory. Server-authoritative; disabled (with a
@@ -244,6 +292,8 @@ export function GMatchDMs({
   /** THE one online roster. Forwarded to the player list so its header count
    *  cannot disagree with the CommandIsland chip. */
   roster?: PeerRoster;
+  /** Owned cards for sharing/staking; fetched once from /api/cards when absent. */
+  cards?: CanonicalCard[];
 }) {
   const [inputText, setInputText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -294,6 +344,45 @@ export function GMatchDMs({
   const [deleteThreadPeerId, setDeleteThreadPeerId] = useState<string | null>(null);
   const [hasMoreHistory, setHasMoreHistory] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // ── Card share + wager + custom emotes (all local / sealed-lane only) ──
+  const [cardLibrary, setCardLibrary] = useState<CanonicalCard[] | null>(null);
+  const [cardPanel, setCardPanel] = useState<'share' | 'stake' | null>(null);
+  const [stakeMatchId, setStakeMatchId] = useState<string | null>(null);
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [emotes, setEmotes] = useState<Record<string, CustomEmote>>({});
+  const [emotePanel, setEmotePanel] = useState(false);
+  const [emoteKeyDraft, setEmoteKeyDraft] = useState('');
+  const [wager, setWager] = useState<Wager | null>(null);
+  const [wagerOpen, setWagerOpen] = useState(false);
+  const [dismissedMatch, setDismissedMatch] = useState<string | null>(null);
+  const revealSentRef = useRef<string | null>(null);
+  const emotePicker = useMediaPicker({ sources: ['upload'], accept: ['image'], title: 'Add emote' });
+
+  useEffect(() => { setEmotes(loadEmotes(identity?.orbitId ?? null)); }, [identity?.orbitId]);
+
+  // A wager belongs to one conversation: switching peers drops the stake panel
+  // instead of showing the previous peer's match in the new chat.
+  useEffect(() => {
+    setWager(null);
+    setWagerOpen(false);
+  }, [activePmPeer?.orbitId]);
+
+  const loadCards = useCallback(async (): Promise<CanonicalCard[]> => {
+    if (cards) return cards;
+    if (cardLibrary) return cardLibrary;
+    if (!identity) return [];
+    try {
+      const res = await orbitFetch('/api/cards', {}, identity);
+      const data = await res.json().catch(() => ({}));
+      const list: CanonicalCard[] = Array.isArray(data?.cards) ? data.cards : [];
+      setCardLibrary(list);
+      return list;
+    } catch { return []; }
+  }, [cards, cardLibrary, identity]);
+  const ownedCards = (cards ?? cardLibrary ?? []).filter(
+    (c) => !identity?.orbitId || c.ownerId === identity.orbitId,
+  );
 
   // The chat main page defaults to the public lobby when nothing is selected.
   const openTarget: OpenTarget = listMode
@@ -390,6 +479,64 @@ export function GMatchDMs({
     setPasteNotice(msg);
     window.setTimeout(() => setPasteNotice((cur) => (cur === msg ? null : cur)), 2600);
   }, []);
+
+  /** The ONE card action: a display-only share, never a transfer. */
+  const shareCard = useCallback(async (card: CanonicalCard) => {
+    const share = cardShareFromCanonical(card);
+    if (!share) return;
+    const token = encodeCardToken(share);
+    if (isQueueGroup) onSendMessage?.(token, 'card_queue');
+    else if (activePmPeer && openTarget === 'peer') {
+      onSendPm?.(activePmPeer.orbitId, token, undefined, undefined, share);
+    }
+    setCardPanel(null);
+    setStakeMatchId(null);
+  }, [isQueueGroup, onSendMessage, activePmPeer, openTarget, onSendPm]);
+
+  /** Start (or accept) a wager. Seeds/commitments travel in sealed DM text. */
+  const beginWager = useCallback(async (card: CanonicalCard, adoptMatchId?: string) => {
+    const share = cardShareFromCanonical(card);
+    if (!share || !activePmPeer || openTarget !== 'peer' || !identity) return;
+    const peerId = activePmPeer.orbitId;
+    const matchId = adoptMatchId || matchIdFor(identity.orbitId, peerId);
+    const role = challengerOf(matchId) === identity.orbitId ? 'A' : 'B';
+    const seed = randomSeed();
+    const commitment = commit(seed, matchId);
+    if (!commitment) return;
+    setWager({ matchId, seed, commitment, share, peerId, role });
+    setCardPanel(null);
+    setStakeMatchId(null);
+    setWagerOpen(true);
+    revealSentRef.current = null;
+    const token = encodeCardToken(share);
+    onSendPm?.(peerId, `${token} ${encodeCommitToken(matchId, commitment)}`, undefined, undefined, share);
+  }, [activePmPeer, openTarget, identity, onSendPm]);
+
+  const addEmote = useCallback(async () => {
+    const key = normaliseEmoteKey(emoteKeyDraft);
+    if (!key) { showPasteNotice('Use 1–12 letters, numbers or underscores.'); return; }
+    const sel = await emotePicker.open();
+    if (!sel) return;
+    const file = await selectionToFile(sel, 'emote', { maxBytes: EMOTE_MAX_BYTES });
+    if (!file) { showPasteNotice('That image could not be read from this device.'); return; }
+    const reason = validateEmoteBlob(file);
+    if (reason) { showPasteNotice(reason); return; }
+    const hash = hashEmoteBytes(new Uint8Array(await file.arrayBuffer()));
+    const next = saveEmote(identity?.orbitId ?? null, { key, hash, bytes: file.size });
+    if (!next) { showPasteNotice('That emote already exists.'); return; }
+    // Seed the bytes under their own hash in the existing durable local store.
+    registerLocalObject(hash, file, { ownerId: identity?.orbitId, isChat: true });
+    setEmotes(next);
+    setEmotePanel(false);
+    setEmoteKeyDraft('');
+    showPasteNotice(`${emoteCode(key)} added.`);
+  }, [emoteKeyDraft, emotePicker, identity, showPasteNotice]);
+
+  const reactOn = useCallback((msg: ChatMessage, code: string, on: boolean) => {
+    const hash = msg.reactionEmotes?.[code] || emotes[code]?.hash;
+    const key = normaliseEmoteKey(code);
+    onReactMessage?.(activePmPeer?.orbitId || '', msg.id, code, on, hash && key ? { k: key, h: hash } : undefined);
+  }, [activePmPeer?.orbitId, emotes, onReactMessage]);
 
   /**
    * Paste into the composer.
@@ -619,6 +766,39 @@ export function GMatchDMs({
       ? queueMessages
       : pmMessages;
   const displayedMessages: ChatMessage[] = rawDisplayedMessages;
+
+  // Duel tokens are protocol text, not prose: strip them from bubbles and read
+  // only tokens that arrived from the peer (never echo our own commitment).
+  const stripDuelTokens = (text: string) => (text || '').split(/\s+/).filter((p) => !parseDuelToken(p)).join(' ').trim();
+  const inboundTokens = useMemo(() => displayedMessages
+    .filter((m) => m.senderId !== identity?.orbitId)
+    .flatMap((m) => (m.text || '').split(/\s+/)
+      .map((p) => parseDuelToken(p))
+      .filter((t): t is NonNullable<ReturnType<typeof parseDuelToken>> => !!t)),
+  [displayedMessages, identity?.orbitId]);
+  const incomingCommit = !wager && openTarget === 'peer'
+    ? inboundTokens.find((t) => t.kind === 'commit' && t.matchId !== dismissedMatch)
+    : null;
+
+  useEffect(() => {
+    if (!wager) return;
+    const peerCommit = inboundTokens.find((t) => t.kind === 'commit' && t.matchId === wager.matchId && t.value !== wager.commitment);
+    const peerReveal = inboundTokens.find((t) => t.kind === 'reveal' && t.matchId === wager.matchId && t.value !== wager.seed);
+    if (!peerCommit || !peerReveal) return;
+    setWager((prev) => prev ? { ...prev, peerCommitment: peerCommit.value, peerSeed: peerReveal.value } : prev);
+    if (revealSentRef.current !== wager.matchId) {
+      revealSentRef.current = wager.matchId;
+      onSendPm?.(wager.peerId, encodeRevealToken(wager.matchId, wager.seed));
+    }
+  }, [wager, inboundTokens, onSendPm]);
+
+  const wagerResult = useMemo(() => {
+    if (!wager?.peerSeed || !wager.peerCommitment) return null;
+    if (!verify(wager.peerSeed, wager.matchId, wager.peerCommitment)) return 'invalid';
+    const seedA = wager.role === 'A' ? wager.seed : wager.peerSeed;
+    const seedB = wager.role === 'A' ? wager.peerSeed : wager.seed;
+    return winner(seedA, seedB, wager.matchId);
+  }, [wager]);
 
   /** Local-only search over the open conversation (bytes already on device). */
   const conversationHits = useMemo(() => {
@@ -1354,6 +1534,9 @@ export function GMatchDMs({
                         {block.map((msg) => {
                           const replyTarget = findMessage(msg.replyToId);
                           const isLast = msg.id === block[block.length - 1].id;
+                          const inline = parseCardText(msg.text || '');
+                          const sharedCard = msg.card ?? inline.card;
+                          const visibleText = stripDuelTokens(inline.text);
                           // ONE compact action menu for every message, opened by
                           // click OR right-click at the cursor. It is the only
                           // action surface: the old inline button row and the
@@ -1369,16 +1552,6 @@ export function GMatchDMs({
                             label: 'Reply', icon: <Reply className="w-3.5 h-3.5" />,
                             onSelect: () => setReplyingTo(msg),
                           });
-                          if (openTarget === 'peer' && !msg.deletedAt) {
-                            ['🔥', '💦', '😈', '❤️'].forEach((emoji) => {
-                              const mine = !!identity && (msg.reactions?.[emoji] || []).includes(identity.orbitId);
-                              ctxItems.push({
-                                label: mine ? `Remove ${emoji}` : `React ${emoji}`,
-                                icon: <span className="w-3.5 text-center leading-none">{emoji}</span>,
-                                onSelect: () => onReactMessage?.(activePmPeer?.orbitId || '', msg.id, emoji, !mine),
-                              });
-                            });
-                          }
                           if (msg.attachmentUrl && !msg.attachmentMime?.startsWith('video/')) ctxItems.push({
                             label: 'Copy image', icon: <Copy className="w-3.5 h-3.5" />,
                             disabled: copyingImage === msg.id,
@@ -1446,6 +1619,26 @@ export function GMatchDMs({
                                   <span>Message deleted</span>
                                 ) : (
                                 <>
+                                {sharedCard && (
+                                  <div className="w-32 sm:w-40 mb-1.5" onClick={(e) => e.stopPropagation()}>
+                                    <GameCard
+                                      objectId={sharedCard.mediaId || null}
+                                      identity={identity}
+                                      width={160}
+                                      height={220}
+                                      name={sharedCard.name}
+                                      value={sharedCard.value}
+                                      interactive={false}
+                                      clicker={isClickerCard({ tags: sharedCard.tags })}
+                                      footerExtra={
+                                        <span className="text-2xs leading-tight">
+                                          {sharedCard.tags.length > 0 && <span className="block truncate">{sharedCard.tags.join(' · ')}</span>}
+                                          {sharedCard.description && <span className="block truncate">{sharedCard.description}</span>}
+                                        </span>
+                                      }
+                                    />
+                                  </div>
+                                )}
                                 {msg.attachmentUrl && (
                                   <button
                                     type="button"
@@ -1484,7 +1677,7 @@ export function GMatchDMs({
                                     <Button variant="secondary" size="sm" onClick={() => setEditingMessage(null)} className="text-2xs">Cancel</Button>
                                   </div>
                                 ) : (
-                                  <Linkify text={msg.text} />
+                                  <Linkify text={visibleText} />
                                 )}
                                 </>
                                 )}
@@ -1543,20 +1736,32 @@ export function GMatchDMs({
                                 <div className={`mt-1 flex flex-wrap gap-1 ${isOwn ? 'justify-end' : 'justify-start'}`}>
                                   {Object.entries(msg.reactions).map(([emoji, actors]) => {
                                     const mine = !!identity && actors.includes(identity.orbitId);
+                                    const hash = msg.reactionEmotes?.[emoji] || emotes[emoji]?.hash;
                                     return (
                                       <Button
                                         key={emoji}
                                         variant={mine ? 'secondary' : 'ghost'}
                                         size="sm"
-                                        onClick={() => onReactMessage?.(activePmPeer?.orbitId || '', msg.id, emoji, !mine)}
+                                        onClick={() => reactOn(msg, emoji, !mine)}
                                         title={`${actors.length} reaction${actors.length === 1 ? '' : 's'}`}
                                         aria-pressed={mine}
                                       className="px-1.5 py-0.5 rounded-full text-2xs"
                                         >
-                                      {emoji} {actors.length}
+                                      {hash ? <EmoteGlyph code={emoji} hash={hash} identity={identity} /> : <span>{emoji}</span>} {actors.length}
 </Button>
                                     );
                                   })}
+                                </div>
+                              )}
+                              {openTarget === 'peer' && !msg.deletedAt && isLast && activePmPeer && (
+                                <div className="mt-1" onClick={(e) => e.stopPropagation()}>
+                                  <EmojiReaction
+                                    size="sm"
+                                    customEmotes={Object.values(emotes).map((e) => ({ code: e.code, hash: e.hash }))}
+                                    renderCustom={(code, hash) => <EmoteGlyph code={code} hash={hash} identity={identity} />}
+                                    onAddCustom={() => setEmotePanel(true)}
+                                    onReact={(name) => reactOn(msg, name, !(msg.reactions?.[name] || []).includes(identity?.orbitId || ''))}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -1617,6 +1822,89 @@ export function GMatchDMs({
               />
             )}
 
+            {cardPanel && (
+              <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-2xs font-semibold uppercase tracking-wider text-retro-muted">
+                    {cardPanel === 'stake' ? 'Choose your stake' : 'Share a card — display only'}
+                  </span>
+                  <Button variant="ghost" size="sm" aria-label="Close card picker" onClick={() => { setCardPanel(null); setStakeMatchId(null); }}><X className="w-3 h-3" /></Button>
+                </div>
+                <div className="max-h-40 overflow-y-auto overscroll-contain styled-scrollbar space-y-1">
+                  {ownedCards.length === 0 ? (
+                    <p className={FEEDBACK.descriptionTight}>No cards in your collection yet.</p>
+                  ) : ownedCards.map((card) => (
+                    <div key={card.id} className={classes(CHROME.rowTile, 'flex items-center justify-between gap-2')}>
+                      <div className="min-w-0">
+                        <span className="block truncate text-xs font-semibold text-retro-fg">{card.name || 'Untitled Card'}</span>
+                        <span className="block truncate text-2xs text-retro-muted">
+                          {(card.tags || []).join(' · ')} · {card.rarity} · {card.value}
+                        </span>
+                      </div>
+                      <Button size="sm" variant="primary" onClick={() => cardPanel === 'stake'
+                        ? void beginWager(card, stakeMatchId ?? undefined)
+                        : void shareCard(card)}>
+                        {cardPanel === 'stake' ? 'Stake' : 'Share'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(wagerOpen || incomingCommit || wager) && openTarget === 'peer' && activePmPeer && (
+              <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-2xs font-semibold uppercase tracking-wider text-retro-muted">Card wager</span>
+                  <Button variant="ghost" size="sm" aria-label="Close wager" onClick={() => {
+                    setWagerOpen(false);
+                    setWager(null);
+                    const matchId = wager?.matchId ?? incomingCommit?.matchId;
+                    if (matchId) setDismissedMatch(matchId);
+                  }}><X className="w-3 h-3" /></Button>
+                </div>
+                {wager ? (
+                  <>
+                    <p className="text-2xs text-retro-body">
+                      {wagerResult === 'invalid'
+                        ? 'Reveal did not match the commitment — no result.'
+                        : wagerResult
+                        ? (wagerResult === wager.role ? 'You win.' : `${displayNameFor(wager.peerId)} wins.`)
+                        : wager.peerCommitment
+                        ? 'Commitments exchanged — revealing…'
+                        : 'Stake posted — waiting for the peer commitment.'}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-2xs text-retro-muted">{wager.share.name} · {wager.share.value}</span>
+                      {wagerResult && wagerResult !== 'invalid' && (
+                        <Button size="sm" variant="secondary" onClick={() => setGiftOpen(true)}>Send card</Button>
+                      )}
+                    </div>
+                  </>
+                ) : incomingCommit ? (
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-2xs text-retro-body">{displayNameFor(activePmPeer.orbitId)} staked a card</span>
+                    <Button size="sm" variant="primary" onClick={() => {
+                      void loadCards(); setCardPanel('stake'); setStakeMatchId(incomingCommit.matchId);
+                    }}>Accept</Button>
+                  </div>
+                ) : (
+                  <p className="text-2xs text-retro-body">Choose one of your cards to stake over sealed DM.</p>
+                )}
+                <p className="text-2xs text-retro-muted">Bragging rights only — no cards or points move automatically.</p>
+              </div>
+            )}
+
+            {emotePanel && (
+              <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0 flex items-center gap-2">
+                <Input value={emoteKeyDraft} onChange={(e) => setEmoteKeyDraft(e.target.value)}
+                  placeholder=":key:" aria-label="Emote key" className="w-24" />
+                <Button size="sm" variant="primary" onClick={() => void addEmote()}>Choose JPEG</Button>
+                <Button size="sm" variant="ghost" aria-label="Close emote editor" onClick={() => { setEmotePanel(false); setEmoteKeyDraft(''); }}><X className="w-3 h-3" /></Button>
+                <span className="truncate text-2xs text-retro-muted">≤10 KB · JPEG · stored on this device</span>
+              </div>
+            )}
+
             <form onSubmit={handleSend} className="p-3 border-t border-edge bg-glass-w5 flex items-center gap-2 shrink-0">
               {laneUnavailableReason ? (
                 <FeedbackState
@@ -1649,6 +1937,30 @@ export function GMatchDMs({
                 <ImagePlus className="w-4 h-4" />
 </Button>
               ) : null}
+              {(openTarget === 'peer' || isQueueGroup) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="Share a card (display only)"
+                  aria-label="Share a card"
+                  onClick={() => { playPress(840); void loadCards(); setCardPanel('share'); }}
+                  className="px-2 text-2xs"
+                >
+                  Card
+                </Button>
+              )}
+              {openTarget === 'peer' && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="Wager a card over sealed DM"
+                  aria-label="Wager a card"
+                  onClick={() => { playPress(840); void loadCards(); setWagerOpen(true); }}
+                  className={classes('px-2 text-2xs', wagerOpen && COLOR.accent)}
+                >
+                  Wager
+                </Button>
+              )}
               <div className={classes(FIELD.shell, 'flex-1 flex items-center gap-2 text-xs focus-within:border-retro-accent')}>
                 <Textarea
                   ref={textareaRef}
@@ -1757,6 +2069,18 @@ export function GMatchDMs({
           onDismiss={() => setMessageMenu(null)}
         />
       )}
+      {giftOpen && activePmPeer && (
+        <SendCardModal
+          isOpen={giftOpen}
+          onClose={() => setGiftOpen(false)}
+          recipientId={activePmPeer.orbitId}
+          recipientName={displayNameFor(activePmPeer.orbitId, activePmPeer.name)}
+          identity={identity}
+          cards={ownedCards}
+          toast={(msg) => showPasteNotice(msg)}
+        />
+      )}
+      {emotePicker.picker}
     </div>
   );
 }

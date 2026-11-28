@@ -70,13 +70,14 @@ function makePngBlob(seed = 0): Blob {
   return new Blob([out], { type: 'image/png' })
 }
 
-async function createPublicPost(env: any, identity: ReturnType<typeof createTestIdentity>, caption: string, seed = 0) {
+async function createPublicPost(env: any, identity: ReturnType<typeof createTestIdentity>, caption: string, seed = 0, postGroup?: string) {
   const formData = new FormData()
   formData.append('image', makePngBlob(seed), 'card.png')
   formData.append('is_public', '1')
   formData.append('post_caption', caption)
   formData.append('location', 'Testville')
   formData.append('tags', 'anime, test')
+  if (postGroup) formData.append('post_group', postGroup)
   const res = await app.request('/api/objects', {
     method: 'POST',
     headers: signRequestHeaders(identity, 'POST', '/api/objects'),
@@ -85,6 +86,22 @@ async function createPublicPost(env: any, identity: ReturnType<typeof createTest
   expect(res.status).toBe(201)
   const json: any = await res.json()
   expect(json.id).toBeTruthy()
+  return json.id as string
+}
+
+async function createTextPost(env: any, identity: ReturnType<typeof createTestIdentity>, caption: string, postGroup?: string) {
+  const formData = new FormData()
+  formData.append('is_public', '1')
+  formData.append('post_caption', caption)
+  if (postGroup) formData.append('post_group', postGroup)
+  const res = await app.request('/api/objects', {
+    method: 'POST',
+    headers: signRequestHeaders(identity, 'POST', '/api/objects'),
+    body: formData,
+  }, env)
+  expect(res.status).toBe(200)
+  const json: any = await res.json()
+  expect(json.type).toBe('text')
   return json.id as string
 }
 
@@ -113,6 +130,57 @@ describe('Posts API (gMatch feed engagement)', () => {
     expect(post.location).toBe('Testville')
     expect(post.author_name).toBe('Alice Arcade')
     expect(post.is_liked).toBe(false)
+  })
+
+  it('a text-only post has no invented media url, and a text sibling is not a media item', async () => {
+    const textId = await createTextPost(env, alice, 'only words, no bytes')
+    const feed = await app.request('/api/posts?limit=200', { headers: authHeaders(bob, 'GET', '/api/posts') }, env)
+    const json: any = await feed.json()
+    const post = json.posts.find((p: any) => p.id === textId)
+    expect(post).toBeTruthy()
+    expect(post.caption).toBe('only words, no bytes')
+    expect(post.mime_type).toBe('text/plain')
+    expect(post.url).toBeUndefined()
+    expect(post.media).toBeUndefined()
+
+    // A grouped media post keeps its picture; the text sibling in the same
+    // group must never become a broken image tile in the carousel.
+    const imageId = await createPublicPost(env, alice, 'grouped picture', 9, 'mixed-text-group')
+    await createTextPost(env, alice, 'grouped words', 'mixed-text-group')
+    const groupedFeed = await app.request('/api/posts?limit=200', { headers: authHeaders(bob, 'GET', '/api/posts') }, env)
+    const groupedJson: any = await groupedFeed.json()
+    const grouped = groupedJson.posts.find((p: any) => p.id === imageId)
+    expect(grouped.media).toHaveLength(1)
+    expect(grouped.media[0].id).toBe(imageId)
+
+    // A text row WITH a real http URL is a link post: it stays media.
+    const linkId = crypto.randomUUID()
+    await env.DB.prepare(
+      "INSERT INTO Objects (id, owner_id, size_bytes, mime_type, content_url, caption, is_public, post_caption) VALUES (?, ?, 42, 'text/plain', 'https://example.com/card.png', ?, 1, ?)"
+    ).bind(linkId, alice.orbitId, 'link post', 'link post').run()
+    const linkFeed = await app.request('/api/posts?limit=200', { headers: authHeaders(bob, 'GET', '/api/posts') }, env)
+    const linkJson: any = await linkFeed.json()
+    const link = linkJson.posts.find((p: any) => p.id === linkId)
+    expect(link.url).toBe('https://example.com/card.png')
+  })
+
+  it('a text row inserted before the image in a group keeps its media siblings', async () => {
+    // The group primary is the earliest row: when that row is text, dropping
+    // media on a text-only primary erased every real picture in the group.
+    const textId = await createTextPost(env, alice, 'text first in group', 'text-first-group')
+    const imageId = await createPublicPost(env, alice, 'image after text', 11, 'text-first-group')
+
+    const feed = await app.request('/api/posts?limit=200', { headers: authHeaders(bob, 'GET', '/api/posts') }, env)
+    const json: any = await feed.json()
+    const primary = json.posts.find((p: any) => p.id === textId)
+    expect(primary).toBeTruthy()
+    expect(primary.url).toBeUndefined()
+    expect(primary.media).toHaveLength(1)
+    expect(primary.media[0].id).toBe(imageId)
+
+    const detail = await app.request(`/api/posts/${textId}`, { headers: authHeaders(bob, 'GET', `/api/posts/${textId}`) }, env)
+    const detailJson: any = await detail.json()
+    expect(detailJson.media?.map((m: any) => m.id)).toContain(imageId)
   })
 
   it('POST /api/posts/:id/like increments and marks liked', async () => {

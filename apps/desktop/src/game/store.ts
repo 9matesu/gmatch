@@ -10,6 +10,7 @@ import { learnPurge, setCoRules, setFeedIntent } from './tagCooccur'
 import { KILL_XP, foeMaxHp, killBonusPoints } from './battle'
 import { ALL_CAP_IDS, CAPS, activeCaps, popCap as popCapList } from './caps'
 import { imageRarity } from './rarity'
+import { collectionBonus, collectionSetId, groupIntoCollections, type CollectionCard } from './collections'
 import { applyBrainmelt, canBrainmelt, tierForXp, titleForTier } from './prestige'
 import { ACHIEVEMENTS, newlyEarned } from './achievements'
 import type { AchievementStats } from './achievements'
@@ -174,6 +175,11 @@ export interface GameState {
   popCap: (capId: CapId) => boolean
   /** Deduct shards ONLY after a confirmed redemption; never credits g$ locally. */
   spendShards: (amount: number) => boolean
+  /** One-shot LOCAL collection bonus claims (set ids). */
+  claimedCollections: string[]
+  /** Credit a set's local pts/shard bonus once. Returns null if already claimed
+   *  or the cards do not form a real collection. Never touches g$. */
+  redeemCollection: (cards: readonly CollectionCard[]) => { pts: number; shards: number } | null
   brainmelt: () => boolean
   tick: (dtMs?: number) => void
   save: () => void
@@ -316,6 +322,7 @@ function freshData() {
     shards: 0,
     totalShardsEarned: 0,
     idleShardsEarned: 0,
+    claimedCollections: [] as string[],
     freePicksUsed: 0,
     purchases: 0,
     prestigeCount: 0,
@@ -1588,6 +1595,33 @@ export const useGame = create<GameState>((set, get) => ({
     return true
   },
 
+  redeemCollection: (cards) => {
+    const list = cards as readonly CollectionCard[]
+    const setId = collectionSetId(list)
+    const s = get()
+    if (s.claimedCollections.includes(setId)) return null
+    // Only a real set can be claimed: the caller passes one group's cards, so
+    // re-group them here rather than trusting an arbitrary id list.
+    if (!groupIntoCollections(list).some((set) => set.setId === setId)) return null
+    const bonus = collectionBonus(list)
+    const next = {
+      ...s,
+      points: s.points + bonus.pts,
+      shards: s.shards + bonus.shards,
+      totalShardsEarned: s.totalShardsEarned + bonus.shards,
+      claimedCollections: [...s.claimedCollections, setId],
+    }
+    set({
+      points: next.points,
+      shards: next.shards,
+      totalShardsEarned: next.totalShardsEarned,
+      claimedCollections: next.claimedCollections,
+      ...progress(next, s.xp),
+    })
+    get().save()
+    return bonus
+  },
+
   brainmelt: () => {
     const s = get()
     if (!canBrainmelt(tierForXp(s.xp))) return false
@@ -1693,6 +1727,7 @@ export const useGame = create<GameState>((set, get) => ({
       userExcludes: s.userExcludes,
       coRules: s.coRules,
       customSources: s.customSources,
+      collections: { claimedIds: s.claimedCollections },
       allowReal: s.allowReal,
       allowHentai: s.allowHentai,
       lastSeenAt: now,
@@ -1740,6 +1775,7 @@ export const useGame = create<GameState>((set, get) => ({
       userExcludes,
       coRules: d.coRules,
       customSources: d.customSources,
+      claimedCollections: d.collections?.claimedIds ?? [],
       allowReal: d.allowReal !== false,
       allowHentai: d.allowHentai !== false,
       gallery: d.gallery,

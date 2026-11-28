@@ -32,6 +32,7 @@ import { contentHashFromRef } from '../../utils/contentAddressedMedia';
 import { resolveObjectRefId } from '../../utils/objectRef';
 import { saveUserProfile } from '../../utils/profile';
 import { openCardDetail } from '../../utils/openCard';
+import { isClickerCard } from '../../utils/cardCollection';
 import { profileShareUrl, orbitFetch, invalidateCache } from '../../utils/api';
 import { mergeFollowIds } from '../../utils/followList';
 import { parseApiTimestamp } from '../../utils/timeAgo';
@@ -612,6 +613,7 @@ export function GMatchProfile({
                     name={(card as { caption?: string }).caption || (card as { display_name?: string }).display_name}
                     rarity={computeCardRarity(value)}
                     value={value || undefined}
+                    clicker={(card as { clicker?: boolean }).clicker ?? isClickerCard(card as { tags?: string[] | string | null })}
                     interactive={false}
                   >
                     {isVid && (

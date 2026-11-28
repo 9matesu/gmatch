@@ -742,7 +742,7 @@ export default function Home() {
 
   const openCreateCardModal = () => openForge({ needed: Math.max(0, MIN_GAME_CARDS - myCards.length) })
 
-  const openCreateCardWithMedia = (media: { url: string; tags: string[]; name: string }) => openForge({ prefill: media })
+  const openCreateCardWithMedia = (media: { url: string; tags: string[]; name: string; clicker?: boolean }) => openForge({ prefill: media })
 
   // Resolve a gallery object to its canonical card id so card detail (and
   // cashout) opens for the user's own cards.
@@ -4106,7 +4106,7 @@ export default function Home() {
                           onLeaveRoom={(roomId) => { courier.leaveRoom(roomId); if (activeRoomId === roomId) openRoomChat(null) }}
                           getRoomMessages={chatRoomMessages}
                           onSendMessage={sendChatMessage}
-                          onSendPm={(peerId, text, replyToId, attachment) => { void sendPm(peerId, text, replyToId, attachment) }}
+                          onSendPm={(peerId, text, replyToId, attachment, card) => { void sendPm(peerId, text, replyToId, attachment, card) }}
                           onSelectPeer={(p) => {
                             if (p) {
                               const found = findUserById(users, p.orbitId)

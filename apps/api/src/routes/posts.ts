@@ -61,13 +61,21 @@ async function postRow(db: D1Turso, orbitId: string, id: string): Promise<any> {
     .first<any>()
 }
 
+// A text-only object has NO bytes: it must not be given an invented object URL
+// (the renderer would then report a terminal media miss and hide the words).
+// A text/url link post keeps its http(s) content_url and stays media.
+function isTextOnlyRow(row: any): boolean {
+  return row?.mime_type === 'text/plain' && Number(row.size_bytes || 0) === 0 && !row.content_url;
+}
+
 function serializePost(row: any): any {
   // Prefer a resolvable media URL: content_url may be urn:sha256:/magnet: from
   // imported posts; fall back to the canonical /api/objects/<id> route so the
-  // client can always stream the local P2P copy.
-  const mediaUrl = /^https?:/i.test(row.content_url || '')
+  // client can always stream the local P2P copy. Text rows carry no bytes.
+  const textOnly = isTextOnlyRow(row);
+  const mediaUrl = textOnly ? undefined : (/^https?:/i.test(row.content_url || '')
     ? row.content_url
-    : `/api/objects/${row.id}`;
+    : `/api/objects/${row.id}`);
   return {
     id: row.id,
     author_id: row.owner_id,
@@ -75,6 +83,8 @@ function serializePost(row: any): any {
     author_avatar: row.author_pfp || null,
     url: mediaUrl,
     mime_type: row.mime_type || 'image/jpeg',
+    // A text-primary row can still lead a post_group: keep its real media
+    // siblings. `url` stays empty below for a true text-only row.
     media: Array.isArray(row.media) && row.media.length > 0 ? row.media : undefined,
     caption: row.caption || null,
     location: row.location || null,
@@ -194,11 +204,11 @@ posts.get('/', async (c) => {
   for (const row of primaries) {
     if (!row.post_group) continue
     const siblings = await db.prepare(`
-      SELECT id, mime_type, content_url FROM Objects
+      SELECT id, size_bytes, mime_type, content_url FROM Objects
       WHERE post_group = ? AND is_public = 1 AND hidden_at IS NULL
       ORDER BY rowid ASC
     `).bind(row.post_group).all<any>()
-    row.media = (siblings.results || []).map((s: any) => ({
+    row.media = (siblings.results || []).filter((s: any) => !isTextOnlyRow(s)).map((s: any) => ({
       id: s.id,
       url: s.content_url || `/api/objects/${s.id}`,
       mime_type: s.mime_type || 'image/jpeg',
@@ -271,11 +281,11 @@ posts.get('/:id', async (c) => {
 
   if (row.post_group) {
     const siblings = await db.prepare(`
-      SELECT id, mime_type, content_url FROM Objects
+      SELECT id, size_bytes, mime_type, content_url FROM Objects
       WHERE post_group = ? AND is_public = 1 AND hidden_at IS NULL
       ORDER BY rowid ASC
     `).bind(row.post_group).all<any>()
-    row.media = (siblings.results || []).map((s: any) => ({
+    row.media = (siblings.results || []).filter((s: any) => !isTextOnlyRow(s)).map((s: any) => ({
       id: s.id,
       url: s.content_url || `/api/objects/${s.id}`,
       mime_type: s.mime_type || 'image/jpeg',

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 // Extracted verbatim from App.tsx `mainView === 'profile'` branch.
 import type { OrbitIdentity } from '@orbit/crypto';
 import { setSecureItem } from '../../utils/secure-storage'
@@ -11,10 +11,19 @@ import { isClickerCard, type MergedCard } from '../../utils/cardCollection';
 import type { FeedPost, PostComment } from '../feed/GMatchFeed';
 import { ObjectImage } from '../ObjectImage';
 import { useGame } from '../../game/store';
-import { classes, COLOR, GAP, PADDING, RADIUS, TYPE, WEIGHT } from '../../ui/tokens';
+import { collectionBonus, groupIntoCollections, rarityScore, rarityWeight } from '../../game/collections';
+import { classes, CHROME, COLOR, GAP, PADDING, RADIUS, RARITY, TYPE, WEIGHT } from '../../ui/tokens';
 
 type ToastFn = (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 type MyProfileState = { displayName: string; tags: string[]; isAdmin: boolean; pfpUrl: string; bio?: string; website?: string };
+
+/** Local rarity tier -> the shared RARITY text token (no inline palette). */
+const TIER_CLASS: Record<number, string> = {
+  1: RARITY.common, 2: RARITY.copper, 3: RARITY.silver, 4: RARITY.gold, 5: RARITY.diamond,
+};
+const TIER_LABEL: Record<number, string> = {
+  1: 'Common', 2: 'Copper', 3: 'Silver', 4: 'Gold', 5: 'Diamond',
+};
 
 export function ProfileView({
   identity,
@@ -99,6 +108,9 @@ export function ProfileView({
   // `myCards` arrives already merged (see App's mergeMyCards call); the shelf
   // is read-only, so it reuses those canonical rows as-is.
   const cards = myCards as MergedCard[];
+  const claimedCollections = useGame((s) => s.claimedCollections);
+  const [collectionsExpanded, setCollectionsExpanded] = useState(false);
+  const sets = useMemo(() => groupIntoCollections(cards), [cards]);
   return (
     <div className="p-4 sm:p-6 w-full max-w-3xl mx-auto">
       <GMatchProfile
@@ -195,6 +207,82 @@ export function ProfileView({
                 interactive={false}
               />
             ))}
+          </div>
+        </section>
+      )}
+      {sets.length > 0 && (
+        <section
+          aria-label="Profile collections"
+          className={classes('mt-4 border', COLOR.edge, RADIUS.panel, COLOR.surfaceRaised, PADDING[4])}
+        >
+          <div className={classes('flex items-baseline justify-between', GAP[2])}>
+            <h2 className={classes(TYPE.sub, WEIGHT.heading, COLOR.fg)}>Collections ({sets.length})</h2>
+            <button
+              type="button"
+              onClick={() => setCollectionsExpanded((v) => !v)}
+              className={classes(CHROME.iconButton, TYPE.caption)}
+              aria-label={collectionsExpanded ? 'Collapse collections' : 'Expand collections'}
+            >
+              {collectionsExpanded ? 'Show fewer' : 'Show all'}
+            </button>
+          </div>
+          <p className={classes(TYPE.caption, COLOR.muted)}>Sets of your keepsakes — one local bonus per set.</p>
+          <div className={classes('grid grid-cols-1 sm:grid-cols-2', GAP[3])}>
+            {(collectionsExpanded ? sets : sets.slice(0, 2)).map((set) => {
+              const bonus = collectionBonus(set.cards);
+              const topTier = set.cards.reduce((best, c) => Math.max(best, rarityWeight(c.rarity)), 0);
+              const claimed = claimedCollections.includes(set.setId);
+              return (
+                <div key={set.setId} className={classes(CHROME.tile, PADDING[3], 'flex flex-col', GAP[2])}>
+                  <div className={classes('flex items-center justify-between', GAP[2])}>
+                    <h3 className={classes(TYPE.body, WEIGHT.semibold, COLOR.fg, 'truncate')}>
+                      {set.tags.slice(0, 3).join(' · ') || 'Mixed set'}
+                    </h3>
+                    {TIER_CLASS[topTier] && (
+                      <span className={classes(CHROME.badge, TIER_CLASS[topTier])}>{TIER_LABEL[topTier]}</span>
+                    )}
+                  </div>
+                  <div className={classes('flex flex-wrap', GAP[1])}>
+                    {set.cards.slice(0, 4).map((card) => (
+                      <GameCard
+                        key={card.card_id || card.id}
+                        objectId={card.id}
+                        src={card.content_url}
+                        identity={identity}
+                        width={52}
+                        height={72}
+                        isVideo={Boolean(card.mime_type?.startsWith('video/'))}
+                        name={card.name || card.caption}
+                        rarity={computeCardRarity(rarityScore(card.rarity))}
+                        accentColor={card.accent_color}
+                        frame={card.frame}
+                        clicker={card.clicker ?? isClickerCard(card)}
+                        interactive={false}
+                      />
+                    ))}
+                  </div>
+                  <div className={classes('flex items-center justify-between', GAP[2])}>
+                    <span className={classes(CHROME.metaMono)}>+{bonus.pts} pts · +{bonus.shards} shards</span>
+                    <button
+                      type="button"
+                      disabled={claimed}
+                      onClick={() => {
+                        const paid = useGame.getState().redeemCollection(set.cards);
+                        if (paid) toast(`Collection claimed — +${paid.pts} pts, +${paid.shards} shards`, 'success');
+                      }}
+                      className={classes(
+                        RADIUS.control, 'border', COLOR.edge, 'px-2.5 py-1', TYPE.caption, WEIGHT.semibold,
+                        claimed ? COLOR.muted : classes(COLOR.glassW8, COLOR.hoverW12, COLOR.fg),
+                        claimed ? 'cursor-default' : 'cursor-pointer',
+                      )}
+                      aria-label={claimed ? `Set ${set.setId} claimed` : `Claim set ${set.setId}`}
+                    >
+                      {claimed ? 'Claimed' : 'Claim'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

@@ -75,6 +75,34 @@ describe('CreateCardModal clicker origin', () => {
     expect(metadata?.tags).toContain('hentai');
   });
 
+  it('stamps the clicker origin from an explicit flag even on a public URL', async () => {
+    render(
+      <CreateCardModal
+        identity={identity}
+        onClose={vi.fn()}
+        initialMedia={{ url: 'https://booru.example/foe.jpg', tags: ['hentai'], name: 'Found foe', clicker: true }}
+      />,
+    );
+    expect(screen.getByTitle('Found in the clicker game')).toHaveTextContent('clicker!');
+    await userEvent.click(screen.getByRole('button', { name: /create card/i }));
+    await waitFor(() => expect(createCardFromMedia).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createCardFromMedia).mock.calls[0][3]?.tags).toContain('clicker');
+  });
+
+  it('leaves a random non-clicker URL unflagged', async () => {
+    render(
+      <CreateCardModal
+        identity={identity}
+        onClose={vi.fn()}
+        initialMedia={{ url: 'https://booru.example/random.jpg', tags: ['hentai'], name: 'Random' }}
+      />,
+    );
+    expect(screen.queryByTitle('Found in the clicker game')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /create card/i }));
+    await waitFor(() => expect(createCardFromMedia).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createCardFromMedia).mock.calls[0][3]?.tags).not.toContain('clicker');
+  });
+
   it('leaves a normal card from a social object unflagged', async () => {
     render(
       <CreateCardModal

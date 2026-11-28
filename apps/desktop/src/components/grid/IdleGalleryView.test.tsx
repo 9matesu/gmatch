@@ -276,6 +276,27 @@ describe('IdleGalleryView', () => {
     expect(onCreateCard).toHaveBeenCalledTimes(1)
   })
 
+  it('forwards verified local bytes and the clicker flag to the card forge', async () => {
+    const img: GalleryImage = {
+      id: 'k-clicker', url: 'https://booru.example/foe.jpg', tags: ['hentai'], rarityBase: 1,
+      clicks: 1, rarity: 'Common', boughtAt: 1, kind: 'image', saveState: 'persisted',
+    }
+    vaultMap[img.url] = 'vault://f/abc.jpg'
+    useGame.setState({ gallery: [img] })
+    const onCreateCard = vi.fn()
+    render(<IdleGalleryView onCreateCard={onCreateCard} />)
+
+    // Context menu action on a tile.
+    window.dispatchEvent(new CustomEvent('gmatch:gallery-action', { detail: { action: 'card', keepsakeId: img.id } }))
+    expect(onCreateCard).toHaveBeenCalledWith(expect.objectContaining({ url: 'vault://f/abc.jpg', clicker: true }))
+
+    // Viewer's Card button takes the same honest path.
+    await userEvent.click(screen.getAllByRole('button', { name: /^View /i })[0])
+    await userEvent.click(screen.getByRole('button', { name: /^Card$/i }))
+    expect(onCreateCard).toHaveBeenCalledTimes(2)
+    expect(onCreateCard).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'vault://f/abc.jpg', clicker: true }))
+  })
+
   it('carries video kind + mime when reposting a video keepsake', async () => {
     // jsdom has no media playback: stub play() so the viewer video mounts.
     const playStub = vi.fn().mockResolvedValue(undefined);

@@ -25,7 +25,7 @@ import { isMediaVideo, isTwitterUrl, isVideoPageUrl, isVideoPost, resolveTwitter
 import { forgeMediaLocally } from '../../services/mediaForge';
 import { devFetchable } from '../../services/imageCache';
 import { Button, Input, Textarea } from '../../ui/kit';
-import { classes, COLOR, FIELD, RADIUS } from '../../ui/tokens';
+import { classes, CHROME, COLOR, FIELD, GAP, MOTION, PADDING, PADDING_X, PADDING_Y, RADIUS, TYPE, WEIGHT } from '../../ui/tokens';
 
 /** One opaque plate for every media surface on the composer. The glass roles
  *  let the page show through a dialog; a media box must not (a half-loaded
@@ -78,7 +78,7 @@ export function CreatePostModal({
   const [caption, setCaption] = useState(initialCaption || '');
   const [location, setLocation] = useState('');
   const [tags, setTags] = useState(initialTags || '');
-  const [aspectRatio, setAspectRatio] = useState<'square' | 'portrait' | 'landscape'>('square');
+  const [aspectRatio, setAspectRatio] = useState<'square' | 'portrait' | 'landscape'>('portrait');
   const [uploading, setUploading] = useState(false);
   /** Posting outcome, shown INLINE as well as toasted — the user must never
    *  be left guessing whether a post landed. */
@@ -677,11 +677,11 @@ function addLinkToCaption(raw: string): void {
       className="fixed inset-0 z-[var(--z-modal)] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 pb-[calc(0.75rem+var(--island-clearance))] sm:p-4 sm:pb-[calc(1rem+var(--island-clearance))] font-sans select-none animate-orbit-fade-in"
     >
       <div
-        className={`w-full max-w-2xl ${COLOR.canvasSurface} border border-edge rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-var(--island-clearance)-2rem)] text-retro-fg animate-orbit-pop`}
+        className={classes(CHROME.overlayPanel, 'w-full max-w-4xl overflow-hidden flex flex-col max-h-[calc(100dvh-var(--island-clearance)-2rem)]', COLOR.fg, MOTION.keyframe.pop)}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-edge shrink-0">
+        <div className={classes('flex items-center justify-between border-b shrink-0', COLOR.edge, PADDING_X[6], PADDING_Y[4])}>
           <Button
             variant="ghost"
             size="sm"
@@ -732,12 +732,11 @@ function addLinkToCaption(raw: string): void {
             >
               {textMode ? 'Add media instead' : 'Write a text post'}
             </Button>
-            {textMode && <span className="text-2xs text-retro-muted">No media needed — just words.</span>}
           </div>
         )}
 
         {/* Body Content */}
-        <div className="flex-1 overflow-y-auto p-4 styled-scrollbar">
+        <div className={classes('flex-1 overflow-y-auto styled-scrollbar', PADDING[5], 'sm:p-6')}>
           {/* One hidden file input for the whole composer: both the empty box
               and the "Add more" row trigger it via fileInputRef. */}
           <input
@@ -760,8 +759,13 @@ function addLinkToCaption(raw: string): void {
               </Button>
             </div>
           ) : (
-          <div className={classes('grid grid-cols-1 gap-4 items-start', mode !== 'story' && 'md:grid-cols-2')}>
-            {mode !== 'story' && <div className="space-y-3 md:order-2">{captionField}</div>}
+          <div className={classes('grid grid-cols-1 items-start', GAP[5], mode !== 'story' && 'md:grid-cols-2 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')}>
+            {mode !== 'story' && (
+              <div className="space-y-3 md:order-2">
+                <label htmlFor="text-post-body" className={classes(TYPE.body, WEIGHT.bold, COLOR.fg)}>Caption</label>
+                {captionField}
+              </div>
+            )}
             <div className="space-y-3 md:order-1">
 
           {mediaSource === 'camera' && (
@@ -790,7 +794,7 @@ function addLinkToCaption(raw: string): void {
               <UploadCloud className="w-8 h-8 text-retro-muted" />
               <div>
                 <p className="text-xs font-bold text-retro-body">Drop photos or video here</p>
-                <span className="text-2xs text-retro-muted">Images and video, up to {MAX_MEDIA}. {mediaList.length}/{MAX_MEDIA} added</span>
+                <span className="text-2xs text-retro-muted">{mediaList.length}/{MAX_MEDIA} added</span>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
@@ -973,24 +977,24 @@ function addLinkToCaption(raw: string): void {
               {/* Location & Tags are post metadata; a story carries no text. */}
               {mode !== 'story' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className={FIELD.shell}>
+                <div className={FIELD.compactShell}>
                   <MapPin className="w-4 h-4 text-retro-muted shrink-0" />
                   <Input
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Add location"
+                    placeholder="Location"
                     bare
                   />
                 </div>
 
-                <div className={FIELD.shell}>
+                <div className={FIELD.compactShell}>
                   <Tag className="w-4 h-4 text-retro-muted shrink-0" />
                   <Input
                     type="text"
                     value={tags}
                     onChange={(e) => setTags(e.target.value)}
-                    placeholder="Tags (e.g. anime, art, arcade)"
+                    placeholder="Tags"
                     bare
                   />
                 </div>

@@ -24,6 +24,27 @@ describe('post model · { text, media? }', () => {
     expect(isTextOnlyPost(row({ caption: 'only words', url: '' }))).toBe(true)
   })
 
+  it('ignores a stale object url on a text/plain row but keeps text/url links', () => {
+    const stale = row({ caption: 'just words', mime_type: 'text/plain', url: '/api/objects/ghost' })
+    expect(readPostContent(stale)).toEqual({ text: 'just words', media: undefined })
+    expect(hasMedia(stale)).toBe(false)
+
+    const link = row({ caption: 'a link', mime_type: 'text/plain', url: 'https://example.com/card.png' })
+    expect(readPostContent(link).media).toEqual([{ id: 'p-1', url: 'https://example.com/card.png', mimeType: 'text/plain' }])
+  })
+
+  it('keeps real media siblings when the primary row is text/plain', () => {
+    const post = row({
+      caption: 'words with pictures',
+      mime_type: 'text/plain',
+      url: '/api/objects/ghost',
+      media: [{ id: 'm1', url: '/api/objects/real', mime_type: 'image/png' }],
+    })
+    expect(readPostContent(post).media).toEqual([
+      { id: 'm1', url: '/api/objects/real', mimeType: 'image/png' },
+    ])
+  })
+
   it('reads the single url as media addressed by the post id', () => {
     const post = row({ url: '/api/objects/obj-1', mime_type: 'image/png' })
     const content = readPostContent(post)

@@ -73,6 +73,7 @@ describe('mergeMyCards', () => {
     expect(merged[0].card_id).toBe('card-1')
     expect(merged[0].rarity).toBe('common')
     expect(merged[0].gacha_downloads_count).toBe(100)
+    expect(merged[0].creator_id).toBe('me')
   })
 
   it('excludes canonical cards owned by someone else', () => {

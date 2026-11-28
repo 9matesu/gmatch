@@ -13,6 +13,8 @@ import type { OrbitIdentity } from '@orbit/crypto'
 import type { AppSettings } from './useSettings'
 import { getApiBaseUrl, orbitFetch } from '../utils/api'
 import { courierThreadToChatMessages, chatRowEqual } from '../utils/courierChat'
+import type { CardShare } from '../utils/cardChat'
+import type { DmEmoteRef } from '../utils/mail-dm'
 import { countChatUnread, countThreadUnread } from '../utils/chatUnread'
 import { countMentions, createMentionMatcher } from '../utils/mentions'
 import { saveSeen, readScopedJson, writeScopedJson } from '../utils/scopedSeen'
@@ -656,7 +658,13 @@ export function useAppChat(ctx: AppChatContext) {
     void loadPmMessages(peer.id)
   }, [chatSurfaceOpen, identity, pmPeer, loadPmMessages])
 
-  const sendPm = useCallback(async (peerId: string, text: string, replyToId?: string, attachment?: { id: string; url: string }): Promise<boolean> => {
+  const sendPm = useCallback(async (
+    peerId: string,
+    text: string,
+    replyToId?: string,
+    attachment?: { id: string; url: string },
+    card?: CardShare,
+  ): Promise<boolean> => {
     if (!identity) return false
     if (!text.trim() && !attachment) return false
     // Blind-courier mode (official SITE): sealed envelope to the peer's box,
@@ -680,7 +688,10 @@ export function useAppChat(ctx: AppChatContext) {
           }
         } catch { /* offline: the single send below reports the failure */ }
       }
-      const msg = await courierSend(peerId, text.trim(), attachment?.id, replyToId ? { replyToId } : undefined)
+      const msg = await courierSend(peerId, text.trim(), attachment?.id, {
+        ...(replyToId ? { replyToId } : {}),
+        ...(card ? { card } : {}),
+      })
       const ok = !!msg && msg.status !== 'failed'
       if (!ok) {
         toast('Message not delivered — it stays local. Check your connection, or that you have their key.', 'error')
@@ -950,9 +961,9 @@ export function useAppChat(ctx: AppChatContext) {
     return ok
   }, [courierActive, courierEdit, loadPmMessages, loadPmThreads])
 
-  const reactPmMessage = useCallback((peerId: string, messageId: string, emoji: string, on: boolean) => {
+  const reactPmMessage = useCallback((peerId: string, messageId: string, emoji: string, on: boolean, em?: DmEmoteRef) => {
     if (!courierActive) return
-    void courierReact(peerId, messageId, emoji, on).then((ok) => {
+    void courierReact(peerId, messageId, emoji, on, em).then((ok) => {
       if (!ok) toast('Reaction not delivered — the peer could not be reached.', 'warning')
       void loadPmMessages(peerId)
     })

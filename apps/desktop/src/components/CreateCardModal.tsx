@@ -31,7 +31,7 @@ interface CreateCardModalProps {
   onCreated?: (card: CanonicalCard) => void;
   cardsNeeded?: number;
   /** Prefill from an existing image (e.g. idle gallery keepsake). */
-  initialMedia?: { url: string; tags?: string[]; name?: string } | null;
+  initialMedia?: { url: string; tags?: string[]; name?: string; clicker?: boolean } | null;
   /** Prefill from a File dropped on the window (drag an image onto the app). */
   initialFile?: File | null;
 }
@@ -49,7 +49,7 @@ export function CreateCardModal({ identity, onClose, onCreated, cardsNeeded = 0,
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const { crop, cropper } = useCropper();
-  const clickerOrigin = Boolean(initialMedia && isClickerKeepsakeUrl(initialMedia.url));
+  const clickerOrigin = Boolean(initialMedia && (initialMedia.clicker === true || isClickerKeepsakeUrl(initialMedia.url)));
 
   // One-shot prefill (fresh mount per open): name/tags go straight in;
   // local-scheme media (idle-file://, blob:, data:) is fetched to a File
@@ -62,7 +62,7 @@ export function CreateCardModal({ identity, onClose, onCreated, cardsNeeded = 0,
       : [];
     // A clicker keepsake stamps its origin onto the card as a tag, so the
     // "clicker!" badge travels with the card instead of living in this modal.
-    if (isClickerKeepsakeUrl(initialMedia.url)) prefilled.push(CLICKER_CARD_TAG);
+    if (clickerOrigin) prefilled.push(CLICKER_CARD_TAG);
     if (prefilled.length) setTags([...new Set(prefilled)].slice(0, 8));
     const mediaUrl = initialMedia.url;
     if (!/^(idle-file|blob|data):/.test(mediaUrl)) {

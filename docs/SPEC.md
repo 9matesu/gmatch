@@ -363,6 +363,12 @@ product path.
   gradient, monospace numbers, floating `+pts` texts, subtle pulse on affordable items.
 - Age-gate overlay on first launch (must tick "I am 18+"). NSFW blur toggle in
   header (blurs images until hover) — default ON.
+- **Composer & boot (2026-11-28).** The Create Post modal is a wide, spaced
+  two-column composer with a 4:5 media stage, a labelled caption field and
+  compact Location/Tags inputs; only status, validation and counts are shown as
+  text. `npm run dev` opens a browser; a boot that cannot load its bundle now
+  reports the failure on the splash instead of lifting it into a silent black
+  page (a healthy slow boot cancels the failsafe).
 - Toasts for purchases/unlocks live in the header 🔔 tab (capped at 50, no
   floating overlay spam).
 - The Goon Panel scores on **press** (`pointerdown`), not release, so a click
@@ -609,6 +615,17 @@ product path.
   to MEDIA rows whose bytes cannot be resolved, and the feed projection no
   longer invents `/api/objects/<id>` for a caption-only local object. The 18+
   gate is untouched.
+- **The node no longer invents media for text rows (2026-11-28).**
+  `serializePost` only emits a url/media for an object that actually has bytes
+  (`mime_type: text/plain` with zero bytes and no `content_url` is text), and a
+  text row in a `post_group` keeps its real image siblings even when it is the
+  primary row. `readPostContent` guards stale `/api/objects/<id>` urls on a
+  text/plain primary while still yielding to those siblings. A single-media
+  row whose bytes are terminally gone now collapses its whole card to zero
+  height (no empty bordered bar) and stays mounted for the reversible retry;
+  a deep-linked or multi-image post never collapses. The red blocks seen in an
+  earlier screenshot were a 1×1 E2E fixture pixel scaled up, not a product
+  error style; that fixture is now a neutral pixel.
 - **One detail sidepanel for feed and profile (2026-11-25).** Clicking a post in
   the feed opens the SAME `ProfileExpandedPost` inside the right `SideSheet` that
   the profile grid uses, so the image sidepanel is visually identical in both
@@ -1217,6 +1234,32 @@ were hard to build. Every surface that mentioned them was removed with them.
   roster. It is a self-ping ("I am here"), offered on your own profile only;
   there is no route that pings another player.
 
+**Cards as keepsakes: badge, collections, chat (2026-11-28).** The `clicker!`
+badge is the reserved `clicker` tag on a card forged from a clicker keepsake
+(`CreateCardModal`, `GameCard`, `CardTile`, profile Cards tab, chat shares). The
+main forge path now forwards the verified local bytes and an explicit flag, so
+a real clicker find gets the badge instead of losing it to a hotlinked booru
+URL. This is self-attestation, not proof of origin.
+
+- **Collections are local, never g$.** `game/collections.ts` groups ≥3 cards
+  sharing ≥2 tags from ≥2 distinct known `creatorId`s; cards with unknown
+  creator cannot vouch for the "different creators" claim. One-shot
+  `redeemCollection` credits bounded local pts/shards (and the lifetime shard
+  counter), persists claimed set ids in the save, and shows a Steam-like shelf
+  on the profile. `POST /api/cards/:id/cashout` and `shardRedeem` are untouched.
+- **Cards in chat and gamble matches.** `utils/cardChat.ts` carries a bounded,
+  strict card share in a sealed DM (`DmBody.c`) or a `card_queue` text token;
+  the read-only picker never calls `transferCard`. Wagers use
+  `utils/duelSeed.ts` commit → reveal over the same sealed lane; the panel
+  shows the real result and an explicit, separate gift action. It honestly says
+  that no bytes or points move automatically — local keepsakes cannot be
+  revoked from another machine.
+- **Custom chat emotes.** `utils/customEmotes.ts` accepts only a short `:key:`,
+  jpeg bytes ≤10 KiB, and a sha256 hash; bytes use the existing durable local
+  object path and the reaction carries an optional bounded `em` ref. A peer
+  without the bytes sees the short code, never a fabricated picture, and an
+  inbound hash that disagrees with the local registry is ignored.
+
 **Admin parity is enforced both ways** (`apps/desktop/src/admin/adminEndpointParity.test.ts`):
 every admin request the client makes must exist on the server with the SAME
 verb, and every admin route on the server must have a caller in the product
@@ -1581,7 +1624,11 @@ server change. An older client gets an unopenable body kind and ignores it, so
 the wire stays compatible: `dm` (send), `dm_ack` (delivery), `dm_read` (read
 watermark), `dm_edit` (author-only, last-write-wins on `ts`), `dm_del`
 (delete-for-everyone), `dm_react` (per-actor aggregation), `dm_typing`
-(transient, never persisted).
+(transient, never persisted). Two optional, bounded fields ride inside those
+bodies (2026-11-28): `c` on `dm` is a strict card share (strictly parsed in
+`card_queue` text tokens too), and `em` on `dm_react` is a custom-emote ref whose
+hash is accepted only when it matches the receiver's local registry. Both are
+ignored by older clients; they never carry a URL or executable content.
 
 **Delivery ladder** — only what the peer actually proved: `sending` →
 `delivered` on a real `dm_ack` → `Seen` only from a real `dm_read` watermark

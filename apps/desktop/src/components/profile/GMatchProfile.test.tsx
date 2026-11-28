@@ -329,4 +329,17 @@ describe('GMatchProfile', () => {
     expect(screen.getAllByRole('button', { name: 'Share' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Profile settings' })).toHaveLength(1);
   });
+
+  it('badges a clicker keepsake in the Cards tab from its reserved tag', async () => {
+    const cards = [{
+      id: 'obj-clicker', owner_id: 'user_123', size_bytes: 1, mime_type: 'image/jpeg',
+      created_at: '2026-01-01T00:00:00.000Z', content_url: 'https://example.com/foe.jpg',
+      caption: 'Found foe', tags: ['clicker', 'hentai'],
+    }];
+    const { container } = render(
+      <GMatchProfile identity={fakeIdentity} myUser={fakeUser} posts={[]} cards={cards as never} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Cards' }));
+    expect(container.querySelector('[data-clicker-badge]')).toHaveTextContent('clicker!');
+  });
 });

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { OrbitIdentity } from '@orbit/crypto'
 import { MailClient, type MailSocket } from '../utils/mail-client'
-import { DmManager, DmStore, scopedKey, type DmMessage } from '../utils/mail-dm'
+import { DmManager, DmStore, scopedKey, type DmMessage, type DmEmoteRef } from '../utils/mail-dm'
+import type { CardShare } from '../utils/cardChat'
 import { seal1to1, open1to1 } from '@orbit/protocol'
 import { sendSwarmFrame, setSwarmDmHandler } from '../utils/p2pSwarm'
 import { DominationMeshManager } from '../utils/dominationMeshManager'
@@ -297,7 +298,12 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
   // The sender is always the local user, so the name is read from the shared
   // storage key rather than threaded through every call site — a caller that
   // forgot to pass it is exactly how names went missing.
-  const send = useCallback(async (peerId: string, text: string, attachmentId?: string, opts?: { replyToId?: string }): Promise<DmMessage | null> => {
+  const send = useCallback(async (
+    peerId: string,
+    text: string,
+    attachmentId?: string,
+    opts?: { replyToId?: string; card?: CardShare },
+  ): Promise<DmMessage | null> => {
     if (!managerRef.current) return null
     return managerRef.current.send(peerId, text, attachmentId, ownDisplayName() || undefined, opts)
   }, [])
@@ -326,8 +332,8 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
   )
 
   const react = useCallback(
-    (peerId: string, id: string, emoji: string, on: boolean): Promise<boolean> => {
-      return managerRef.current?.react(peerId, id, emoji, on) ?? Promise.resolve(false)
+    (peerId: string, id: string, emoji: string, on: boolean, em?: DmEmoteRef): Promise<boolean> => {
+      return managerRef.current?.react(peerId, id, emoji, on, em) ?? Promise.resolve(false)
     },
     [],
   )

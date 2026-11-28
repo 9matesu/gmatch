@@ -355,7 +355,7 @@ function KeepsakeErrorState({
 }
 
 export interface IdleGalleryViewProps {
-  onCreateCard?: (media: { url: string; tags: string[]; name: string }) => void
+  onCreateCard?: (media: { url: string; tags: string[]; name: string; clicker?: boolean }) => void
   onSetWallpaper?: (url: string, target?: 'app' | 'os', mime?: string) => void
   onRepostImage?: (media: { url: string; tags: string[]; name?: string; kind?: 'video' | 'image'; mimeType?: string }) => void
   onAddToStory?: (media: { url: string; tags: string[]; name?: string; kind?: 'video' | 'image'; mimeType?: string }) => void
@@ -437,10 +437,13 @@ export default function IdleGalleryView({
           })
           break
         case 'card':
+          // Every keep here is clicker-derived: forward verified local bytes
+          // and stamp the origin so the forge tags the card for its badge.
           onCreateCard?.({
-            url: img.url,
+            url: forwardUrlRef.current(img),
             tags: img.tags.slice(0, 8),
             name: img.tags.slice(0, 3).join(' ') || 'Keepsake',
+            clicker: true,
           })
           break
         case 'feature':
@@ -1327,12 +1330,14 @@ export default function IdleGalleryView({
                   size="sm"
                   onClick={() =>
                     onCreateCard({
-                      url:
+                      url: viewerLocalUrl ?? (
                         viewer.kind === 'video' && viewer.url.includes('redgifs')
                           ? redgifsPlayable(viewer.url)
-                          : viewer.url,
+                          : viewer.url
+                      ),
                       tags: viewer.tags.slice(0, 8),
                       name: viewer.tags.slice(0, 3).join(' ') || 'Keepsake',
+                      clicker: true,
                     })
                   }
                   title="Turn into card"

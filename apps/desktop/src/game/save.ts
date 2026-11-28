@@ -52,6 +52,8 @@ export interface SaveData {
   coRules: { a: string; b: string; count: number }[]
   /** Player-owned idle feed sources (custom URLs / local folders). */
   customSources: CustomSource[]
+  /** One-shot LOCAL collection bonus claims (set ids). No g$, no version bump. */
+  collections?: { claimedIds: string[] }
   allowReal?: boolean
   allowHentai?: boolean
   lastSeenAt: number
@@ -87,6 +89,7 @@ export function defaultSave(now = Date.now()): SaveData {
     userExcludes: [],
     coRules: [],
     customSources: [],
+    collections: { claimedIds: [] },
     allowReal: true,
     allowHentai: true,
     lastSeenAt: now,
@@ -166,6 +169,7 @@ export function deserialize(raw: string | null | undefined): SaveData | null {
     userExcludes: arr<string>(d.userExcludes),
     coRules: (Array.isArray(d.coRules) ? d.coRules : []).filter((r: any) => typeof r?.a === 'string' && typeof r?.b === 'string').slice(0, 200),
     customSources: sanitizeCustomSources((d as Partial<SaveData>).customSources),
+    collections: sanitizeCollections(d.collections),
     allowReal: d.allowReal !== false,
     allowHentai: d.allowHentai !== false,
     lastSeenAt: num(d.lastSeenAt, 0),
@@ -190,6 +194,18 @@ function migrateGalleryImage(g: Partial<GalleryImage>): GalleryImage {
   delete (out as any).localStatus
   delete (out as any).localHash
   return out as GalleryImage
+}
+
+/** Only string set ids survive a round-trip; deduped and bounded. */
+function sanitizeCollections(v: unknown): { claimedIds: string[] } {
+  const raw = (v as { claimedIds?: unknown } | null)?.claimedIds
+  if (!Array.isArray(raw)) return { claimedIds: [] }
+  const seen = new Set<string>()
+  for (const id of raw) {
+    if (typeof id === 'string' && id) seen.add(id)
+    if (seen.size >= 500) break
+  }
+  return { claimedIds: [...seen] }
 }
 
 function sanitizeCustomSources(v: unknown): CustomSource[] {

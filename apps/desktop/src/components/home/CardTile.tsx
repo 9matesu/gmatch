@@ -5,6 +5,7 @@ import { isMediaVideo } from '../../utils/media'
 import { MediaBadge } from '../MediaBadge'
 import { GameCard } from '../cards/GameCard'
 import { computeCardRarity, RARITY_TIERS, parseTags } from '@orbit/shared'
+import { isClickerCard } from '../../utils/cardCollection'
 import type { User } from '@orbit/shared'
 import { useNow } from '../../hooks/useNow'
 import { Check, Clock, Gift, Heart, Maximize2, Eye } from 'lucide-react'
@@ -46,6 +47,8 @@ export interface CardTileItem {
   description?: string | null
   frame?: string
   accent_color?: string
+  /** Cosmetic origin: forged from a clicker keepsake (or tagged as one). */
+  clicker?: boolean
 }
 
 export function CardTile({
@@ -188,6 +191,7 @@ export function CardTile({
         value={hasValuation ? cardValue : undefined}
         accentColor={item.accent_color}
         frame={frameType}
+        clicker={item.clicker ?? isClickerCard(item)}
         selected={selected}
         footerExtra={footerExtra}
       >

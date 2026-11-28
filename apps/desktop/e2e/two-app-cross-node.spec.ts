@@ -35,8 +35,10 @@ const ELECTRON_NAME = 'CrossNode Electron'
 const MSG = 'cross-node sealed hello from the browser'
 const CAPTION = 'cross-node-post-seen-by-electron'
 
+// One opaque neutral-gray pixel: the old half-transparent red pixel was scaled
+// up by object-contain into a red rectangle that read as a product error.
 const PNG_1x1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==',
   'base64',
 )
 

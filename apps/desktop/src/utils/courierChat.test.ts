@@ -59,4 +59,14 @@ describe('courierThreadToChatMessages', () => {
   it('tolerates a missing thread', () => {
     expect(courierThreadToChatMessages({ thread: undefined, peerId: peer, selfId: self, resolveName: () => 'x' })).toEqual([])
   })
+
+  it('carries card shares and custom-emote hashes through', () => {
+    const share = {
+      id: 'c1', mediaId: 'm1', name: 'Dragon', tags: ['fire'], description: 'hot',
+      rarity: 'gold', value: 2500, creatorId: 'me',
+    }
+    const [row] = run([msg({ card: share, reactionEmotes: { ':fire:': 'a'.repeat(64) } })])
+    expect(row.card).toEqual(share)
+    expect(row.reactionEmotes).toEqual({ ':fire:': 'a'.repeat(64) })
+  })
 })

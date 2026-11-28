@@ -1,5 +1,5 @@
 import { parseTags } from '@orbit/shared'
-import type { CanonicalCard } from '../utils/cardCollection'
+import { isClickerCard, type CanonicalCard } from '../utils/cardCollection'
 
 /**
  * Overlay an item's canonical card onto the raw media object for gallery
@@ -25,6 +25,7 @@ export function applyCanonicalCard<T extends Record<string, any>>(
     rarity: canonical.rarity,
     frame: canonical.frame,
     accent_color: canonical.accentColor,
+    clicker: item.clicker ?? isClickerCard(canonical),
     tags,
     description: canonical.description ?? item.description,
     likes_count: canonical.likeCount ?? item.likes_count ?? 0,

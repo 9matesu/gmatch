@@ -55,6 +55,12 @@ describe('applyCanonicalCard', () => {
     expect(mapped.tags).toEqual(['x', 'y'])
   })
 
+  it('threads the clicker origin through so the card tile can badge it', () => {
+    expect(applyCanonicalCard(raw, card({ tags: ['clicker', 'hentai'] })).clicker).toBe(true)
+    expect(applyCanonicalCard({ ...raw, clicker: true }, card({ tags: ['hentai'] })).clicker).toBe(true)
+    expect(applyCanonicalCard(raw, card({ tags: ['hentai'] })).clicker).toBe(false)
+  })
+
   it('maps value/rarity/likes onto both legacy field names', () => {
     const mapped = applyCanonicalCard(raw, card({ value: 800, rarity: 'gold', likeCount: 42 }))
     expect(mapped.value).toBe(800)

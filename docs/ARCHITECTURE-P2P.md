@@ -263,12 +263,12 @@ decrypted body kind (`utils/mail-dm.ts`, one decoder):
 
 | kind | meaning | auth/rule |
 |---|---|---|
-| `dm` | message (text + optional attachment id) | signed, sealed to the recipient's `encryptionPubHex` |
+| `dm` | message (text + optional attachment id; optional bounded `c` card share) | signed, sealed to the recipient's `encryptionPubHex` |
 | `dm_ack` | delivery acknowledgement | flips the sender's row to `delivered` |
 | `dm_read` | read watermark (`ts`) | flips to `Seen` only when `readTs >= msg.ts`, view-gated on the reader's side |
 | `dm_edit` | correction | author-only, last-write-wins on `ts` |
 | `dm_del` | delete-for-everyone | leaves a local tombstone; a replay cannot resurrect it |
-| `dm_react` | emoji reaction | aggregated per actor; attributed to the thread peer |
+| `dm_react` | emoji reaction (optional bounded `em` ref: `:key:` + sha256) | aggregated per actor; attributed to the thread peer; an inbound emote hash is stored only when it matches the receiver's local registry |
 | `dm_typing` | transient ping | never persisted; throttled 3s, fresh for 8s |
 
 Unknown kinds are ignored by older clients (the body fails to decode), so the

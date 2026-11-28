@@ -19,5 +19,12 @@ initSecureStorage()
   .catch(() => { /* falls back to localStorage mode */ })
   .finally(() => {
     window.gmatch?.bootMark?.('secure-storage:ready')
-    void import('./boot').then((m) => m.mount())
+    void import('./boot')
+      .then((m) => m.mount())
+      .catch((err) => {
+        logger.error('boot', err)
+        // The inline shell script owns the message and the same boot-status
+        // element; this only reports the reason and surfaces that failure.
+        ;(window as unknown as { gmatchBootFail?: () => void }).gmatchBootFail?.()
+      })
   })

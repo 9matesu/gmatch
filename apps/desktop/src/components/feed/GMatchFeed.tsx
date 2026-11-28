@@ -1222,14 +1222,19 @@ function GMatchFeedImpl({
             const isObjectMedia = OBJECT_URL_RE.test(mediaUrl) || !mediaUrl;
             const isVideo = videoCache(post);
            const isNewPost = animatedPostIds.has(post.id);
-            // A media post whose bytes are gone is a zero-height mount, not a
-            // text card: hide the byline/words/actions until a retry fills it.
+            // A single-media post whose bytes are gone is a zero-height mount,
+            // not a text card: hide byline/words/actions until a retry fills it.
             const mediaDead = !textOnly && deadPosts.has(post.id);
            const multiMedia = content.media && content.media.length > 1 ? content.media : null;
             const currentIdx = multiMedia ? Math.min(Math.max(0, mediaIdx[post.id] || 0), multiMedia.length - 1) : 0;
             // Inline expand: the clicked card grows in place (image only), no
             // side sheet. Click again / Esc collapses.
             const expanded = expandedPostId === post.id;
+            // A dead mark belongs to the whole post id, but one dead carousel
+            // item must not erase its working siblings or the navigation. Only
+            // a single-media post with nothing left to navigate to collapses,
+            // and never while the post is expanded (a deep link must show it).
+            const collapseDead = mediaDead && !expanded && !multiMedia;
 
             return post.is_sponsored ? (
               <article
@@ -1286,8 +1291,13 @@ function GMatchFeedImpl({
                 data-post-id={post.id}
                 onContextMenu={(e) => { e.preventDefault(); openPostMenu(post, { x: e.clientX, y: e.clientY }) }}
                 className={classes(
-                  'cv-row relative flex flex-col mb-3 break-inside-avoid',
-                  COLOR.surfaceRaised, 'border', COLOR.edge, RADIUS.control, 'overflow-hidden',
+                  'cv-row relative flex flex-col break-inside-avoid overflow-hidden',
+                  // A single-media row whose bytes are gone collapses entirely
+                  // — no empty bordered bar. The article and ObjectImage stay
+                  // mounted so a retry can fill the very same tile again.
+                  collapseDead
+                    ? 'h-0 mb-0 p-0 border-0 bg-transparent'
+                    : classes('mb-3', COLOR.surfaceRaised, 'border', COLOR.edge, RADIUS.control),
                   // One card, centred in the feed column: the expanded post
                   // supplies the content, not a nested card.
                   expanded && classes(LAYOUT.center, 'w-full', DIALOG_WIDTH.lg),
@@ -1491,7 +1501,7 @@ function GMatchFeedImpl({
                   );
                 })()}
 
-                {!mediaDead && (<>
+                {!collapseDead && (<>
                 {textOnly ? (
                   /* TEXT POST — a clean card: author, words, actions. There is
                      no media panel, no placeholder and no media probe; the row
@@ -1677,7 +1687,7 @@ function GMatchFeedImpl({
                 </div>
                 </>)}
                 </>)}
-                {expanded && !mediaDead && (
+                {expanded && (
                   <ProfileExpandedPost
                     post={post}
                     onClose={() => toggleExpand(post)}

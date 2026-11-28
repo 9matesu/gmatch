@@ -6,6 +6,9 @@ import { CardTile } from './CardTile';
 vi.mock('../ObjectImage', () => ({
   ObjectImage: () => null,
 }));
+vi.mock('../../hooks/useObjectImage', () => ({
+  useObjectImage: () => ({ url: null, failed: false, isVideo: false, isLink: false, linkUrl: null, awaitingSeeder: false }),
+}));
 
 const base = {
   id: 'obj-1',
@@ -26,5 +29,22 @@ describe('CardTile valuation footer', () => {
     expect(container.textContent).not.toMatch(/g\$ 0/);
     // title + owner rows still render
     expect(screen.getByText('Test Card')).toBeInTheDocument();
+  });
+});
+
+describe('CardTile clicker badge', () => {
+  it('paints the badge for an explicit clicker card', () => {
+    const { container } = render(<CardTile item={{ ...base, clicker: true } as never} />);
+    expect(container.querySelector('[data-clicker-badge]')).toHaveTextContent('clicker!');
+  });
+
+  it('paints the badge for a node-backed card carrying the reserved tag', () => {
+    const { container } = render(<CardTile item={{ ...base, tags: ['clicker', 'hentai'] } as never} />);
+    expect(container.querySelector('[data-clicker-badge]')).toHaveTextContent('clicker!');
+  });
+
+  it('never paints the badge on an ordinary card', () => {
+    const { container } = render(<CardTile item={{ ...base, tags: ['hentai'] } as never} />);
+    expect(container.querySelector('[data-clicker-badge]')).toBeNull();
   });
 });

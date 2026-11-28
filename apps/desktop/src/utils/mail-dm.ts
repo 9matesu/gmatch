@@ -9,6 +9,8 @@ import { isPrivateNodeUrl, peerNodeFor } from './peerNodes'
 import { getCentralApiUrl } from './central'
 import { PEER_ONLINE_EVENT } from './p2pSwarm'
 import { isContentAddress } from './contentAddressedMedia'
+import { normalizeCardShare, type CardShare } from './cardChat'
+import { emoteCode, isValidEmoteHash, loadEmotes, normaliseEmoteKey } from './customEmotes'
 
 /**
  * Courier-backed DM layer (plan P3.2). Source of truth is LOCAL
@@ -68,8 +70,23 @@ export interface DmMessage {
   deletedTs?: number
   /** emoji -> actor orbit ids. A set per emoji, so retries cannot double-count. */
   reactions?: Record<string, string[]>
+  /** Custom emote code -> content hash, so a reaction can resolve real bytes. */
+  reactionEmotes?: Record<string, string>
+  /** Display-only card share sealed in the DM body (never an ownership claim). */
+  card?: CardShare
   /** Own messages only: highest ts the peer has confirmed reading. */
   readTs?: number
+}
+
+/** Bounded custom-emote reference carried by a sealed reaction. */
+export interface DmEmoteRef { k: string; h: string }
+
+function normaliseEmoteRef(raw: unknown): DmEmoteRef | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const k = normaliseEmoteKey(r.k)
+  const h = isValidEmoteHash(r.h) ? r.h : null
+  return k && h ? { k, h } : null
 }
 
 const THREADS_KEY = 'orbit_mail_threads_v1'
@@ -252,6 +269,8 @@ export class DmStore {
       existing.text = ''
       delete existing.attachmentId
       delete existing.reactions
+      delete existing.reactionEmotes
+      delete existing.card
       existing.deletedTs = Date.now()
     } else {
       t.push({
@@ -321,12 +340,12 @@ function normaliseEmoji(emoji: unknown): string | null {
 /** Sealed body kinds. `dm`/`dm_ack` predate the rest; every field stays
  * optional so an older client can keep decoding what it understands. */
 export type DmBody =
-  | { t: 'dm'; id: string; text?: string; ts?: number; e?: string; a?: string; n?: string; r?: string }
+  | { t: 'dm'; id: string; text?: string; ts?: number; e?: string; a?: string; n?: string; r?: string; c?: CardShare }
   | { t: 'dm_ack'; id: string; e?: string }
   | { t: 'dm_read'; id: string; upTo: number; e?: string }
   | { t: 'dm_edit'; id: string; text: string; ts: number; e?: string }
   | { t: 'dm_del'; id: string; ts: number; e?: string }
-  | { t: 'dm_react'; id: string; emoji: string; op: 'add' | 'remove'; ts: number; e?: string }
+  | { t: 'dm_react'; id: string; emoji: string; op: 'add' | 'remove'; ts: number; e?: string; em?: DmEmoteRef }
   | { t: 'dm_typing'; at: number; e?: string }
 
 function epochField(epoch?: string): { e?: string } {
@@ -342,6 +361,7 @@ function epochField(epoch?: string): { e?: string } {
  * message id and survives persistence + reconnection. */
 export function encodeDmBody(msg: DmMessage, epoch?: string): string {
   const name = msg.senderName?.trim()
+  const card = normalizeCardShare(msg.card)
   return JSON.stringify({
     t: 'dm',
     id: msg.id,
@@ -353,6 +373,7 @@ export function encodeDmBody(msg: DmMessage, epoch?: string): string {
     // it from its roster rather than overriding a name the roster already has.
     ...(name ? { n: name } : {}),
     ...(msg.replyToId ? { r: msg.replyToId } : {}),
+    ...(card ? { c: card } : {}),
   })
 }
 export function encodeAckBody(refId: string, epoch?: string): string {
@@ -373,8 +394,10 @@ export function encodeReactBody(
   op: 'add' | 'remove',
   ts: number,
   epoch?: string,
+  em?: DmEmoteRef,
 ): string {
-  return JSON.stringify({ t: 'dm_react', id, emoji, op, ts, ...epochField(epoch) })
+  const ref = normaliseEmoteRef(em)
+  return JSON.stringify({ t: 'dm_react', id, emoji, op, ts, ...epochField(epoch), ...(ref ? { em: ref } : {}) })
 }
 export function encodeTypingBody(at: number, epoch?: string): string {
   return JSON.stringify({ t: 'dm_typing', at, ...epochField(epoch) })
@@ -421,6 +444,8 @@ export function decodeBody(json: string): DmBody | null {
     if (typeof parsed.a === 'string' && parsed.a) body.a = parsed.a
     if (typeof parsed.n === 'string' && parsed.n) body.n = parsed.n
     if (typeof parsed.r === 'string' && parsed.r) body.r = parsed.r
+    const card = normalizeCardShare(parsed.c)
+    if (card) body.c = card
     return body
   }
 
@@ -447,7 +472,8 @@ export function decodeBody(json: string): DmBody | null {
     const emoji = normaliseEmoji(parsed.emoji)
     const op = parsed.op === 'add' || parsed.op === 'remove' ? parsed.op : null
     if (ts === null || !emoji || !op) return null
-    return { t, id, emoji, op, ts, ...base }
+    const em = normaliseEmoteRef(parsed.em)
+    return { t, id, emoji, op, ts, ...base, ...(em ? { em } : {}) }
   }
 
   return null
@@ -590,9 +616,10 @@ export class DmManager {
     text: string,
     attachmentId?: string,
     senderName?: string,
-    opts?: { replyToId?: string },
+    opts?: { replyToId?: string; card?: CardShare },
   ): Promise<DmMessage> {
     const keys = this.deps.store.peerKeys(peerId)
+    const card = normalizeCardShare(opts?.card)
     const msg: DmMessage = {
       id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       peerId,
@@ -603,6 +630,7 @@ export class DmManager {
       ...(attachmentId ? { attachmentId } : {}),
       ...(senderName?.trim() ? { senderName: senderName.trim() } : {}),
       ...(opts?.replyToId ? { replyToId: opts.replyToId } : {}),
+      ...(card ? { card } : {}),
     }
     this.deps.store.appendLocal(msg)
     this.deps.onThreadChanged(peerId)
@@ -731,7 +759,7 @@ export class DmManager {
   }
 
   /** Add/remove one reaction as this identity. Reverts on a failed send. */
-  async react(peerId: string, id: string, emoji: string, on: boolean): Promise<boolean> {
+  async react(peerId: string, id: string, emoji: string, on: boolean, em?: DmEmoteRef): Promise<boolean> {
     const clean = normaliseEmoji(emoji)
     if (!clean) return false
     const msg = this.deps.store.thread(peerId).find((m) => m.id === id)
@@ -747,12 +775,18 @@ export class DmManager {
         else delete next[clean]
         if (Object.keys(next).length) m.reactions = next
         else delete m.reactions
+        const ref = normaliseEmoteRef(em)
+        const hashes = { ...(m.reactionEmotes ?? {}) }
+        if (ref && set.size) hashes[clean] = ref.h
+        else delete hashes[clean]
+        if (Object.keys(hashes).length) m.reactionEmotes = hashes
+        else delete m.reactionEmotes
       })
       this.deps.onThreadChanged(peerId)
     }
     apply(on)
     try {
-      await this.sendBody(peerId, encodeReactBody(id, clean, on ? 'add' : 'remove', Date.now(), this.epochId()))
+      await this.sendBody(peerId, encodeReactBody(id, clean, on ? 'add' : 'remove', Date.now(), this.epochId(), em))
       return true
     } catch {
       apply(!on)
@@ -815,6 +849,7 @@ export class DmManager {
     id: string,
     emoji: string,
     op: 'add' | 'remove',
+    em?: DmEmoteRef,
   ): void {
     const clean = normaliseEmoji(emoji)
     if (!clean) return
@@ -829,6 +864,15 @@ export class DmManager {
       else delete next[clean]
       if (Object.keys(next).length) m.reactions = next
       else delete m.reactions
+      const ref = normaliseEmoteRef(em)
+      const hashes = { ...(m.reactionEmotes ?? {}) }
+      // The code names OUR emote: a peer cannot re-point it at different bytes
+      // (or at a key this device never registered).
+      const local = ref ? loadEmotes(this.deps.identity.orbitId)[emoteCode(ref.k)] : undefined
+      if (ref && set.size && local?.hash === ref.h) hashes[clean] = ref.h
+      else delete hashes[clean]
+      if (Object.keys(hashes).length) m.reactionEmotes = hashes
+      else delete m.reactionEmotes
     })
     this.deps.onThreadChanged(peerId)
   }
@@ -882,7 +926,7 @@ export class DmManager {
     }
 
     if (body.t === 'dm_react') {
-      this.applyRemoteReaction(peerId, body.id, body.emoji, body.op)
+      this.applyRemoteReaction(peerId, body.id, body.emoji, body.op, body.em)
       return true
     }
 
@@ -904,6 +948,7 @@ export class DmManager {
       // its roster for those, which is the pre-fix behaviour.
       ...(typeof body.n === 'string' && body.n ? { senderName: body.n } : {}),
       ...(typeof body.r === 'string' && body.r ? { replyToId: body.r } : {}),
+      ...(body.c ? { card: body.c } : {}),
     }
     this.deps.store.appendLocal(inbound)
     this.deps.onThreadChanged(peerId)

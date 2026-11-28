@@ -68,6 +68,7 @@ describe('GMatchFeed text posts', () => {
     expect(screen.queryByText(/media panel|No preview|Loading media/i)).toBeNull();
     expect(card.querySelector('img, video')).toBeNull();
     expect(card.querySelector('.group\\/post')).toBeNull();
+    expect(card.className).not.toContain('h-0');
   });
 
   it('never hides a text post when media would be unavailable', () => {
@@ -118,5 +119,9 @@ describe('GMatchFeed text posts', () => {
     expect(screen.queryByRole('button', { name: 'Like post' })).toBeNull();
     expect(screen.queryByText(/No preview|Loading media/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'media panel' })).toBeTruthy();
+    // A dead MEDIA row collapses; a genuine text row never enters that branch.
+    const dead = container.querySelector('article') as HTMLElement;
+    expect(dead.className).toContain('h-0');
+    expect(dead.className).toContain('border-0');
   });
 });

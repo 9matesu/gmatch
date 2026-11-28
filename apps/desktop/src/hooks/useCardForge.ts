@@ -4,7 +4,7 @@ export interface CardForgeOpen {
   /** Starter requirement copy (e.g. "build 5 cards to duel"). */
   needed?: number
   /** A keepsake chosen elsewhere (profile, feed, gallery). */
-  prefill?: { url: string; tags: string[]; name: string } | null
+  prefill?: { url: string; tags: string[]; name: string; clicker?: boolean } | null
   /** A local file already in hand (drop/paste path). */
   file?: File | null
 }

@@ -159,6 +159,10 @@ export interface ChatMessage {
   deletedAt?: number;
   /** emoji -> actor orbit ids (sealed courier reactions). */
   reactions?: Record<string, string[]>;
+  /** Custom emote code -> hash, so a reaction can resolve its bytes. */
+  reactionEmotes?: Record<string, string>;
+  /** Display-only card share carried by a sealed DM or a card_queue token. */
+  card?: import('../utils/cardChat').CardShare;
 }
 
 /**

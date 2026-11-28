@@ -1,5 +1,6 @@
 import type { ChatMessage } from '../hooks/useP2P'
 import type { DmMessage } from './mail-dm'
+import { parseCardText } from './cardChat'
 
 /**
  * Courier thread → chat row shape.
@@ -22,6 +23,7 @@ export function courierThreadToChatMessages(args: {
   if (!Array.isArray(thread)) return []
   return thread.map((m) => {
     const senderId = m.own ? selfId : peerId
+    const inline = parseCardText(m.text || '')
     return {
       id: m.id,
       senderId,
@@ -34,6 +36,8 @@ export function courierThreadToChatMessages(args: {
       editedAt: m.editedTs ? new Date(m.editedTs).toISOString() : undefined,
       deletedAt: m.deletedTs,
       reactions: m.reactions,
+      reactionEmotes: m.reactionEmotes,
+      card: m.card ?? inline.card,
       attachmentId: m.attachmentId,
       attachmentUrl: m.attachmentId ? `/api/objects/${m.attachmentId}` : undefined,
     }
@@ -57,7 +61,8 @@ export function chatRowEqual(a: ChatMessage, b: ChatMessage): boolean {
     a.deletedAt !== b.deletedAt ||
     a.editedAt !== b.editedAt ||
     a.replyToId !== b.replyToId ||
-    a.attachmentId !== b.attachmentId
+    a.attachmentId !== b.attachmentId ||
+    (a.card?.id || '') !== (b.card?.id || '')
   ) {
     return false
   }

@@ -64,6 +64,39 @@ describe('CreatePostModal layout', () => {
     expect(caption.rows).toBe(2);
     expect(container.querySelector('[class*="md:grid-cols-2"]')).toBeTruthy();
   });
+
+  it('labels the caption, keeps honest counts, and drops flavor copy', () => {
+    render(<CreatePostModal identity={identity} onClose={() => {}} toast={vi.fn()} />);
+    expect(screen.getByText('Caption')).toBeInTheDocument();
+    expect(screen.getByText('0/10 added')).toBeInTheDocument();
+    expect(screen.queryByText(/no media needed/i)).toBeNull();
+    expect(screen.queryByText(/images and video, up to/i)).toBeNull();
+  });
+
+  it('uses compact metadata placeholders once media is attached', () => {
+    render(
+      <CreatePostModal
+        identity={identity}
+        onClose={() => {}}
+        toast={vi.fn()}
+        initialMedia={[{ id: 'm1', previewUrl: 'blob:preview' }]}
+      />,
+    );
+    expect(screen.getByPlaceholderText('Location')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Tags')).toBeInTheDocument();
+  });
+
+  it('opens the media stage at a portrait 4:5 ratio', () => {
+    const { container } = render(
+      <CreatePostModal
+        identity={identity}
+        onClose={() => {}}
+        toast={vi.fn()}
+        initialMedia={[{ id: 'm1', previewUrl: 'blob:preview' }]}
+      />,
+    );
+    expect(container.querySelector('img')?.className).toContain('aspect-[4/5]');
+  });
 });
 
 describe('CreatePostModal URL uploads', () => {

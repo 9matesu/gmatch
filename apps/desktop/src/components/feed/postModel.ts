@@ -61,6 +61,12 @@ export function readPostContent(post: PostLike | null | undefined): PostContent 
   const seen = new Set<string>();
   if (!post) return { text, media: undefined };
 
+  // A no-bytes PRIMARY row can carry a stale /api/objects/<id> url from an
+  // older node. It must still yield to real media siblings in a post_group,
+  // and a text/url LINK post keeps its http(s) url as media.
+  const textPlainPrimary = post.mime_type === 'text/plain'
+    && !/^https?:/i.test(post.localPreviewUrl || post.url || '');
+
   const add = (item: PostMedia) => {
     if (media.length >= MAX_CAROUSEL_MEDIA || seen.has(item.url)) return;
     seen.add(item.url);
@@ -83,7 +89,7 @@ export function readPostContent(post: PostLike | null | undefined): PostContent 
       add({ url: u, mimeType: matching?.mime_type ?? post.mime_type ?? undefined });
     }
   }
-  if (media.length === 0) {
+  if (media.length === 0 && !textPlainPrimary) {
     const url = post.localPreviewUrl || post.url;
     if (usableUrl(url)) {
       add({ id: post.id, url, mimeType: post.mime_type ?? undefined });

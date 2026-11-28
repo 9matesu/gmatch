@@ -125,13 +125,25 @@
         var theme = raw ? (JSON.parse(raw).theme || 'dark') : 'dark';
         if (theme === 'light') document.documentElement.className = 'boot-light';
       } catch (e) { /* private mode: dark is the safe default */ }
-      // Failsafe only: if the bundle never signals readiness (a crash, a module
-      // that failed to load), lift the cover rather than trapping the user on a
-      // splash forever. The normal path removes #boot the moment the feed lands,
-      // so this never fires in a healthy boot — it is not a delay.
-      setTimeout(function () {
-        var b = document.getElementById('boot');
-        if (b) b.remove();
+      // One visible boot failure, shared with main.tsx's import rejection.
+      // Keeping the cover is the point: lifting it used to reveal an empty
+      // shell and read as a silent black screen.
+      var bootFailTimer;
+      window.gmatchBootFail = function () {
+        clearTimeout(bootFailTimer); // one failure report, never a second from the failsafe
+        var status = document.getElementById('boot-status');
+        if (!status) return; // a healthy boot already lifted the cover
+        status.textContent = 'gMatch could not start. Restart the app and try again.';
+        status.setAttribute('role', 'alert');
+        status.setAttribute('aria-live', 'assertive');
+      };
+      // Failsafe only for a bundle that never started: main.tsx rewrites this
+      // status line as soon as it runs, and reports a failed import itself via
+      // gmatchBootFail(). A slow but progressing boot must not be called dead.
+      bootFailTimer = setTimeout(function () {
+        var status = document.getElementById('boot-status');
+        if (status && status.textContent !== 'Starting the node…') return;
+        window.gmatchBootFail();
       }, 12000);
     </script>
   </head>

@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ComponentProps, KeyboardEvent } from "react";
+import type { ComponentProps, KeyboardEvent, ReactNode } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
@@ -122,10 +122,20 @@ const BurstEmoji = memo(function BurstEmoji({ particle, size, onDone }: { partic
   );
 });
 
+export interface CustomEmoteOption {
+  code: string;
+  hash: string;
+}
+
 export type EmojiReactionProps = ComponentProps<"div"> & {
   emojis?: string[];
   emojiData?: EmojiData;
   onReact?: (name: string) => void;
+  /** Local custom emotes live in the SAME picker, never a second popover. */
+  customEmotes?: CustomEmoteOption[];
+  /** Render a custom pill from resolved bytes, or the code when they are absent. */
+  renderCustom?: (code: string, hash: string) => ReactNode;
+  onAddCustom?: () => void;
   size?: keyof typeof SIZES;
   align?: Align;
   asChild?: boolean;
@@ -135,6 +145,9 @@ export function EmojiReaction({
   emojis = DEFAULT_EMOJIS,
   emojiData = DEFAULT_EMOJI_DATA,
   onReact,
+  customEmotes = [],
+  renderCustom,
+  onAddCustom,
   size = "md",
   align = "center",
   asChild = false,
@@ -143,6 +156,10 @@ export function EmojiReaction({
   ...props
 }: EmojiReactionProps) {
   const s = SIZES[size];
+  const items = [...emojis, ...customEmotes.map((e) => e.code)];
+  const customByCode = new Map(customEmotes.map((e) => [e.code, e.hash]));
+  const addIndex = onAddCustom ? items.length : -1;
+  const itemCount = items.length + (onAddCustom ? 1 : 0);
   const reduced = useReducedMotion();
   const [open, setOpen] = useState(false);
   const [last, setLast] = useState<string | null>(null);
@@ -181,10 +198,11 @@ export function EmojiReaction({
   const react = useCallback((name: string, from: DOMRect) => {
     setLast(name); onReact?.(name);
     const bar = barRef.current?.getBoundingClientRect();
-    if (reduced || !bar) return;
+    // A custom code is not an Apple emoji name — never burst a broken glyph.
+    if (reduced || !bar || customByCode.has(name)) return;
     seed.current += BURST_COUNT;
     setParticles((prev) => [...prev, ...makeParticles(name, seed.current, from, bar)].slice(-MAX_PARTICLES));
-  }, [onReact, reduced]);
+  }, [onReact, reduced, customByCode]);
 
   const startHold = useCallback((name: string, from: DOMRect) => {
     react(name, from); stopHold();
@@ -208,7 +226,8 @@ export function EmojiReaction({
   }, [open, react]);
 
   const onMenuKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    const count = emojis.length;
+    const count = itemCount;
+    if (count === 0) return;
     let next = activeIndex;
     if (event.key === "ArrowRight") next = (activeIndex + 1) % count;
     else if (event.key === "ArrowLeft") next = (activeIndex - 1 + count) % count;
@@ -216,7 +235,7 @@ export function EmojiReaction({
     else if (event.key === "End") next = count - 1;
     else return;
     event.preventDefault(); setActiveIndex(next); itemRefs.current[next]?.focus();
-  }, [activeIndex, emojis.length]);
+  }, [activeIndex, itemCount]);
 
   const burst = particles.map((p) => <BurstEmoji key={p.id} particle={p} size={s.burst} onDone={settle} />);
   const Trigger = asChild ? Slot : "button";
@@ -240,26 +259,43 @@ export function EmojiReaction({
             >
               <div ref={placeBar} role="menu" aria-label="Pick a reaction" aria-orientation="horizontal" onKeyDown={onMenuKeyDown} className={cn("relative flex items-center rounded-full", SURFACE, s.pill)}>
                 {burst}
-                {emojis.map((name, i) => (
-                  <motion.button
-                    key={`${name}-${i}`}
-                    ref={(node: HTMLButtonElement | null) => { itemRefs.current[i] = node; }}
-                    type="button" role="menuitem" tabIndex={i === activeIndex ? 0 : -1}
-                    data-emoji={name} aria-label={label(name)}
-                    onFocus={() => setActiveIndex(i)}
-                    onPointerDown={(event: React.PointerEvent<HTMLButtonElement>) => startHold(name, event.currentTarget.getBoundingClientRect())}
-                    onPointerUp={stopHold} onPointerLeave={stopHold} onPointerCancel={stopHold}
-                    onClick={(event: React.MouseEvent<HTMLButtonElement>) => event.detail === 0 && react(name, event.currentTarget.getBoundingClientRect())}
-                    className="relative z-10 rounded-full p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    initial={reduced ? false : { scale: 0.4, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ type: "spring", stiffness: 800, damping: 25, delay: reduced ? 0 : 0.04 + i * 0.035 }}
-                    whileHover={reduced ? undefined : { scale: 1.28, y: -4 }}
-                    whileTap={{ scale: 0.92 }}
+                {items.map((name, i) => {
+                  const custom = i >= emojis.length ? customEmotes[i - emojis.length] : undefined;
+                  return (
+                    <motion.button
+                      key={`${name}-${i}`}
+                      ref={(node: HTMLButtonElement | null) => { itemRefs.current[i] = node; }}
+                      type="button" role="menuitem" tabIndex={i === activeIndex ? 0 : -1}
+                      data-emoji={name} aria-label={custom ? `Custom reaction ${name}` : label(name)}
+                      onFocus={() => setActiveIndex(i)}
+                      onPointerDown={(event: React.PointerEvent<HTMLButtonElement>) => startHold(name, event.currentTarget.getBoundingClientRect())}
+                      onPointerUp={stopHold} onPointerLeave={stopHold} onPointerCancel={stopHold}
+                      onClick={(event: React.MouseEvent<HTMLButtonElement>) => event.detail === 0 && react(name, event.currentTarget.getBoundingClientRect())}
+                      className="relative z-10 rounded-full p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      initial={reduced ? false : { scale: 0.4, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ type: "spring", stiffness: 800, damping: 25, delay: reduced ? 0 : 0.04 + i * 0.035 }}
+                      whileHover={reduced ? undefined : { scale: 1.28, y: -4 }}
+                      whileTap={{ scale: 0.92 }}
+                    >
+                      {custom ? (renderCustom?.(custom.code, custom.hash) ?? custom.code) : (
+                        <Emoji name={name} width={s.emoji} height={s.emoji} draggable={false} className="max-w-none" />
+                      )}
+                    </motion.button>
+                  );
+                })}
+                {onAddCustom && (
+                  <button
+                    ref={(node: HTMLButtonElement | null) => { itemRefs.current[addIndex] = node; }}
+                    type="button" role="menuitem" tabIndex={addIndex === activeIndex ? 0 : -1}
+                    aria-label="Add emote"
+                    onFocus={() => setActiveIndex(addIndex)}
+                    onClick={(event: React.MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); close(); onAddCustom(); }}
+                    className="relative z-10 rounded-full px-2 py-1 text-2xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Emoji name={name} width={s.emoji} height={s.emoji} draggable={false} className="max-w-none" />
-                  </motion.button>
-                ))}
+                    + emote
+                  </button>
+                )}
               </div>
               <span className={cn("absolute size-3 -translate-x-1/2 rounded-full", SURFACE, top ? "-bottom-1" : "-top-1")} style={{ left: placement.tailX }} />
               <span className={cn("absolute size-1.5 -translate-x-1/2 rounded-full", SURFACE, top ? "-bottom-4" : "-top-4")} style={{ left: placement.tailX + 6 }} />
@@ -276,7 +312,9 @@ export function EmojiReaction({
           className={asChild ? undefined : cn("relative z-10 grid place-items-center rounded-full text-foreground/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", SURFACE, s.trigger)}
         >
           {asChild ? children : open ? <X className={s.icon} strokeWidth={2} /> : last ? (
-            <Emoji name={last} width={s.emoji * 0.72} height={s.emoji * 0.72} draggable={false} className="max-w-none" />
+            customByCode.has(last)
+              ? (renderCustom?.(last, customByCode.get(last)!) ?? last)
+              : <Emoji name={last} width={s.emoji * 0.72} height={s.emoji * 0.72} draggable={false} className="max-w-none" />
           ) : (
             <SmileIcon className={s.icon} />
           )}

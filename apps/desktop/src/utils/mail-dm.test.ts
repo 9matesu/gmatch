@@ -17,6 +17,7 @@ import {
   encodeTypingBody,
   type DmMessage,
 } from './mail-dm'
+import { saveEmote } from './customEmotes'
 
 // jsdom in this repo does not expose localStorage; stub it like the other
 // persistence tests (onboardingState.test.ts pattern).
@@ -449,6 +450,54 @@ describe('DM reply, edit, delete, reactions, receipts, typing', () => {
     const { mgr, store } = managerFor(bob)
     store.appendLocal({ id: 'in-x', peerId: alice.orbitId, own: false, text: 'theirs', ts: 1, status: 'delivered' })
     expect(await mgr.edit(alice.orbitId, 'in-x', 'mine now')).toBe(false)
+  })
+
+  it('seals a bounded card share in c; older bodies without c still decode', () => {
+    const card = {
+      id: 'c1', mediaId: 'm1', name: 'Dragon', tags: ['fire'], description: 'hot',
+      rarity: 'gold', value: 2500, creatorId: 'me',
+    }
+    const msg: DmMessage = { id: 'm', peerId: 'p', own: true, text: 'gmatch:card:v1:x', ts: 1, status: 'sent', card }
+    expect(decodeBody(encodeDmBody(msg))).toMatchObject({ t: 'dm', c: card })
+    expect(decodeBody('{"t":"dm","id":"old","text":"hi"}')).toEqual({ t: 'dm', id: 'old', text: 'hi' })
+    const bad: DmMessage = { ...msg, card: { ...card, value: -5 } as never }
+    expect(decodeBody(encodeDmBody(bad))).not.toHaveProperty('c')
+  })
+
+  it('stores an inbound card share from the sealed body', () => {
+    const { mgr, store } = managerFor(bob)
+    const card = {
+      id: 'c2', mediaId: 'm2', name: 'Fox', tags: [], description: '',
+      rarity: 'silver', value: 600, creatorId: 'alice',
+    }
+    deliverAlice(mgr, JSON.stringify({ t: 'dm', id: 'shared', text: 'gmatch:card:v1:x', ts: 9, c: card }))
+    expect(store.thread(alice.orbitId)[0].card).toEqual(card)
+  })
+
+  it('carries a bounded custom-emote ref in a reaction and remembers its hash', () => {
+    const hash = 'a'.repeat(64)
+    expect(decodeBody(encodeReactBody('m', ':fire:', 'add', 1, undefined, { k: 'fire', h: hash })))
+      .toEqual({ t: 'dm_react', id: 'm', emoji: ':fire:', op: 'add', ts: 1, em: { k: 'fire', h: hash } })
+    expect(decodeBody(encodeReactBody('m', ':fire:', 'add', 1, undefined, { k: 'fire', h: 'nope' })))
+      .not.toHaveProperty('em')
+    const { mgr, store } = managerFor(bob)
+    // The code names OUR local emote: only a matching local hash is accepted.
+    expect(saveEmote(bob.orbitId, { key: 'fire', hash, bytes: 512 })).toBeTruthy()
+    deliverAlice(mgr, encodeDmBody({ id: 'r', peerId: bob.orbitId, own: true, text: 'x', ts: 1, status: 'sent' }))
+    deliverAlice(mgr, JSON.stringify({ t: 'dm_react', id: 'r', emoji: ':fire:', op: 'add', ts: 2, em: { k: 'fire', h: hash } }))
+    expect(store.thread(alice.orbitId)[0].reactionEmotes).toEqual({ ':fire:': hash })
+  })
+
+  it('ignores a peer pointing a local emote code at different bytes', () => {
+    const { mgr, store } = managerFor(bob)
+    expect(saveEmote(bob.orbitId, { key: 'fire', hash: 'a'.repeat(64), bytes: 512 })).toBeTruthy()
+    deliverAlice(mgr, encodeDmBody({ id: 'hijack', peerId: bob.orbitId, own: true, text: 'x', ts: 1, status: 'sent' }))
+    deliverAlice(mgr, JSON.stringify({
+      t: 'dm_react', id: 'hijack', emoji: ':fire:', op: 'add', ts: 2, em: { k: 'fire', h: 'b'.repeat(64) },
+    }))
+    const row = store.thread(alice.orbitId)[0]
+    expect(row.reactions).toEqual({ ':fire:': [alice.orbitId] })
+    expect(row.reactionEmotes).toBeUndefined()
   })
 
   it('delete-for-me hides locally without notifying the peer', async () => {

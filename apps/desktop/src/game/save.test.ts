@@ -106,3 +106,26 @@ describe('serialize / deserialize round-trip', () => {
     expect(back?.totalGallerySaved).toBe(100)
   })
 })
+
+describe('additive local collection claims', () => {
+  it('defaults to an empty claimed-id list', () => {
+    expect(defaultSave(1).collections).toEqual({ claimedIds: [] })
+    const back = deserialize(JSON.stringify({ version: SAVE_VERSION, points: 7 }))
+    expect(back?.collections).toEqual({ claimedIds: [] })
+  })
+
+  it('round-trips claimed ids verbatim', () => {
+    const data = { ...defaultSave(1), collections: { claimedIds: ['a|b|c', 'x|y|z'] } }
+    expect(deserialize(serialize(data))?.collections).toEqual({ claimedIds: ['a|b|c', 'x|y|z'] })
+  })
+
+  it('sanitizes malformed, duplicate and non-string claimed ids', () => {
+    const back = deserialize(JSON.stringify({
+      version: SAVE_VERSION,
+      collections: { claimedIds: ['a|b|c', 42, null, 'a|b|c', '', 'x|y|z'] },
+    }))
+    expect(back?.collections).toEqual({ claimedIds: ['a|b|c', 'x|y|z'] })
+    expect(deserialize(JSON.stringify({ version: SAVE_VERSION, collections: { claimedIds: 'nope' } }))?.collections)
+      .toEqual({ claimedIds: [] })
+  })
+})

@@ -51,6 +51,8 @@ export interface CardCreationMetadata {
 /** Extra canonical metadata attached to a merged card entry. */
 export interface MergedCard extends OrbitObject {
   card_id?: string;
+  /** Creator of the canonical card, passed through for local collection rules. */
+  creator_id?: string | null;
   name?: string | null;
   rarity?: string;
   value?: number;
@@ -254,6 +256,7 @@ export function mergeMyCards(
       is_story: 0,
       gacha_downloads_count: c.value,
       card_id: c.id,
+      creator_id: c.creatorId ?? null,
       rarity: c.rarity,
       value: c.value,
       likes_count: c.likeCount ?? 0,

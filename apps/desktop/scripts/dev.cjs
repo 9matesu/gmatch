@@ -27,9 +27,11 @@ async function main() {
   const viteBin = viteBinCandidates.find((c) => { try { return fs.existsSync(c) } catch { return false } })
   if (!viteBin) throw new Error('vite binary not found (run npm install from the repo root)')
 
+  // Open the app on `npm run dev`: an unopened browser made the command look
+  // like a silent black screen. E2E boots Vite directly, so it is unaffected.
   const vite = spawn(
     process.execPath,
-    [viteBin, '--port', String(PORT), '--strictPort'],
+    [viteBin, '--port', String(PORT), '--strictPort', '--open'],
     { stdio: 'inherit', cwd: path.join(__dirname, '..'), env: process.env },
   )
 
