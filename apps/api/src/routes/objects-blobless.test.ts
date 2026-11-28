@@ -62,6 +62,28 @@ describe('Objects blobless rows survive reads', () => {
     expect((await res.json()).error).toBe('Object not found')
   })
 
+  it('an unauthenticatable blob 404s like missing bytes and keeps the row', async () => {
+    const owner = createTestIdentity()
+    await env.DB.prepare('INSERT INTO Users (id, public_key, display_name) VALUES (?, ?, ?)').bind(owner.orbitId, owner.publicKeyHex, 'Owner').run().catch(() => {})
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(64).fill(0x41)])
+    const form = new FormData()
+    form.append('image', new Blob([bytes], { type: 'image/jpeg' }), 'tiny.jpg')
+    form.append('encrypted', 'true')
+    form.append('is_public', '0')
+    const up = await app.request('/api/objects', { method: 'POST', headers: signRequestHeaders(owner, 'POST', '/api/objects'), body: form }, env)
+    expect(up.status).toBe(201)
+    const { id } = await up.json()
+
+    // Simulate bytes written under a lost/rotated key: same envelope length,
+    // wrong authentication tag. The row and the blob must both survive.
+    await env.BUCKET.put(`objects/${id}`, new Uint8Array(96).fill(0x7f))
+    const path = `/api/objects/${id}`
+    const res = await app.request(path, { method: 'GET', headers: signRequestHeaders(owner, 'GET', path) }, env)
+    expect(res.status).toBe(404)
+    expect((await res.json()).error).toBe('Object bytes unavailable')
+    expect(await rowExists(id)).toBeTruthy()
+  })
+
   it('control: bucket-backed bytes still serve 200 for the owner', async () => {
     const owner = createTestIdentity()
     await env.DB.prepare('INSERT INTO Users (id, public_key, display_name) VALUES (?, ?, ?)').bind(owner.orbitId, owner.publicKeyHex, 'Owner').run().catch(() => {})

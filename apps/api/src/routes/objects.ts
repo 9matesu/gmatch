@@ -879,9 +879,14 @@ objects.get('/:id', async (c, next) => {
   let plaintext: Uint8Array = new Uint8Array(0)
   try {
     plaintext = decryptBlob(encryptedData)
-  } catch (err) {
-    console.error(`Failed to decrypt blob for object ${id}:`, err)
-    return c.json({ error: 'Failed to decrypt object data' }, 500)
+  } catch {
+    // Bytes that cannot be authenticated are UNUSABLE, not a server error.
+    // Answer like missing bytes so the client falls through to the verified
+    // content-addressed/swarm ladder instead of retrying a doomed signed GET
+    // every minute. Never delete or overwrite the row: the storage key may be
+    // restored later, and the bytes may still matter to their owner.
+    console.warn(`[objects] unreadable blob for row ${id} (row kept)`)
+    return c.json({ error: 'Object bytes unavailable' }, 404)
   }
 
   const headers = new Headers()

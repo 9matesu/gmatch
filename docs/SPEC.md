@@ -84,6 +84,11 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
   `GET /api/objects/:id` serves the bytes instead of the descriptor — a preview
   the node can stream beats a swarm lookup that can only fail. Rows with no
   bytes anywhere still return the descriptor, honestly.
+  **An unauthenticatable blob is not a server error (2026-11-28).** If the
+  stored envelope fails AES-GCM authentication (lost/rotated storage key,
+  damaged bytes), `GET /api/objects/:id` answers the same honest 404 as missing
+  bytes instead of a 500 with a stack trace. The row and the blob are kept; the
+  client falls through to the verified content-addressed/swarm ladder.
 - A row is never dropped for missing bytes (1.6.8): the tile shows "No preview"
   while the post keeps its author, caption and counts. Hiding the row would
   erase a real post just because this device does not hold its media.
