@@ -10,19 +10,14 @@ import {
   X,
 } from '@phosphor-icons/react'
 import GoonPanel from '../../ui/GoonPanel'
-import ShopPanel from '../../ui/ShopPanel'
-import StatsPanel from '../../ui/StatsPanel'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { useResizablePanel } from '../../hooks/useResizablePanel'
-import { PanelResizer } from '../../ui/PanelResizer'
 import IdleGalleryView from './IdleGalleryView'
 import TagBrowser from './TagBrowser'
 import { ClickerCacheView } from './ClickerCacheView'
+import IdleRail from './IdleRail'
 import { playPress } from '../../utils/sounds'
 import '../../ui/grid-animations.css'
-
-const RIGHT_KEY = 'idle.right.collapsed.v1'
 
 /**
  * Escape closes the clicker's modals.
@@ -42,14 +37,6 @@ function useEscapeClose(open: boolean, onClose: () => void) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
-}
-
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(RIGHT_KEY) === '1'
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -77,24 +64,15 @@ export default function GridWorkspace({
   const ageVerified = useGame((s) => s.ageVerified)
   const toasts = useGame((s) => s.toasts)
   const { toast } = useToast()
-  const right = useResizablePanel('dock')
-  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed)
+  // One rail, closed by default. The stage is never squeezed by an always-on
+  // side column; opening it is a single explicit action.
+  const [railOpen, setRailOpen] = useState(false)
   const [galleryOpen, setGalleryOpen] = useState(false)
   const [browserOpen, setBrowserOpen] = useState(false)
   const [cacheOpen, setCacheOpen] = useState(false)
   useEscapeClose(galleryOpen, () => setGalleryOpen(false))
   useEscapeClose(browserOpen, () => setBrowserOpen(false))
   useEscapeClose(cacheOpen, () => setCacheOpen(false))
-  const toggleCollapsed = () => {
-    setCollapsed((v) => {
-      try {
-        localStorage.setItem(RIGHT_KEY, v ? '0' : '1')
-      } catch {
-        /* session-only */
-      }
-      return !v
-    })
-  }
 
   // The shell's AgeGateModal is the single 18+ gate (plan 5.5): mirror it
   // into the clicker store so the feed and the click game unlock together.
@@ -127,8 +105,8 @@ export default function GridWorkspace({
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-transparent p-2 sm:p-3 pb-[var(--island-clearance)]">
       <section aria-label="Clicker workspace" className="relative flex min-h-0 flex-1 items-stretch gap-0 overflow-hidden">
-        {/* Game Stage — expands, centers, left side */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden pr-1">
+        {/* One generous stage: the card gets the full width. */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <GoonPanel
             headerRight={
               <div className="flex items-center gap-1.5">
@@ -191,42 +169,28 @@ export default function GridWorkspace({
                 )}
                 <button
                   type="button"
-                  onClick={toggleCollapsed}
-                  title={collapsed ? 'Show tags & shop' : 'Maximize game stage (hide side column)'}
-                  aria-label={collapsed ? 'Show tags & shop' : 'Maximize game stage'}
-                  aria-pressed={collapsed}
-                  className={`h-7 w-7 rounded-md border transition cursor-pointer flex items-center justify-center ${collapsed
+                  data-testid="open-game-actions"
+                  onClick={() => { playPress(700); setRailOpen(true) }}
+                  title="Open game actions — layout, tags, caps and stats"
+                  aria-label="Open game actions"
+                  aria-expanded={railOpen}
+                  className={`h-7 px-2 rounded-md border transition cursor-pointer flex items-center gap-1.5 text-xs font-medium ${railOpen
                     ? 'border-retro-accent/60 bg-retro-accent/20 text-retro-accent'
                     : 'border-edge bg-glass-w8 text-retro-muted hover:text-retro-fg hover:bg-glass-w10 hover:border-edge-strong'
                     }`}
                 >
-                  <SidebarSimple size={14} weight={collapsed ? 'fill' : 'bold'} />
+                  <SidebarSimple size={14} weight="bold" />
+                  <span className="hidden sm:inline">Actions</span>
                 </button>
               </div>
             }
           />
         </div>
 
-        {/* Resizer Handle between Stage and Right Column */}
-        {!collapsed && (
-          <PanelResizer
-            side="left"
-            label="Resize tags and stats column"
-            onDelta={right.dragBy}
-          />
-        )}
-
-        {/* Right Column: Tags, Stats, Shop, with margin so it never crowds edges */}
-        {!collapsed && (
-          <aside
-            style={{ width: right.width }}
-            className="flex min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pl-1 pr-1.5 pb-1 styled-scrollbar"
-          >
-            <StatsPanel />
-            <ShopPanel />
-          </aside>
-        )}
       </section>
+
+      {/* The only right-side surface: one rail on demand, never a crowded dock. */}
+      <IdleRail open={railOpen} onClose={() => setRailOpen(false)} />
 
       {/* Keepsakes Gallery Modal */}
       {galleryOpen && (

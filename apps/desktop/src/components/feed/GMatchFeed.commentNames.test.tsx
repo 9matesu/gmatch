@@ -53,7 +53,7 @@ describe('GMatchFeed comment author names', () => {
     // The expanded thread reads the same one comment view.
     const card = container.querySelector('[data-post-id="commented"]') as HTMLElement;
     fireEvent.click(card.querySelector('button[aria-label="Comment"]') as HTMLElement);
-    const expanded = container.querySelector('[data-expanded-post="commented"]') as HTMLElement;
+    const expanded = document.querySelector('[data-expanded-post="commented"]') as HTMLElement;
     expect(expanded.textContent).toContain('Renamed Peer');
     expect(expanded.textContent).not.toContain('User_1da964');
   });

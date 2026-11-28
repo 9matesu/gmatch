@@ -876,7 +876,9 @@ Two different acts, two different code paths:
 - **Leave** (`leaveParty` → `watch.leave` → `removeMember`) is participant-only.
   The room, its queue, its chat and its remembered id all survive; the client
   keeps the id precisely because that is the only route back into a *private*
-  room.
+  room. Since 2026-11-28 the remembered row also carries `rejoinOnBoot:false`,
+  written **synchronously** on leave: a reload no longer drops you back into a
+  room you left, while "Recently watched" still lets you re-enter it manually.
 - **Close** (`disbandParty` → `watch.disband` → `disbandWatch`) is authorized:
   the server requires `party.hostId === userId` and the room is dropped for
   everyone (`watch.gone`).

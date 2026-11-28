@@ -12,9 +12,11 @@ import {
   ShieldCheck,
   FolderPlus,
   MessageCircle,
+  MoreHorizontal,
 } from 'lucide-react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { FeedPost, PostComment } from './GMatchFeed';
+import { pointFromRect } from './PostContextMenu';
 import { displayMedia, readPostContent } from './postModel';
 import { PostBody } from './PostBody';
 import { ObjectImage } from '../ObjectImage';
@@ -30,8 +32,8 @@ import {
 } from '../../ui/tokens';
 import { usePresence } from '../../game/presenceStore';
 
-/** The expanded post is CONTENT on the caller's single card, never a second
- *  card stacked inside it. Edges/padding stay token-composed and quiet. */
+/** The expanded post is CONTENT in the caller's shell — one article, never a
+ *  second card stacked inside a card. Edges/padding stay token-composed. */
 const ARTICLE = classes('overflow-hidden animate-orbit-slide-up', COLOR.fg);
 const ACTION_ICON = classes(
   'p-1.5 cursor-pointer active:scale-(--scale-press)',
@@ -43,13 +45,13 @@ const CAROUSEL_ARROW = classes(
 );
 
 /**
- * Inline expanded post for profile surfaces (own grid, other-user modal).
- * Replaces the former post dialog: same media model (post.media[] first,
- * then mediaUrls, then single url), same carousel + zoom + double-tap-like,
- * same wired action bar and comment thread — but rendered as an <article> in
- * the page flow under the grid instead of a fixed overlay dialog.
+ * Expanded post for profile surfaces (own grid, other-user modal) and the feed.
+ * Same media model (post.media[] first, then mediaUrls, then single url), same
+ * carousel + double-tap-like, same wired action bar and comment thread. The
+ * caller owns the shell: an <article> here, portaled into a centred overlay by
+ * the feed. It never supplies its own modal chrome or a second header.
  */
-export function ProfileExpandedPost({ post, onClose, identity, profilePics = {}, isLiked = false, isSaved = false, likeCount = 0, comments = [], commentsLoading = false, onToggleLike, onToggleSave, onAddComment, onToggleCommentLike, onReportComment, onOpenShare, onOptionsClick, onOpenLikers, onSelectUser, onAvatarClick, onOpenNetwork, onSaveToVault }: {
+export function ProfileExpandedPost({ post, onClose, identity, profilePics = {}, isLiked = false, isSaved = false, likeCount = 0, comments = [], commentsLoading = false, focusCommentId = null, onToggleLike, onToggleSave, onAddComment, onToggleCommentLike, onReportComment, onOpenShare, onOptionsClick, onOpenLikers, onSelectUser, onAvatarClick, onOpenNetwork, onSaveToVault }: {
   post: FeedPost;
   onClose: () => void;
   identity: OrbitIdentity | null;
@@ -60,6 +62,8 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
   comments?: PostComment[];
   /** The list is in flight: show a loading row, not "No comments yet". */
   commentsLoading?: boolean;
+  /** Deep-linked comment to spotlight once the thread renders. */
+  focusCommentId?: string | null;
   onToggleLike?: (post: FeedPost) => void;
   onToggleSave?: (post: FeedPost) => void;
   onAddComment?: (postId: string, text: string) => void;
@@ -189,6 +193,17 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
         </button>
 
         <div className={classes('flex items-center', GAP[1])}>
+          {onOptionsClick && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); playPress(700); onOptionsClick(post, pointFromRect(e.currentTarget)); }}
+              aria-label="Post options"
+              title="Post options"
+              className={classes('p-1.5 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg, COLOR.hoverW12, TRANSITION.micro)}
+            >
+              <MoreHorizontal className={ICON.md} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => { playPress(700); onClose(); }}
@@ -312,7 +327,7 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
           it is the whole card, set at reading size instead of caption size. */}
       <PostBody
         text={content.text}
-        typeClassName={mediaItems.length ? TYPE.body : TYPE.base}
+        typeClassName={mediaItems.length ? TYPE.body : TYPE.sub}
         className={classes(PADDING_X[4], PADDING_Y[3])}
       />
 
@@ -412,6 +427,7 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
         post={post}
         comments={comments}
         commentsLoading={commentsLoading}
+        focusCommentId={focusCommentId}
         onAddComment={onAddComment}
         onToggleCommentLike={onToggleCommentLike}
         onReportComment={onReportComment}

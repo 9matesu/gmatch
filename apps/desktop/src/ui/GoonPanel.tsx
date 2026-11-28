@@ -4,7 +4,7 @@ import { gridSizeForMode, isGridMode, rarityBaseForPost } from '../game/store'
 import { HEAT_WINDOW_MS, heatMultiplier } from '../game/economy'
 import { imageRarity } from '../game/rarity'
 import { ALL_CAP_IDS, CAPS } from '../game/caps'
-import type { CapId, Rarity, ViewMode } from '../game/types'
+import type { CapId, Rarity } from '../game/types'
 import { playPress } from '../utils/sounds'
 import { cachedImageFor, prefetchImages, resolveImage } from '../services/imageCache'
 import { isVideoUrl } from '../services/postFilter'
@@ -587,12 +587,12 @@ export default function GoonPanel({ headerRight }: { headerRight?: React.ReactNo
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
-            className={`${GOON_IMAGE} absolute inset-0 animate-[gg-gacha-ko_0.42s_ease-out_forwards]`}
+            className={`${GOON_IMAGE} absolute inset-0 animate-[gg-gacha-ko_0.15s_ease-out_forwards]`}
           />
         )}
         <div
           data-testid="gacha-reveal"
-          className={`${CHROME.overlayPanel} flex items-center gap-2 px-3 py-1.5 ${reduceMotion ? '' : 'animate-[gg-gacha-reveal_0.26s_ease-out_both]'}`}
+          className={`${CHROME.overlayPanel} flex items-center gap-2 px-3 py-1.5 ${reduceMotion ? '' : 'animate-[gg-gacha-reveal_0.18s_ease-out_both]'}`}
         >
           <span className={`${MONO} text-2xs font-black uppercase tracking-wider ${rarityClass(koFx.rarity)}`}>
             {koFx.rarity} FOE
@@ -620,44 +620,12 @@ export default function GoonPanel({ headerRight }: { headerRight?: React.ReactNo
       // the click target jump under the cursor every advance.
       className={`${PLATE} ${PANEL} flex min-h-0 flex-1 flex-col gap-2 overflow-hidden`}
     >
-      {/* Layout selector on top of the game header */}
-      <div className="flex flex-none items-center justify-between gap-2 px-1 pt-0.5">
-        <div
-          className="inline-flex flex-none overflow-hidden rounded-lg border border-edge"
-          role="group"
-          aria-label="Feed layout"
-        >
-          {(['1x1', '1x2', '2x2', '3x3'] as ViewMode[]).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className={`${MONO} cursor-pointer border-0 bg-transparent px-2 py-0.5 text-xs font-bold ${viewMode === mode ||
-                (mode === '3x3' && viewMode === 'grid')
-                ? 'bg-retro-accent text-retro-accent-text'
-                : 'bg-transparent text-retro-muted hover:text-retro-fg'
-                }`}
-              aria-pressed={viewMode === mode || (mode === '3x3' && viewMode === 'grid')}
-              onClick={() => { playPress(760); setViewMode(mode); }}
-              title={
-                mode === '1x1'
-                  ? 'Single foe view'
-                  : mode === '1x2'
-                    ? 'Split — two foes side by side'
-                    : mode === '2x2'
-                      ? 'Four foes at once'
-                      : '3×3 grid — nine foes at once'
-              }
-            >
-              {mode === '1x1' ? '1×1' : mode === '1x2' ? '1×2' : mode === '2x2' ? '2×2' : '3×3'}
-            </button>
-          ))}
+      {/* One stage header: layout and upgrades live in the on-demand rail. */}
+      {headerRight && (
+        <div className="flex flex-none items-center justify-end gap-1.5 px-1 pt-0.5">
+          {headerRight}
         </div>
-        {headerRight && (
-          <div className="flex items-center gap-2">
-            {headerRight}
-          </div>
-        )}
-      </div>
+      )}
       {/* One compact telemetry row: real points, shards and live heat combo. */}
       <div
         data-testid="clicker-hud"
@@ -678,6 +646,15 @@ export default function GoonPanel({ headerRight }: { headerRight?: React.ReactNo
           <Sparkle size={12} weight="fill" className="text-chrome-lav" />
           {shards} shards
         </span>
+        {current?.tags[0] && (
+          <span
+            data-testid="current-tag"
+            className={`${MONO} inline-flex max-w-32 items-center rounded-md border border-edge bg-glass-w8 px-2 py-0.5 text-2xs font-bold ${COLOR.fg}`}
+            title="The tag driving the current foe"
+          >
+            <span className="truncate">{current.tags[0].replace(/_/g, ' ')}</span>
+          </span>
+        )}
         <button
           type="button"
           data-testid="redeem-shards"
@@ -748,7 +725,7 @@ export default function GoonPanel({ headerRight }: { headerRight?: React.ReactNo
                   setDragOver(null)
                 }}
                 className={`relative min-h-0 cursor-grab overflow-hidden rounded-lg border bg-retro-bg p-0 text-left font-[inherit] text-[color:inherit] active:cursor-grabbing ${dragOver === i ? 'border-retro-accent ring-2 ring-retro-accent/60' : 'border-edge'
-                  } ${dragFrom === i ? 'opacity-50' : ''} ${reduceMotion ? '' : 'animate-[gg-gacha-slide-in_0.26s_ease-out_both]'}`}
+                  } ${dragFrom === i ? 'opacity-50' : ''} ${reduceMotion ? '' : 'animate-[gg-gacha-slide-in_0.18s_ease-out_both]'}`}
                 // A real drag suppresses click, so scoring the grid on click
                 // cannot damage a foe the player only grabbed to reorder.
                 // Keyboard activation arrives as click with detail 0.
@@ -875,6 +852,7 @@ export default function GoonPanel({ headerRight }: { headerRight?: React.ReactNo
         <div
           // No `key` here on purpose — see the grid tile above. This box holds
           // the <img>/<video>, and a per-click key remounted them.
+          data-testid="gacha-stage-card"
           className={`${STAGE_FRAME} border-beam relative min-h-0 flex-1 max-[1100px]:min-h-[320px]`}
         >
           {/* The click target is a real button LAYERED OVER the media, not the

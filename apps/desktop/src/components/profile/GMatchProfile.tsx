@@ -23,13 +23,10 @@ import { ProfilePicModal } from './ProfilePicModal';
 import { BadgeShelf } from './BadgeShelf';
 import { useProfilePostLightbox } from '../feed/useProfilePostLightbox';
 import { ProfilePostCard } from '../feed/ProfileTextPostCard';
-import { ObjectImage } from '../ObjectImage';
-import { MEDIA_RETRY_EVENT } from '../../hooks/useObjectImage';
+import { Avatar } from '../Avatar';
 import { GameCard } from '../cards/GameCard';
 import { computeCardRarity } from '@orbit/shared';
 import { isVideoPost } from '../../utils/media';
-import { contentHashFromRef } from '../../utils/contentAddressedMedia';
-import { resolveObjectRefId } from '../../utils/objectRef';
 import { saveUserProfile } from '../../utils/profile';
 import { openCardDetail } from '../../utils/openCard';
 import { isClickerCard } from '../../utils/cardCollection';
@@ -50,7 +47,7 @@ import { Button } from '../../ui/kit';
  * the tabs and the post cards cannot drift apart in colour/size/weight.
  */
 const PROFILE_ROOT = classes(
-  'w-full font-sans select-none overflow-hidden animate-orbit-fade-in',
+  'w-full font-sans select-none overflow-hidden motion-safe:animate-orbit-fade-in',
   COLOR.canvasSurface, 'border', COLOR.edge, RADIUS.panel, COLOR.fg, SHADOW.modal,
 );
 const PROFILE_HEADER = classes(COLOR.surfaceRaised, 'border-b', COLOR.edge, PADDING[4], PADDING_SM[6], 'flex flex-col', GAP[4]);
@@ -58,8 +55,17 @@ const TAB_BTN = classes(
   'py-1.5 px-3 flex items-center justify-center cursor-pointer',
   GAP[1.5], TYPE.body, WEIGHT.medium, RADIUS.chip, TRANSITION.micro,
 );
-const CELL_IMG = classes('w-full h-full object-cover group-hover:scale-105', MOTION.transition.transform);
 const EMPTY_CELL = classes('py-16 text-center', TYPE.body, COLOR.muted);
+/** The opened post lives in this one dynamic column; it is mounted only while
+ *  a post is open, so no empty bordered shell is left behind on close. Only
+ *  transform/opacity are animated (orbit-slide-up), and only with motion safe. */
+const DETAIL_PANE = classes('h-full min-w-0 overflow-hidden motion-safe:animate-orbit-slide-up');
+/** Column 1 owns the header, tabs and browsing grids. It is the WHOLE profile
+ *  until a post is opened; the second column then takes half the row and pushes
+ *  it narrower instead of overlaying it. Spacing follows the shell tokens. */
+const PROFILE_COLUMNS = classes('grid', GAP[5], PADDING[5], PADDING_SM[6]);
+const PROFILE_COLUMNS_CLOSED = 'grid-cols-[minmax(0,1fr)]';
+const PROFILE_COLUMNS_OPEN = 'md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]';
 const VIDEO_CHIP = classes('absolute top-1.5 right-1.5 p-1 pointer-events-none z-[var(--z-dropdown)]', COLOR.scrim, 'backdrop-blur-xs', RADIUS.chip, COLOR.fg);
 
 /**
@@ -146,7 +152,7 @@ export function GMatchProfile({
   const [profileTab, setProfileTab] = useState<'posts' | 'saved' | 'reposts' | 'cards'>('posts');
   const [showEditor, setShowEditor] = useState(false);
   const {
-    openPost, expandedNode, modals: postLightboxModals,
+    activePost, openPost, expandedNode, modals: postLightboxModals,
     toggleLike, toggleSave, openShare, openRepost,
     likedOf, savedOf, likeCountOf,
   } = useProfilePostLightbox({
@@ -193,26 +199,12 @@ export function GMatchProfile({
     }
   }, [profilePic]);
 
-  // A missing avatar byte run shows the initial, but that is a DISPLAY mark,
-  // not a deletion: the ref and the mounted ObjectImage stay for the retry.
-  // ObjectImage calls onMediaUnavailable on a stuck signed fetch / its 8s
-  // ceiling as well as on a real failure — those are indistinguishable here,
-  // so the retry wave is what separates them. Erasing the ref on that callback
-  // (the old behaviour) made the picture disappear for good.
-  const [pfpDead, setPfpDead] = useState(false);
-  useEffect(() => {
-    const onRetry = () => setPfpDead(false);
-    window.addEventListener(MEDIA_RETRY_EVENT, onRetry);
-    return () => window.removeEventListener(MEDIA_RETRY_EVENT, onRetry);
-  }, []);
-  // A newly chosen/refreshed photo is a new byte run: do not keep the old
-  // miss's initial-letter overlay on top of it.
-  useEffect(() => setPfpDead(false), [pfp]);
   // Only an explicit absence on the profile clears the photo ref itself.
+  // Avatar owns the verified content ladder and its own geometric fallback;
+  // this surface just hands it the ref, never a second resolver or a dead flag.
   useEffect(() => {
     if (myUser && !myUser.pfp_url && !profilePic) setPfp('');
   }, [myUser, profilePic]);
-  const avatarInitial = (displayName || 'U').charAt(0).toUpperCase();
   const activePowerups: string[] = [];
 
   const isFlashing = activePowerups.includes('powerup_flash') || activePowerups.includes('flash');
@@ -418,218 +410,208 @@ export function GMatchProfile({
 
   return (
     <div className={PROFILE_ROOT}>
-      {/* Profile Header */}
-      <div className={PROFILE_HEADER}>
-        {/* Avatar & Stats */}
-        <div className={classes('flex items-center', GAP[5], 'sm:gap-6')}>
-          {/* Avatar */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isSelf) {
-                playPress(750);
-                setShowPfpModal(true);
-              }
-            }}
-            disabled={!isSelf}
-            aria-label={isSelf ? 'Change profile photo' : displayName}
-            className={classes(
-              'relative w-20 h-20 sm:w-24 sm:h-24 shrink-0 group p-0 text-left',
-              RADIUS.pill, 'overflow-hidden border-2',
-              isSelf ? 'cursor-pointer' : 'cursor-default',
-              isFlashing ? COLOR.accentEdge : COLOR.edge,
-            )}
-          >
-            {pfp ? (
-              <>
-                <ObjectImage
-                  contentUrl={pfp}
-                  objectId={resolveObjectRefId(pfp)}
-                  contentHash={contentHashFromRef(pfp)}
-                  identity={identity}
-                  alt={displayName}
-                  className={CELL_IMG}
-                  loading="eager"
-                  fetchPriority="high"
-                  hideUnavailable
-                  onMediaUnavailable={() => setPfpDead(true)}
-                  onLoad={() => setPfpDead(false)}
-                />
-                {pfpDead && (
-                  <div className={classes('absolute inset-0 flex items-center justify-center sm:text-2xl', COLOR.interactive, TYPE.display, WEIGHT.medium, COLOR.muted)}>
-                    {avatarInitial}
+      <div
+        data-testid="profile-columns"
+        className={classes(PROFILE_COLUMNS, activePost ? PROFILE_COLUMNS_OPEN : PROFILE_COLUMNS_CLOSED)}
+      >
+        {/* Column 1 — header, tabs and browsing grids. It IS the whole page
+            until a post opens and the detail column makes room beside it. */}
+        <div className={activePost ? 'min-w-0 order-2 md:order-1' : 'min-w-0'}>
+          {/* Profile Header */}
+          <div className={PROFILE_HEADER}>
+            {/* Avatar & Stats */}
+            <div className={classes('flex items-center', GAP[5], 'sm:gap-6')}>
+              {/* Avatar */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSelf) {
+                    playPress(750);
+                    setShowPfpModal(true);
+                  }
+                }}
+                disabled={!isSelf}
+                aria-label={isSelf ? 'Change profile photo' : displayName}
+                className={classes(
+                  'relative w-20 h-20 sm:w-24 sm:h-24 shrink-0 group p-0 text-left',
+                  RADIUS.pill, 'overflow-hidden border-2',
+                  isSelf ? 'cursor-pointer' : 'cursor-default',
+                  isFlashing ? COLOR.accentEdge : COLOR.edge,
+                )}
+              >
+                <Avatar id={myUser?.id || identity?.orbitId || ''} imageUrl={pfp} fill />
+                {isSelf && (
+                  <div className={classes('absolute inset-0 opacity-0 group-hover:opacity-100 flex items-center justify-center', MOTION.transition.fade, COLOR.scrimSoft)}>
+                    <Camera className={classes(ICON.lg, COLOR.fg)} />
                   </div>
                 )}
-              </>
-            ) : (
-              <div className={classes('w-full h-full flex items-center justify-center sm:text-2xl', COLOR.interactive, TYPE.display, WEIGHT.medium, COLOR.muted)}>
-                {avatarInitial}
-              </div>
-            )}
-            {isSelf && (
-              <div className={classes('absolute inset-0 opacity-0 group-hover:opacity-100 flex items-center justify-center', MOTION.transition.fade, COLOR.scrimSoft)}>
-                <Camera className={classes(ICON.lg, COLOR.fg)} />
-              </div>
-            )}
-          </button>
-
-          {/* Stats */}
-          <div className={classes('flex-1 flex items-center justify-around text-center', GAP[2])}>
-            {stats.map((stat) => (
-              <div
-                key={stat.label}
-                className="flex flex-col cursor-pointer"
-                onClick={(stat as any).onClick}
-              >
-                <span className={classes(TYPE.title, WEIGHT.semibold, COLOR.fg, MONO, TRACKING.tight)}>
-                  {stat.value}
-                </span>
-                <span className={classes(TYPE.body, COLOR.muted)}>{stat.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Name & Bio */}
-        <div className="space-y-1">
-          <div className={classes('flex items-center min-w-0', GAP[1.5])}>
-            <h2 className={classes(TYPE.display, WEIGHT.heading, TRACKING.tight, COLOR.fg, 'truncate')}>{displayName}</h2>
-            {isVerified && (
-              <span title="Verified">
-                <CheckCircle2 className={classes(ICON.md, COLOR.accent, 'shrink-0')} />
-              </span>
-            )}
-            {isFlashing && (
-              <span title="Flash active">
-                <Flame className={classes(ICON.sm, COLOR.accent, 'fill-retro-accent')} />
-              </span>
-            )}
-          </div>
-          {bio && (
-            <p className={classes(TYPE.body, COLOR.body, 'whitespace-pre-line break-words')}>{bio}</p>
-          )}
-          {website && (
-            <a
-              href={website.startsWith('http') ? website : `https://${website}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={classes(TYPE.body, COLOR.accent, 'hover:underline flex items-center', GAP[1])}
-            >
-              <ExternalLink className={ICON.sm} />
-              <span>{website.replace(/^https?:\/\//, '')}</span>
-            </a>
-          )}
-        </div>
-
-        {/* Action Buttons */}
-        <div className={classes('flex items-center', GAP[2])}>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => { playPress(800); setShowEditor(true); }}
-            className="flex-1"
-          >
-            Edit profile
-          </Button>
-
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleShareProfile}
-            className={classes('flex-1', 'flex items-center justify-center', GAP[1.5])}
-          >
-            <Share2 className={ICON.sm} />
-            <span>Share</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => { playPress(750); onOpenSettings?.(); }}
-            title="Settings"
-            // The command island renders a Settings button that is mounted on
-            // every view, including the profile. Two controls named "Settings"
-            // on one screen are indistinguishable to a screen reader, so this
-            // one names its surface. Behaviour is unchanged.
-            aria-label="Profile settings"
-            className={PADDING[2]}
-          >
-            <Settings className={ICON.md} />
-          </Button>
-        </div>
-
-        {/* Badge shelf — the owner's earned cosmetic milestones, read from the
-            game store. Shown only on your own profile. */}
-        {isSelf && <BadgeShelf />}
-      </div>
-
-      {/* Tabs */}
-      <div className={classes(COLOR.surfaceRaised, 'border-b', COLOR.edge, 'flex items-center', GAP[1], PADDING_X[2], PADDING_Y[2])}>
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = profileTab === tab.id;
-          return (
-            <Button
-              key={tab.id}
-              type="button"
-              variant={isActive ? 'secondary' : 'ghost'}
-              onClick={() => { playPress(750); setProfileTab(tab.id as any); }}
-              className={classes(TAB_BTN, isActive ? COLOR.fg : COLOR.muted)}
-            >
-              <Icon className={ICON.md} />
-              <span className="hidden sm:inline">{tab.label}</span>
-            </Button>
-          );
-        })}
-      </div>
-
-      {/* Grid — the expanded post belongs to the grid, not to one tab: a
-          Comment action on a Saved/Reposts card must open it too. */}
-      <div className={classes(PADDING[1], PADDING_SM[1.5])}>
-        {expandedNode}
-        {profileTab === 'posts' && renderPostGrid(displayPosts, 'No posts yet')}
-
-        {profileTab === 'saved' && renderPostGrid(savedPosts, 'No saved posts')}
-
-        {profileTab === 'reposts' && renderPostGrid(repostPosts, 'No reposts yet')}
-
-        {profileTab === 'cards' && (
-          <div className={classes('grid grid-cols-2 sm:grid-cols-3', GAP[2])}>
-            {cards.slice(0, 12).map((card) => {
-              const value = Number((card as { value?: number }).value ?? (card as { gacha_downloads_count?: number }).gacha_downloads_count ?? 0)
-              const isVid = videoCardIds.has(card.id)
-              return (
-                <div
-                  key={card.id}
-                  onClick={() => openCardDetail(card)}
-                >
-                  <GameCard
-                    objectId={card.id}
-                    src={card.content_url || (card as any).data || (card as any).url || undefined}
-                    identity={identity}
-                    width={150}
-                    height={210}
-                    isVideo={isVid}
-                    name={(card as { caption?: string }).caption || (card as { display_name?: string }).display_name}
-                    rarity={computeCardRarity(value)}
-                    value={value || undefined}
-                    clicker={(card as { clicker?: boolean }).clicker ?? isClickerCard(card as { tags?: string[] | string | null })}
-                    interactive={false}
+              </button>
+    
+              {/* Stats */}
+              <div className={classes('flex-1 flex items-center justify-around text-center', GAP[2])}>
+                {stats.map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="flex flex-col cursor-pointer"
+                    onClick={(stat as any).onClick}
                   >
-                    {isVid && (
-                      <div className={VIDEO_CHIP}>
-                        <Play className={classes(ICON.sm, COLOR.onMediaFill)} />
-                      </div>
-                    )}
-                  </GameCard>
-                </div>
-              )
+                    <span className={classes(TYPE.title, WEIGHT.semibold, COLOR.fg, MONO, TRACKING.tight)}>
+                      {stat.value}
+                    </span>
+                    <span className={classes(TYPE.body, COLOR.muted)}>{stat.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+    
+            {/* Name & Bio */}
+            <div className="space-y-1">
+              <div className={classes('flex items-center min-w-0', GAP[1.5])}>
+                <h2 className={classes(TYPE.display, WEIGHT.heading, TRACKING.tight, COLOR.fg, 'truncate')}>{displayName}</h2>
+                {isVerified && (
+                  <span title="Verified">
+                    <CheckCircle2 className={classes(ICON.md, COLOR.accent, 'shrink-0')} />
+                  </span>
+                )}
+                {isFlashing && (
+                  <span title="Flash active">
+                    <Flame className={classes(ICON.sm, COLOR.accent, 'fill-retro-accent')} />
+                  </span>
+                )}
+              </div>
+              {bio && (
+                <p className={classes(TYPE.body, COLOR.body, 'whitespace-pre-line break-words')}>{bio}</p>
+              )}
+              {website && (
+                <a
+                  href={website.startsWith('http') ? website : `https://${website}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={classes(TYPE.body, COLOR.accent, 'hover:underline flex items-center', GAP[1])}
+                >
+                  <ExternalLink className={ICON.sm} />
+                  <span>{website.replace(/^https?:\/\//, '')}</span>
+                </a>
+              )}
+            </div>
+    
+            {/* Action Buttons */}
+            <div className={classes('flex items-center', GAP[2])}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => { playPress(800); setShowEditor(true); }}
+                className="flex-1"
+              >
+                Edit profile
+              </Button>
+    
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleShareProfile}
+                className={classes('flex-1', 'flex items-center justify-center', GAP[1.5])}
+              >
+                <Share2 className={ICON.sm} />
+                <span>Share</span>
+              </Button>
+    
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => { playPress(750); onOpenSettings?.(); }}
+                title="Settings"
+                // The command island renders a Settings button that is mounted on
+                // every view, including the profile. Two controls named "Settings"
+                // on one screen are indistinguishable to a screen reader, so this
+                // one names its surface. Behaviour is unchanged.
+                aria-label="Profile settings"
+                className={PADDING[2]}
+              >
+                <Settings className={ICON.md} />
+              </Button>
+            </div>
+    
+            {/* Badge shelf — the owner's earned cosmetic milestones, read from the
+                game store. Shown only on your own profile. */}
+            {isSelf && <BadgeShelf />}
+          </div>
+    
+          {/* Tabs */}
+          <div className={classes(COLOR.surfaceRaised, 'border-b', COLOR.edge, 'flex items-center', GAP[1], PADDING_X[2], PADDING_Y[2])}>
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = profileTab === tab.id;
+              return (
+                <Button
+                  key={tab.id}
+                  type="button"
+                  variant={isActive ? 'secondary' : 'ghost'}
+                  onClick={() => { playPress(750); setProfileTab(tab.id as any); }}
+                  className={classes(TAB_BTN, isActive ? COLOR.fg : COLOR.muted)}
+                >
+                  <Icon className={ICON.md} />
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </Button>
+              );
             })}
-            {cards.length === 0 && (
-              <div className={EMPTY_CELL}>
-                No cards yet
+          </div>
+    
+          {/* Browsing grids stay in column 1. */}
+          <div className="min-w-0">
+            {profileTab === 'posts' && renderPostGrid(displayPosts, 'No posts yet')}
+    
+            {profileTab === 'saved' && renderPostGrid(savedPosts, 'No saved posts')}
+    
+            {profileTab === 'reposts' && renderPostGrid(repostPosts, 'No reposts yet')}
+    
+            {profileTab === 'cards' && (
+              <div className={classes('grid grid-cols-2 sm:grid-cols-3', GAP[2])}>
+                {cards.slice(0, 12).map((card) => {
+                  const value = Number((card as { value?: number }).value ?? (card as { gacha_downloads_count?: number }).gacha_downloads_count ?? 0)
+                  const isVid = videoCardIds.has(card.id)
+                  return (
+                    <div
+                      key={card.id}
+                      onClick={() => openCardDetail(card)}
+                    >
+                      <GameCard
+                        objectId={card.id}
+                        src={card.content_url || (card as any).data || (card as any).url || undefined}
+                        identity={identity}
+                        width={150}
+                        height={210}
+                        isVideo={isVid}
+                        name={(card as { caption?: string }).caption || (card as { display_name?: string }).display_name}
+                        rarity={computeCardRarity(value)}
+                        value={value || undefined}
+                        clicker={(card as { clicker?: boolean }).clicker ?? isClickerCard(card as { tags?: string[] | string | null })}
+                        interactive={false}
+                      >
+                        {isVid && (
+                          <div className={VIDEO_CHIP}>
+                            <Play className={classes(ICON.sm, COLOR.onMediaFill)} />
+                          </div>
+                        )}
+                      </GameCard>
+                    </div>
+                  )
+                })}
+                {cards.length === 0 && (
+                  <div className={EMPTY_CELL}>
+                    No cards yet
+                  </div>
+                )}
               </div>
             )}
+          </div>
+        </div>
+
+        {/* Column 2 mounts ONLY while a post is open. It takes half the row,
+            pushing column 1 narrower; no empty column and no overlay. */}
+        {activePost && (
+          <div data-testid="profile-detail-pane" className="min-w-0 motion-safe:animate-orbit-fade-in">
+            <aside className={classes(DETAIL_PANE, 'order-1 md:order-2')}>{expandedNode}</aside>
           </div>
         )}
       </div>

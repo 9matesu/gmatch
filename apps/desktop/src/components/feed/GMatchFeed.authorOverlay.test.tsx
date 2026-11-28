@@ -111,15 +111,17 @@ describe('GMatchFeed author header', () => {
     expect(screen.queryByPlaceholderText(/add a comment\.\.\./i)).toBeNull();
   });
 
-  it('clicking the media expands the card inline (no side sheet)', () => {
+  it('clicking the media opens the centred overlay (no side sheet)', () => {
     const { container } = renderFeed([imagePost]);
     const card = container.querySelector('article') as HTMLElement;
     const mediaBox = card.querySelector('.group\\/post div[role="button"]') as HTMLElement;
 
     fireEvent.click(mediaBox);
 
-    expect(card.querySelector('[data-expanded-post]')).not.toBeNull();
+    // The expanded post is portaled out of the card, not nested inside it.
+    expect(document.querySelector('[data-expanded-post]')).not.toBeNull();
+    expect(card.querySelector('[data-expanded-post]')).toBeNull();
     expect(document.querySelector('aside[role="complementary"]')).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
   });
 });

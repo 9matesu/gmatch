@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('the post context menu (right-click replaces the three dots)', () => {
+describe('the post context menu (right-click and three dots share one menu)', () => {
   it('right-clicking a post opens the menu at the cursor', () => {
     renderFeed({ posts: [post('p1', 'alice')] });
     rightClickPost('p1');
@@ -77,9 +77,20 @@ describe('the post context menu (right-click replaces the three dots)', () => {
     expect(menu.style.top).toBe('240px');
   });
 
-  it('the three-dots button is GONE', () => {
-    renderFeed({ posts: [post('p1', 'alice')] });
-    expect(screen.queryByLabelText('Post options')).toBeNull();
+  it('the three-dots button opens the SAME menu, with owner actions', () => {
+    renderFeed({
+      posts: [post('p1', 'me')],
+      onEditPost: vi.fn(),
+      onDeletePost: vi.fn(),
+    });
+    const button = screen.getByLabelText('Post options') as HTMLElement;
+    expect(button.getAttribute('title')).toBe('Post options');
+    expect((button as HTMLButtonElement).tagName).toBe('BUTTON');
+
+    fireEvent.click(button);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit post' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Delete Post' })).toBeTruthy();
   });
 
   it('a NON-owner gets Report and never the owner-only rows', () => {

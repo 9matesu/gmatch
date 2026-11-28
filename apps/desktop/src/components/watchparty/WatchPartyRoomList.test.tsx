@@ -16,8 +16,10 @@ vi.mock('../../hooks/useObjectImage', () => ({
 }))
 
 const mockJoinPartyById = vi.fn()
+const mockJoinNotice = vi.fn(() => '')
 vi.mock('../../hooks/watchPartyStore', () => ({
   joinPartyById: (...args: any[]) => mockJoinPartyById(...args),
+  watchJoinNotice: () => mockJoinNotice(),
   // The gallery also offers rooms this device remembers but has left.
   rememberedRooms: () => [],
 }))
@@ -67,6 +69,15 @@ describe('WatchPartyRoomList Gallery Grid', () => {
     fireEvent.change(screen.getByLabelText('Room id or invite link'), { target: { value: 'abcdef12' } })
     fireEvent.click(screen.getByRole('button', { name: 'Join' }))
     await waitFor(() => expect(mockJoinPartyById).toHaveBeenCalledWith(identity, 'abcdef12', undefined))
+  })
+
+  it('shows the store\'s real join reason, not a generic error', async () => {
+    mockJoinPartyById.mockResolvedValueOnce(false)
+    mockJoinNotice.mockReturnValueOnce('Room not found. Private rooms need an invite from the host.')
+    render(<WatchPartyRoomList identity={identity} onNewParty={() => {}} joinedIds={[]} />)
+    fireEvent.change(screen.getByLabelText('Room id or invite link'), { target: { value: 'deadbeef' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Private rooms need an invite'))
   })
 
   it('joins by full invite link, passing the token through', async () => {

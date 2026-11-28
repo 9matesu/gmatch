@@ -81,6 +81,9 @@ export interface RememberedRoom {
   url?: string
   /** ISO timestamp of the last time we were in this room. */
   at: number
+  /** False once the player leaves: keep the row for manual re-entry, but do
+   *  not silently put them back in it on the next boot. Absent = legacy = yes. */
+  rejoinOnBoot?: boolean
 }
 
 function readRemembered(): RememberedRoom[] {
@@ -91,7 +94,13 @@ function readRemembered(): RememberedRoom[] {
     if (!Array.isArray(parsed)) return []
     return parsed
       .filter((r: any) => r && typeof r.id === 'string' && r.id)
-      .map((r: any) => ({ id: String(r.id), name: String(r.name || 'Watch party'), url: r.url ? String(r.url) : undefined, at: Number(r.at) || 0 }))
+      .map((r: any) => ({
+        id: String(r.id),
+        name: String(r.name || 'Watch party'),
+        url: r.url ? String(r.url) : undefined,
+        at: Number(r.at) || 0,
+        rejoinOnBoot: r.rejoinOnBoot !== false,
+      }))
   } catch {
     return []
   }
@@ -105,27 +114,42 @@ function remembered(): RememberedRoom[] {
 }
 
 let rememberedWriteTimer: ReturnType<typeof setTimeout> | null = null
+function writeRememberedNow(): void {
+  try {
+    const rows = remembered()
+      .slice()
+      .sort((a, b) => b.at - a.at)
+      .slice(0, REMEMBERED_MAX)
+    localStorage.setItem(REMEMBERED_KEY, JSON.stringify(rows))
+  } catch { /* private mode */ }
+}
 function scheduleRememberedWrite(): void {
   if (typeof window === 'undefined') return
   if (rememberedWriteTimer) clearTimeout(rememberedWriteTimer)
   rememberedWriteTimer = setTimeout(() => {
     rememberedWriteTimer = null
-    try {
-      const rows = remembered()
-        .slice()
-        .sort((a, b) => b.at - a.at)
-        .slice(0, REMEMBERED_MAX)
-      localStorage.setItem(REMEMBERED_KEY, JSON.stringify(rows))
-    } catch { /* private mode */ }
+    writeRememberedNow()
   }, 400)
 }
 
 /** Note a room as mine (join/create/rejoin). */
-function rememberRoom(id: string, name: string, url?: string): void {
+function rememberRoom(id: string, name: string, url?: string, rejoinOnBoot = true): void {
   const rows = remembered().filter((r) => r.id !== id)
-  rows.push({ id, name: name || 'Watch party', url, at: Date.now() })
+  rows.push({ id, name: name || 'Watch party', url, at: Date.now(), rejoinOnBoot })
   rememberedCache = rows
   scheduleRememberedWrite()
+}
+
+/**
+ * Leaving flips the flag NOW, not on the 400ms debounce: a relaunch in that
+ * window must not walk back into a room the player just left. The row itself
+ * stays so "Recently watched" / manual re-entry still works.
+ */
+function markRememberedLeft(partyId: string): void {
+  const row = remembered().find((r) => r.id === partyId)
+  if (!row || row.rejoinOnBoot === false) return
+  row.rejoinOnBoot = false
+  writeRememberedNow()
 }
 
 /**
@@ -161,7 +185,9 @@ export function rememberedRooms(excludeIds: string[] = []): RememberedRoom[] {
  * rest (a room the host disbanded is gone, not resurrected).
  */
 export async function restoreRememberedParties(identity: IdentityLike): Promise<{ restored: number; gone: number }> {
-  const rows = rememberedRooms()
+  // A room the player left is kept for manual re-entry but is NOT rejoined on
+  // boot. Only an explicit join (or this restore) re-arms the flag.
+  const rows = rememberedRooms().filter((r) => r.rejoinOnBoot !== false)
   if (rows.length === 0) return { restored: 0, gone: 0 }
   let restored = 0
   let gone = 0
@@ -179,6 +205,9 @@ export async function restoreRememberedParties(identity: IdentityLike): Promise<
       const snap = await res.json() as any
       if (!snap?.id) continue
       joinParty(identity, { id: snap.id, name: snap.name || row.name, url: snap.url || row.url })
+      // The WS join snapshot can be dropped or arrive late. Apply the HTTP
+      // snapshot through the same narrowed path so the room never opens blank.
+      applyRoomSnapshot(snap.id, snap)
       restored += 1
     } catch {
       /* offline: keep the entry */
@@ -408,6 +437,33 @@ export function handleWatchMessage(raw: unknown): void {
     }
   }
   watchPartyStore.set({})
+}
+
+/**
+ * Apply an HTTP room snapshot through the same narrowed frame path the socket
+ * uses. A dropped or late `watch.join` WS snapshot must not leave a blank room:
+ * the GET already carries the full state, so tag it as a roster snapshot and
+ * let the one handler validate and apply it.
+ */
+function applyRoomSnapshot(partyId: string, snap: any): void {
+  if (!snap || typeof snap !== 'object') return
+  handleWatchMessage({
+    type: 'watch.roster',
+    party: partyId,
+    host: typeof snap.host === 'string' ? snap.host : '',
+    members: Array.isArray(snap.members) ? snap.members : [],
+    ...(snap.frame ? { frame: snap.frame } : {}),
+    chat: Array.isArray(snap.chat) ? snap.chat : [],
+    queue: Array.isArray(snap.queue) ? snap.queue : [],
+    current: typeof snap.current === 'string' ? snap.current : '',
+    queueRev: Number.isFinite(snap.queueRev) ? snap.queueRev : 0,
+    settingsRev: Number.isFinite(snap.settingsRev) ? snap.settingsRev : 0,
+    ready: snap.ready && typeof snap.ready === 'object' ? snap.ready : {},
+    sharedControl: Boolean(snap.sharedControl),
+    requireApproval: Boolean(snap.requireApproval),
+    lockVideo: Boolean(snap.lockVideo),
+    isPrivate: Boolean(snap.isPrivate),
+  })
 }
 
 let unsubscribe: (() => void) | null = null
@@ -657,7 +713,13 @@ export async function loadPartyVideos(
   }
 }
 
+let lastJoinNotice = ''
+/** The reason of the last join attempt — the gallery shows it instead of a
+ *  generic "could not join". Empty means a fully live join (or no attempt). */
+export function watchJoinNotice(): string { return lastJoinNotice }
+
 export async function joinPartyById(identity: IdentityLike, partyId: string, invite?: string): Promise<boolean> {
+  lastJoinNotice = ''
   try {
     if (invite) {
       // Private-room invite redeem happens before the snapshot read, so an ID
@@ -667,25 +729,43 @@ export async function joinPartyById(identity: IdentityLike, partyId: string, inv
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ invite }),
       }, identity)
-      if (!redeem.ok) return false
+      if (!redeem.ok) {
+        lastJoinNotice = 'That invite is invalid or has expired — ask the host for a new one.'
+        return false
+      }
     }
     const res = await orbitFetch(`/api/watchparty/${encodeURIComponent(partyId)}`, {}, identity)
-    if (!res.ok) return false
+    if (!res.ok) {
+      // The node gives the same 404 for a missing room and for a private room
+      // the caller is not a member of (it never leaks which one it is).
+      lastJoinNotice = res.status === 403
+        ? 'You are banned from that room.'
+        : 'Room not found. Private rooms need an invite from the host.'
+      return false
+    }
     const snap = await res.json() as any
-    joinParty(identity, { id: snap.id, name: snap.name || 'Watch party', url: snap.url || '' }, invite)
+    const sent = joinParty(identity, { id: snap.id, name: snap.name || 'Watch party', url: snap.url || '' }, invite)
+    applyRoomSnapshot(snap.id || partyId, snap)
+    // A closed socket is not a failed join: the party is open, the HTTP state
+    // is applied, and the existing __ws_reconnected path re-sends watch.join.
+    lastJoinNotice = sent ? '' : 'Room opened from the node; live sync will start when the socket reconnects.'
     return true
   } catch {
+    lastJoinNotice = 'Node unreachable — check your connection and try again.'
     return false
   }
 }
 
-export function joinParty(identity: IdentityLike, party: PartyInfo, invite?: string): void {
+/** Returns whether the live `watch.join` was sent (false = queued for reconnect). */
+export function joinParty(identity: IdentityLike, party: PartyInfo, invite?: string): boolean {
   ensureSubscribed(identity)
   watchPartyStore.set({ kickedNotice: '' })
   upsertParty(party)
   watchPartyStore.set({ open: true })
   rememberRoom(party.id, party.name, party.url)
-  sendOrbitWebSocket({ type: 'watch.join', party: party.id, name: myDisplayName || identity.orbitId, ...(invite ? { invite } : {}) })
+  const sent = sendOrbitWebSocket({ type: 'watch.join', party: party.id, name: myDisplayName || identity.orbitId, ...(invite ? { invite } : {}) })
+  if (!sent) logger.warn('[watch] join queued until the socket reconnects')
+  return sent
 }
 
 export function sendPartyChat(partyId: string, text: string): void {
@@ -742,6 +822,9 @@ export function disbandParty(partyId: string): void {
  * can re-enter — including a PRIVATE room, which the public listing omits.
  */
 export function leaveParty(partyId: string): void {
+  // Synchronous: a relaunch inside the 400ms remember-write debounce must not
+  // walk back into the room the player just left.
+  markRememberedLeft(partyId)
   sendOrbitWebSocket({ type: 'watch.leave', party: partyId })
   state.parties = state.parties.filter((p) => p.id !== partyId)
   watchPartyStore.set({})

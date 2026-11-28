@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import * as api from '../utils/api'
 import { CHROME } from '../ui/tokens'
+import { __resetStoreForTests, warmStoreData } from '../services/storePrefetch'
 import { StoreTab } from './StoreTab'
 
 vi.mock('./ObjectImage', () => ({ ObjectImage: () => null }))
@@ -25,7 +26,7 @@ const identity = { orbitId: 'me-1', privateKeyHex: 'k', publicKeyHex: 'p' } as n
  * to the local `users` roster (capped at 100 rows and 24h-filtered, so it cannot
  * name a stranger).
  */
-function mockApi(cards: unknown[], listings: unknown[], items: unknown[] = []) {
+function mockApi(cards: unknown[], listings: unknown[], items: unknown[] = [], inventory: unknown[] = []) {
   return (url: string) => {
     if (url.startsWith('/api/cards/market')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ listings }) } as Response)
@@ -39,8 +40,18 @@ function mockApi(cards: unknown[], listings: unknown[], items: unknown[] = []) {
     if (url.startsWith('/api/economy/cashout-rate')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ rateBps: 5000 }) } as Response)
     }
+    if (url.startsWith('/api/users/store/inventory')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(inventory) } as Response)
+    }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as Response)
   }
+}
+
+/** Boot's warm, done before render. StoreTab itself must make ZERO calls. */
+async function seedStore(cards: unknown[], listings: unknown[], items: unknown[] = [], inventory: unknown[] = []) {
+  vi.spyOn(api, 'orbitFetch').mockImplementation(mockApi(cards, listings, items, inventory) as never)
+  await warmStoreData(identity)
+  vi.mocked(api.orbitFetch).mockClear()
 }
 
 const marketCard = (over: Record<string, unknown> = {}) => ({
@@ -87,14 +98,23 @@ describe('StoreTab shop floor', () => {
       removeItem: (k: string) => void store.delete(k),
     } as Storage)
     vi.restoreAllMocks()
+    __resetStoreForTests()
   })
 
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it('renders the shop from the boot snapshot with no fetch on mount', async () => {
+    await seedStore([], [{ listingId: 'l0', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
+
+    render(<StoreTab points={100} identity={identity} />)
+
+    // Synchronous first render: no loading state, no mount effect, no await.
+    expect(screen.getByText('Rare Find')).toBeTruthy()
+    expect(api.orbitFetch).not.toHaveBeenCalled()
+  })
+
   it('prints the seller name on a market listing', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }]) as never,
-    )
+    await seedStore([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
 
     render(<StoreTab points={100} identity={identity} />)
 
@@ -107,8 +127,7 @@ describe('StoreTab shop floor', () => {
   })
 
   it('falls back to a readable handle when the owner has no display name', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [
+    await seedStore([], [
         {
           listingId: 'l2',
           cardId: 'card-9',
@@ -116,8 +135,7 @@ describe('StoreTab shop floor', () => {
           sellerId: 'abcdef0123456789',
           card: marketCard({ ownerName: null }),
         },
-      ]) as never,
-    )
+      ])
 
     render(<StoreTab points={100} identity={identity} />)
 
@@ -127,8 +145,7 @@ describe('StoreTab shop floor', () => {
   })
 
   it('labels your own listing "you" instead of crediting yourself', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi(
+    await seedStore(
         [],
         [
           {
@@ -139,8 +156,7 @@ describe('StoreTab shop floor', () => {
             card: marketCard({ ownerId: 'me-1', ownerName: 'Me Myself' }),
           },
         ],
-      ) as never,
-    )
+      )
 
     render(<StoreTab points={100} identity={identity} />)
 
@@ -152,12 +168,10 @@ describe('StoreTab shop floor', () => {
   })
 
   it('credits a stranger on a collection card using the server-resolved name', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi(
+    await seedStore(
         [{ ...marketCard(), marketStatus: 'none', ownerId: 'other-1', ownerName: 'Bo' }],
         [],
-      ) as never,
-    )
+      )
 
     render(<StoreTab points={100} identity={identity} />)
 
@@ -167,9 +181,7 @@ describe('StoreTab shop floor', () => {
 
   it('shows the shop floor with a clear price, a buy action and a collection route', async () => {
     const onOpenCardCollection = vi.fn()
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [{ listingId: 'l-shop', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }]) as never,
-    )
+    await seedStore([], [{ listingId: 'l-shop', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
 
     render(<StoreTab points={100} identity={identity} onOpenCardCollection={onOpenCardCollection} />)
 
@@ -177,16 +189,15 @@ describe('StoreTab shop floor', () => {
     expect(screen.getByRole('heading', { name: 'Store' })).toBeTruthy()
     // One asking price per product, and the real buy path is still wired.
     expect(screen.getByText('g$ 500')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy()
+    const marketTile = screen.getByText('Rare Find').closest('article')!
+    expect(within(marketTile).getByRole('button', { name: 'Buy' })).toBeTruthy()
     // The collection route lives on the shop floor, not buried in a dashboard.
     fireEvent.click(screen.getByRole('button', { name: 'View collection' }))
     expect(onOpenCardCollection).toHaveBeenCalledOnce()
   })
 
   it('shows gear from the shared catalogue and filters the grid by category', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([{ ...marketCard(), marketStatus: 'none', ownerId: 'me-1' }], [], [gearItem]) as never,
-    )
+    await seedStore([{ ...marketCard(), marketStatus: 'none', ownerId: 'me-1' }], [], [gearItem])
 
     render(<StoreTab points={5000} identity={identity} />)
 
@@ -211,12 +222,10 @@ describe('StoreTab shop floor', () => {
   })
 
   it('filters the grid by the search query', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi(
+    await seedStore(
         [{ ...marketCard(), id: 'card-d', name: 'Delta', marketStatus: 'none', ownerId: 'me-1' }],
         [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }],
-      ) as never,
-    )
+      )
 
     render(<StoreTab points={1000} identity={identity} />)
 
@@ -227,9 +236,7 @@ describe('StoreTab shop floor', () => {
   })
 
   it('toggles a wishlist entry and persists it under the identity scope', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }]) as never,
-    )
+    await seedStore([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
 
     render(<StoreTab points={100} identity={identity} />)
     await waitFor(() => expect(screen.getByText('Rare Find')).toBeTruthy())
@@ -242,9 +249,7 @@ describe('StoreTab shop floor', () => {
   })
 
   it('opens a quick view from a tile and records it in Recently viewed', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }]) as never,
-    )
+    await seedStore([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
 
     render(<StoreTab points={100} identity={identity} />)
     await waitFor(() => expect(screen.getByText('Rare Find')).toBeTruthy())
@@ -257,13 +262,11 @@ describe('StoreTab shop floor', () => {
   })
 
   it('lays the shop out as one dense, aligned tile grid (density contract)', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi(
+    await seedStore(
         [{ ...marketCard(), id: 'card-x', name: 'X', marketStatus: 'none', ownerId: 'me-1' }],
         [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }],
         [gearItem],
-      ) as never,
-    )
+      )
 
     render(<StoreTab points={5000} identity={identity} />)
     await waitFor(() => expect(screen.getByText('Rare Find')).toBeTruthy())
@@ -279,9 +282,7 @@ describe('StoreTab shop floor', () => {
   })
 
   it('uses the raised card recipe on products and a compact, non-glass search', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }]) as never,
-    )
+    await seedStore([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
 
     render(<StoreTab points={100} identity={identity} />)
     await waitFor(() => expect(screen.getByText('Rare Find')).toBeTruthy())
@@ -306,36 +307,28 @@ describe('StoreTab shop floor', () => {
 
   it('reports an honest network error when a market buy cannot reach the node', async () => {
     const toast = vi.fn()
+    await seedStore([], [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }])
     vi.spyOn(api, 'orbitFetch').mockImplementation(((url: string) => {
-      if (url.startsWith('/api/cards/market')) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ listings: [{ listingId: 'l1', cardId: 'card-9', price: 500, sellerId: 'seller-1', card: marketCard() }] }) } as Response)
-      }
-      if (url.startsWith('/api/users/store/items')) {
-        // Empty gear so the market tile is the only thing with a Buy button.
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [] }) } as Response)
-      }
       if (url.endsWith('/buy')) return Promise.reject(new Error('boom'))
-      if (url.startsWith('/api/cards')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ cards: [] }) } as Response)
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as Response)
     }) as never)
 
     render(<StoreTab points={1000} identity={identity} toast={toast} />)
-    await waitFor(() => expect(screen.getByText('Rare Find')).toBeTruthy())
+    expect(screen.getByText('Rare Find')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Buy' }))
+    const marketTile = screen.getByText('Rare Find').closest('article')!
+    fireEvent.click(within(marketTile).getByRole('button', { name: 'Buy' }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Network error while buying', 'error'))
   })
 
   it('estimates cash-out value only for the cards cash-out-all actually pays', async () => {
-    vi.spyOn(api, 'orbitFetch').mockImplementation(
-      mockApi(
+    await seedStore(
         [
           { ...marketCard(), id: 'card-a', name: 'Cashable', ownerId: 'me-1', marketStatus: 'none', value: 1000 },
           { ...marketCard(), id: 'card-b', name: 'Listed', ownerId: 'me-1', marketStatus: 'listed', value: 1000 },
         ],
         [],
-      ) as never,
-    )
+      )
 
     render(<StoreTab points={100} identity={identity} />)
 

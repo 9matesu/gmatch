@@ -183,6 +183,18 @@ describe('PeerChip', () => {
     expect(screen.queryByRole('dialog', { name: 'Connected peers' })).toBeNull();
   });
 
+  it('uses the opaque card surface for the open trigger and the popover, not translucent glass', () => {
+    const roster = new PeerRoster(null);
+    act(() => { roster.upsert(peer('a', 'Alpha')) });
+    render(<PeerChip roster={roster} registry={createTransportRegistry()} />);
+    const trigger = screen.getByRole('button', { name: 'Peers, 1 connected' });
+    fireEvent.click(trigger);
+    expect(trigger.className).toContain('bg-surface-raised');
+    const dialog = screen.getByRole('dialog', { name: 'Connected peers' });
+    expect(dialog.className).toContain('bg-surface-raised');
+    expect(dialog.className).not.toContain('bg-glass-w12');
+  });
+
   it('never invents peers when no roster is supplied', () => {
     render(<PeerChip />);
     expect(screen.getByRole('button', { name: 'Peers, 0 connected' })).toBeInTheDocument();

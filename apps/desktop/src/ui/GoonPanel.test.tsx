@@ -462,6 +462,15 @@ describe('GoonPanel gacha hit sequence', () => {
     expect(hud.textContent).toContain('x1.25')
   })
 
+  it('renders one large foe card with the current tag', () => {
+    useGame.setState({ viewMode: '1x1', current: post('card-foe'), foeHp: 100, foeMaxHp: 100, gallery: [], foeClicks: 0 } as never)
+    const { container } = render(<GoonPanel />)
+    const card = screen.getByTestId('gacha-stage-card')
+    expect(card).toContainElement(container.querySelector('img[alt="goon feed"]')!)
+    expect(card).toContainElement(screen.getByRole('button', { name: 'Attack the current foe' }))
+    expect(screen.getByTestId('current-tag').textContent).toBe('ahegao')
+  })
+
   it('offers real cap purchases in one compact row', () => {
     useGame.setState({ points: 200, caps: [], capsUsed: [] } as never)
     render(<GoonPanel />)

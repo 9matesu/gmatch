@@ -3,6 +3,7 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import type { PartyRuntime } from '../../hooks/watchPartyStore'
+import { SHADOW } from '../../ui/tokens'
 
 let mockParties: PartyRuntime[] = []
 
@@ -115,7 +116,7 @@ describe('WatchPartyView Component', () => {
     expect(screen.getByText('In this room')).toBeDefined()
   })
 
-  it('fits inside the page: the room root is height-bounded and clears the island', () => {
+  it('defaults to a bounded floating card with margins, never a fullscreen bleed', () => {
     mockParties = [
       {
         id: 'party-1',
@@ -136,14 +137,20 @@ describe('WatchPartyView Component', () => {
 
     render(<WatchPartyView identity={identity} profilePics={{}} />)
     const root = screen.getByTestId('watch-room-root')
-    // Height-bounded + non-overflowing, and reserves the floating island strip.
+    // CHROME.overlayPanel + equal outer margins: a card, not an inset-0 sheet.
+    expect(root.className).toMatch(/m-2/)
+    expect(root.className).toMatch(/sm:m-4/)
+    expect(root.className).toMatch(/rounded-xl/)      // RADIUS.panel
+    expect(root.className).toContain(SHADOW.modal)
     expect(root.className).toMatch(/min-h-0/)
     expect(root.className).toMatch(/overflow-hidden/)
-    expect(root.className).toMatch(/pb-\[var\(--island-clearance\)\]/)
-    // The theater column is a flex child that owns its own scroll containment,
-    // and the transport bar lives INSIDE it (bottom), never spilling past the
-    // bounded container into the island strip.
+    expect(root.className).not.toMatch(/\babsolute\b/)
+    expect(root.className).not.toMatch(/inset-0/)
+    // The App wrapper owns the island strip; the view must not add it twice.
+    expect(root.className).not.toMatch(/island-clearance/)
+    // The theater is the inset stage frame, and still contains the transport.
     const theater = screen.getByTestId('watch-theater')
+    expect(theater.className).toMatch(/backdrop-blur-md/) // RECIPE.stageFrame
     expect(theater.className).toMatch(/min-h-0/)
     expect(theater.className).toMatch(/overflow-hidden/)
     expect(within(theater).getByTestId('timeline')).toBeTruthy()

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ShopPanel from './ShopPanel'
 import { useGame } from '../game/store'
@@ -68,5 +68,20 @@ describe('ShopPanel category separation tags (REAL / HENTAI)', () => {
     expect(container.querySelector('button button')).toBeNull()
     expect(screen.getByRole('button', { name: 'gangbang' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete gangbang' })).toBeInTheDocument()
+  })
+
+  it('keeps market discoveries one layer away until opened', () => {
+    useGame.setState({
+      allowReal: true,
+      allowHentai: true,
+      points: 1000,
+      tags: [{ name: 'milf', level: 0, base: 10, income: 1, weight: 1 }],
+    })
+    render(<ShopPanel />)
+    const details = screen.getByTestId('tag-market-discoveries') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    expect(screen.getByText(/Market Discoveries \(1\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText(/Market Discoveries \(1\)/))
+    expect(details.open).toBe(true)
   })
 })

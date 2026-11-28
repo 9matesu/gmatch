@@ -22,6 +22,8 @@ import {
   loadPartyVideos,
   joinParty,
   joinPartyById,
+  restoreRememberedParties,
+  watchJoinNotice,
   sendPartyChat,
   leaveParty,
   controlPlayback,
@@ -276,5 +278,81 @@ describe('watchPartyStore', () => {
     expect(redeem[0]).toBe('/api/watchparty/z/join')
     expect(JSON.parse(String((redeem[1] as RequestInit).body))).toEqual({ invite: 'invite-token' })
     expect(sendOrbitWebSocket).toHaveBeenCalledWith(expect.objectContaining({ type: 'watch.join', party: 'z', invite: 'invite-token' }))
+  })
+
+  it('leaving keeps the remembered row but flips rejoinOnBoot synchronously', () => {
+    joinParty(identity, { id: 'left-room', name: 'Left', url: 'u' })
+    expect(rememberedRooms().find((r) => r.id === 'left-room')?.rejoinOnBoot).toBe(true)
+    leaveParty('left-room')
+    // Still re-enterable ("Recently watched"), but never auto-joined on boot.
+    expect(rememberedRooms().some((r) => r.id === 'left-room')).toBe(true)
+    expect(rememberedRooms().find((r) => r.id === 'left-room')?.rejoinOnBoot).toBe(false)
+    // Written NOW, not on the 400ms debounce: a quick relaunch must not undo it.
+    const persisted = JSON.parse(String(ls.get('gmatch_watchparties_v1') || '[]'))
+    expect(persisted.find((r: any) => r.id === 'left-room')?.rejoinOnBoot).toBe(false)
+  })
+
+  it('restoreRememberedParties skips rooms the player left', async () => {
+    joinParty(identity, { id: 'skip-on-boot', name: 'Skip', url: 'u' })
+    leaveParty('skip-on-boot')
+    vi.mocked(orbitFetch).mockClear()
+    vi.mocked(orbitFetch).mockResolvedValue(new Response('{}', { status: 404 }))
+    expect((await restoreRememberedParties(identity)).restored).toBe(0)
+    expect(vi.mocked(orbitFetch).mock.calls.some((c) => String(c[0]).includes('skip-on-boot'))).toBe(false)
+  })
+
+  it('manually rejoining a left room re-arms rejoinOnBoot', async () => {
+    joinParty(identity, { id: 'rejoin-again', name: 'Again', url: 'u' })
+    leaveParty('rejoin-again')
+    expect(rememberedRooms().find((r) => r.id === 'rejoin-again')?.rejoinOnBoot).toBe(false)
+    vi.mocked(orbitFetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: 'rejoin-again', name: 'Again', url: '/api/objects/a' }), { status: 200 }),
+    )
+    expect(await joinPartyById(identity, 'rejoin-again')).toBe(true)
+    expect(rememberedRooms().find((r) => r.id === 'rejoin-again')?.rejoinOnBoot).toBe(true)
+  })
+
+  it('joinPartyById applies the HTTP snapshot immediately, without a WS join', async () => {
+    vi.mocked(orbitFetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      id: 'snap', name: 'Snap', url: '/api/objects/s', host: 'host-1',
+      members: [{ id: 'host-1', name: 'Host', muted: false }],
+      frame: { url: '/api/objects/s', action: 'play', position: 42, rate: 1, updatedAt: 100, rev: 2 },
+      chat: [{ id: 'c1', from: 'host-1', name: 'Host', text: 'hi', at: 1 }],
+      queue: [{ id: 'q1', name: 'clip', url: '/api/objects/s' }],
+      current: 'q1', queueRev: 3, settingsRev: 4,
+    }), { status: 200 }))
+    expect(await joinPartyById(identity, 'snap')).toBe(true)
+    const p = watchPartyStore.getSnapshot().parties.find((x) => x.id === 'snap')!
+    expect(p.frame?.position).toBe(42)
+    expect(p.frameRev).toBe(2)
+    expect(p.chat.map((c) => c.id)).toEqual(['c1'])
+    expect(p.queue.map((q) => q.id)).toEqual(['q1'])
+    expect(p.current).toBe('q1')
+    expect(p.host).toBe('host-1')
+  })
+
+  it('queues watch.join when the socket is closed and re-sends on reconnect', async () => {
+    vi.mocked(orbitFetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      id: 'queued', name: 'Queued', url: '/api/objects/q',
+      frame: { url: '/api/objects/q', action: 'pause', position: 0, rate: 1, updatedAt: 1 },
+    }), { status: 200 }))
+    // The clock ping fires first on subscribe, so hold the socket closed for
+    // the whole join rather than with a single once-value.
+    vi.mocked(sendOrbitWebSocket).mockReturnValue(false)
+    expect(await joinPartyById(identity, 'queued')).toBe(true)
+    expect(watchJoinNotice()).toContain('socket reconnects')
+    vi.mocked(sendOrbitWebSocket).mockReturnValue(true)
+    vi.mocked(sendOrbitWebSocket).mockClear()
+    handleWatchMessage({ type: '__ws_reconnected' })
+    expect(sendOrbitWebSocket).toHaveBeenCalledWith(expect.objectContaining({ type: 'watch.join', party: 'queued' }))
+  })
+
+  it('reports the real reason a join failed', async () => {
+    vi.mocked(orbitFetch).mockResolvedValueOnce(new Response('{}', { status: 404 }))
+    expect(await joinPartyById(identity, 'missing')).toBe(false)
+    expect(watchJoinNotice()).toContain('Private rooms need an invite')
+    vi.mocked(orbitFetch).mockRejectedValueOnce(new Error('offline'))
+    expect(await joinPartyById(identity, 'dead-node')).toBe(false)
+    expect(watchJoinNotice()).toContain('Node unreachable')
   })
 })

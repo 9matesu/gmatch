@@ -16,7 +16,7 @@ export function PostBody({ text, className = '', typeClassName }: { text: string
     <div
       className={classes(
         'space-y-3 whitespace-pre-wrap break-words leading-relaxed',
-        typeClassName ?? TYPE.base, COLOR.fg, className,
+        typeClassName ?? TYPE.sub, COLOR.fg, className,
       )}
     >
       {paragraphs.map((paragraph, index) => (

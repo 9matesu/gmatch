@@ -15,12 +15,18 @@ import {
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import type { FeedPost } from './GMatchFeed';
 
+/** Anchor a click-triggered menu at its button (a right-click uses the cursor). */
+export function pointFromRect(el: HTMLElement): { x: number; y: number } {
+  const r = el.getBoundingClientRect();
+  return { x: r.right, y: r.bottom };
+}
+
 /**
- * The post context menu — right-click on a post.
+ * The post context menu — right-click or the three-dots button on a post.
  *
- * This is a thin ADAPTER over the one shared menu primitive. It still replaces
- * the three-dots button, opens at the cursor and carries every action a post
- * has. Two rules carried over unchanged:
+ * This is a thin ADAPTER over the one shared menu primitive. Both triggers open
+ * this one menu; a right-click uses the cursor, the button its own rectangle.
+ * Two rules carried over unchanged:
  *  - every row is gated on its handler: a surface that cannot do something
  *    must not show it;
  *  - the menu never claims an outcome. It closes after firing the action and

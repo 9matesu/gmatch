@@ -27,19 +27,22 @@ import { isUsableName, type NameRosterEntry } from '../utils/displayName'
 const STORAGE_KEY = 'gmatch.name_directory_v1'
 /** Self-declared labels from sealed DMs are chat-only; never feed identities. */
 const DM_STORAGE_KEY = 'gmatch.name_directory_dm_v1'
+/** An accepted profile.update is the actor's own signed statement: it outranks
+ *  node rows and beacons forever, so it gets its own durable class. */
+const SIGNED_STORAGE_KEY = 'gmatch.name_directory_signed_v1'
 
 /** Bounded so a long-lived install cannot grow localStorage without limit. */
 const MAX_ENTRIES = 2000
 
 /**
- * Two classes, not one: `names` holds TRUSTED names (signed profile.update and
- * the node's own directory — the two sources that already had authority here),
- * `dmNames` holds self-declared chat labels. A peer can write anything into its
- * own DM label, so only `names` may feed author/comment rendering. `nameFor`
- * (chat) reads both, trusted first; `signedNameFor` (feed) reads only trusted.
+ * Three classes: `signedNames` holds accepted profile.update statements,
+ * `names` holds trusted node/beacon names, `dmNames` holds self-declared chat
+ * labels. A peer can write anything into its own DM label, so only the first
+ * two may feed author/comment rendering. Both readers prefer a signed name.
  */
 let names = new Map<string, string>()
 let dmNames = new Map<string, string>()
+let signedNames = new Map<string, string>()
 
 function loadMap(raw: string | null, into: Map<string, string>): void {
   if (!raw) return
@@ -57,6 +60,7 @@ function load(): void {
     if (typeof localStorage === 'undefined') return
     loadMap(localStorage.getItem(STORAGE_KEY), names)
     loadMap(localStorage.getItem(DM_STORAGE_KEY), dmNames)
+    loadMap(localStorage.getItem(SIGNED_STORAGE_KEY), signedNames)
   } catch {
     // A corrupt directory is survivable — we simply start empty and refill.
   }
@@ -78,6 +82,7 @@ function persist(): void {
     if (typeof localStorage === 'undefined') return
     names = persistMap(STORAGE_KEY, names)
     dmNames = persistMap(DM_STORAGE_KEY, dmNames)
+    signedNames = persistMap(SIGNED_STORAGE_KEY, signedNames)
   } catch {
     // Quota exceeded: keep the in-memory directory working for this session.
   }
@@ -87,46 +92,46 @@ function persist(): void {
 export function hydrateFromStorage(): void {
   names = new Map()
   dmNames = new Map()
+  signedNames = new Map()
   load()
 }
 
-/** Chat's name: the trusted name wins, a DM self-label is a fallback. */
+/** Chat's name: a signed rename wins, then the trusted name, then a DM label. */
 export function nameFor(id: string): string | undefined {
   if (!id) return undefined
-  return names.get(id) ?? dmNames.get(id)
+  return signedNames.get(id) ?? names.get(id) ?? dmNames.get(id)
 }
 
 /**
  * The ONLY class the feed/comment projection trusts. A self-declared DM label
  * is deliberately invisible here, so it cannot become a post author's name.
- * Signed profile.update names and node-directory rows both arrive through the
- * `rememberNames` funnel, so they share this trusted class; the excluded class
- * is the DM label written by `rememberName`.
+ * Signed profile.update names live in their own durable class so a later node
+ * row or beacon cannot demote them; node-directory rows are the trusted
+ * fallback. The excluded class is the DM label written by `rememberName`.
  */
 export function signedNameFor(id: string): string | undefined {
   if (!id) return undefined
-  return names.get(id)
+  return signedNames.get(id) ?? names.get(id)
 }
 
-/**
- * An accepted `profile.update` name. Signed operations travel through the same
- * batch funnel as node rows, so this writes the trusted class explicitly —
- * callers that know the provenance should use it rather than the generic batch.
- */
+/** An accepted `profile.update` name: durable and immune to later node reads. */
 export function rememberSignedName(id: string, name: string | null | undefined): void {
-  rememberTrusted(id, name)
+  if (!id) return
+  // The protocol defines an empty displayName as an explicit clear. Without
+  // this, a stale signed name would outrank the node row forever.
+  if (typeof name === 'string' && name.trim() === '') {
+    if (signedNames.delete(id)) persist()
+    return
+  }
+  const next = usableName(name)
+  if (!next || signedNames.get(id) === next) return
+  signedNames.set(id, next)
+  persist()
 }
 
 function usableName(name: string | null | undefined): string | undefined {
   if (typeof name !== 'string' || !isUsableName(name) || isDefaultPeerName(name.trim())) return undefined
   return name.trim()
-}
-
-function rememberTrusted(id: string, name: string | null | undefined): void {
-  const next = usableName(name)
-  if (!id || !next || names.get(id) === next) return
-  names.set(id, next)
-  persist()
 }
 
 /**
@@ -137,7 +142,7 @@ function rememberTrusted(id: string, name: string | null | undefined): void {
  * it a permanent feed byline.
  */
 export function rememberPresenceName(id: string, name: string | null | undefined): void {
-  if (!id || names.has(id)) return
+  if (!id || names.has(id) || signedNames.has(id)) return
   const next = usableName(name)
   if (!next || next.toLowerCase() === 'player') return
   names.set(id, next)
@@ -165,13 +170,14 @@ export interface NamedSubject {
   name?: string | null
 }
 
-/** Remember a trusted batch — a /api/users page or accepted profile.update. */
+/** Remember a trusted batch — a /api/users page. A signed profile.update uses
+ *  `rememberSignedName` so a later directory read cannot overwrite it. */
 export function rememberNames(users: readonly NamedSubject[]): void {
   let changed = false
   for (const u of users) {
     const id = u?.id || u?.orbitId
     const next = usableName(u?.display_name ?? u?.name)
-    if (!id || !next || names.get(id) === next) continue
+    if (!id || !next || signedNames.has(id) || names.get(id) === next) continue
     names.set(id, next)
     changed = true
   }
@@ -185,7 +191,8 @@ export function rememberNames(users: readonly NamedSubject[]): void {
  */
 export function nameRoster(): Map<string, NameRosterEntry> {
   const out = new Map<string, NameRosterEntry>()
-  for (const [id, name] of names) out.set(id, { display_name: name })
+  for (const [id, name] of signedNames) out.set(id, { display_name: name })
+  for (const [id, name] of names) if (!out.has(id)) out.set(id, { display_name: name })
   for (const [id, name] of dmNames) if (!out.has(id)) out.set(id, { display_name: name })
   return out
 }
@@ -193,6 +200,7 @@ export function nameRoster(): Map<string, NameRosterEntry> {
 export function __resetNameDirectoryForTests(): void {
   names = new Map()
   dmNames = new Map()
+  signedNames = new Map()
 }
 
 // Bootstrap as early as possible so the first render already has the names.

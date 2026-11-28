@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
-import { STORE_ITEMS, type StoreItem, type User, formatGc, computeCashoutPayout, clampCashoutRateBps, DEFAULT_CASHOUT_RATE_BPS } from '@orbit/shared';
+import { useState, useMemo, useSyncExternalStore } from 'react';
+import { type StoreItem, type User, formatGc, computeCashoutPayout } from '@orbit/shared';
 import { orbitFetch, invalidateCache } from '../utils/api';
+import { getStoreSnapshot, refreshStoreData, subscribeStore } from '../services/storePrefetch';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { ActiveHackSession } from './home/CommandIsland';
 import { playPress } from '../utils/sounds';
@@ -12,7 +13,6 @@ import {
   classes, CHROME, COLOR, FEEDBACK, GAP, ICON, MONO, MOTION, PADDING, PADDING_X,
   PADDING_Y, RADIUS, RECIPE, STATUS, TRACKING, TYPE, WEIGHT,
 } from '../ui/tokens';
-import type { CanonicalCard } from '../utils/cardCollection';
 import { TargetSelectorModal } from './hacks/TargetSelectorModal';
 import { CardDetailView } from './CardDetailView';
 import { ObjectImage } from './ObjectImage';
@@ -32,7 +32,7 @@ import { ProductQuickView } from './store/ProductQuickView';
 import { useStoreLocal } from './store/useStoreLocal';
 import {
   STORE_CATEGORIES, STORE_SORTS, buildStoreProducts, filterAndSortProducts, productsForKeys,
-  type StoreCategory, type StoreMarketListing, type StoreProduct, type StoreSort,
+  type StoreCategory, type StoreProduct, type StoreSort,
 } from './store/storeCatalog';
 
 /** One compact, single-line search shell — the chat search's py-1.5 height,
@@ -99,16 +99,11 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
   /** Hack-arsenal embed (PC Domination): only hack items, no shop grid. */
   arsenalOnly?: boolean;
 }) {
-  const [storeItems, setStoreItems] = useState<StoreItem[]>(STORE_ITEMS);
   const [targetModalItem, setTargetModalItem] = useState<StoreItem | null>(null);
-  const [inventory, setInventory] = useState<Record<string, number>>({});
   const [buying, setBuying] = useState<string | null>(null);
-  const [portfolio, setPortfolio] = useState<CanonicalCard[]>([]);
-  const [cashoutRate, setCashoutRate] = useState<number>(DEFAULT_CASHOUT_RATE_BPS);
   const [confirmCashoutAll, setConfirmCashoutAll] = useState(false);
   const [cashingOutAll, setCashingOutAll] = useState(false);
   const [cashoutProgress, setCashoutProgress] = useState<{ done: number; total: number } | null>(null);
-  const [marketListings, setMarketListings] = useState<StoreMarketListing[]>([]);
   const [buyingCardId, setBuyingCardId] = useState<string | null>(null);
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
   const [quickViewKey, setQuickViewKey] = useState<string | null>(null);
@@ -119,30 +114,13 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
   const myId = identity?.orbitId ?? null;
   const { wishlist, recent, toggleWishlist, pushRecent } = useStoreLocal(myId);
 
-  // Community market (Steam-style): open listings, newest first.
-  const refreshMarket = () => {
-    if (!identity) return;
-    orbitFetch('/api/cards/market?limit=48', {}, identity)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!Array.isArray(data?.listings)) return;
-        // Every listing carries its seller id, and the seller is the card's
-        // current owner — so the joined `card.ownerName` IS the seller name.
-        // Lift it out so the grid can credit them without a directory lookup.
-        setMarketListings(
-          data.listings.map((l: StoreMarketListing) => ({ ...l, sellerName: l.card?.ownerName ?? null })),
-        );
-      })
-      .catch(() => { });
-  };
-
-  useEffect(() => {
-    if (arsenalOnly) return;
-    refreshMarket();
-    const onCards = () => refreshMarket();
-    window.addEventListener('orbit-cards-refresh', onCards);
-    return () => window.removeEventListener('orbit-cards-refresh', onCards);
-  }, [identity, arsenalOnly]);
+  // The node read happened at boot (services/storePrefetch). The FIRST render
+  // is synchronous: no fetch effects, no loading state before the shop paints.
+  const { storeItems, marketListings, portfolio, cashoutRate, inventory } = useSyncExternalStore(
+    subscribeStore,
+    () => getStoreSnapshot(identity),
+    () => getStoreSnapshot(null),
+  );
 
   const buyListing = async (listing: { cardId: string; price: number }) => {
     if (!identity || buyingCardId) return;
@@ -159,7 +137,6 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
         return;
       }
       toast?.(`Bought for ${formatGc(listing.price)}. It's in your collection`, 'success');
-      refreshMarket();
       window.dispatchEvent(new CustomEvent('orbit-cards-refresh'));
       window.dispatchEvent(new CustomEvent('orbit-score-refresh'));
     } catch {
@@ -167,56 +144,6 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
     } finally {
       setBuyingCardId(null);
     }
-  };
-
-  // Fetch dynamic store items and pricing from backend
-  useEffect(() => {
-    if (!identity) return;
-    orbitFetch('/api/users/store/items', {}, identity)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.items)) {
-          setStoreItems(data.items);
-        }
-      })
-      .catch(() => { });
-  }, [identity]);
-
-  // Fetch the caller's canonical card collection (portfolio) + cashout rate.
-  useEffect(() => {
-    if (!identity) return;
-    let cancelled = false;
-
-    orbitFetch('/api/cards', {}, identity)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !Array.isArray(data?.cards)) return;
-        setPortfolio(data.cards.filter((c: CanonicalCard) => c.marketStatus !== 'cashed_out'));
-      })
-      .catch(() => { });
-
-    orbitFetch('/api/economy/cashout-rate', {}, identity)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled) return;
-        setCashoutRate(clampCashoutRateBps(data?.rateBps));
-      })
-      .catch(() => { });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [identity]);
-
-  const refreshPortfolio = () => {
-    if (!identity) return;
-    orbitFetch('/api/cards', {}, identity)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!Array.isArray(data?.cards)) return;
-        setPortfolio(data.cards.filter((c: CanonicalCard) => c.marketStatus !== 'cashed_out'));
-      })
-      .catch(() => { });
   };
 
   const handleCashOutAll = async () => {
@@ -258,7 +185,6 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
     }
 
     playPress(820);
-    refreshPortfolio();
     window.dispatchEvent(new CustomEvent('orbit-cards-refresh'));
     window.dispatchEvent(new CustomEvent('orbit-score-refresh'));
 
@@ -279,25 +205,6 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
     setCashingOutAll(false);
     setCashoutProgress(null);
   };
-
-  const refreshInventory = () => {
-    if (!identity) return;
-    orbitFetch('/api/users/store/inventory', {}, identity)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((items: { item_id: string; quantity: number }[]) => {
-        if (!Array.isArray(items)) return;
-        const next: Record<string, number> = {};
-        for (const it of items) {
-          if (it && typeof it.item_id === 'string') next[it.item_id] = Number(it.quantity || 0);
-        }
-        setInventory(next);
-      })
-      .catch(() => { });
-  };
-
-  useEffect(() => {
-    refreshInventory();
-  }, [identity]);
 
   const handleBuy = async (item: StoreItem, targetId?: string, targetName?: string) => {
     if (points < item.cost || !identity || buying) return;
@@ -357,13 +264,13 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
         }
 
         if (item.category === 'hack' && item.id === 'item-flash-drop') {
-          refreshInventory();
+          void refreshStoreData(identity);
           onOpenFlash?.();
           return;
         }
 
         if (item.consumable) {
-          refreshInventory();
+          void refreshStoreData(identity);
         }
       } else {
         const err = await res.json().catch(() => ({ error: 'Purchase failed' }));
@@ -377,13 +284,6 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
   };
 
   const arsenalItems = storeItems.filter((item) => item.category === 'hack');
-
-  // Keep the portfolio dashboard in sync when cards change elsewhere.
-  useEffect(() => {
-    const onCardsRefresh = () => refreshPortfolio();
-    window.addEventListener('orbit-cards-refresh', onCardsRefresh);
-    return () => window.removeEventListener('orbit-cards-refresh', onCardsRefresh);
-  }, [identity]);
 
   const portfolioValue = portfolio.reduce((a, c) => a + Number(c.value || 0), 0);
   // Estimate the SAME set handleCashOutAll actually pays. Counting listed
@@ -734,7 +634,7 @@ export function StoreTab({ points, onPurchase, onDeployHack, identity, onOpenCar
         <CardDetailView
           cardId={detailCardId}
           identity={identity ?? null}
-          onClose={() => { setDetailCardId(null); refreshMarket(); refreshPortfolio(); }}
+          onClose={() => { setDetailCardId(null); void refreshStoreData(identity); }}
           toast={toast}
         />
       )}

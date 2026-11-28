@@ -10,6 +10,7 @@ import { useIdle } from "./hooks/useIdle";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { getApiBaseUrl, orbitFetch, invalidateCache, subscribeApiBase, clearNonLoopbackServerCookie, type OrbitIdentityLike } from "./utils/api";
+import { resetClientSocialCaches } from "./utils/clientCacheReset";
 import { loadSeen, saveSeen } from "./utils/scopedSeen";
 import { useAppChat } from "./hooks/useAppChat";
 import type { NotificationTarget } from "./utils/notifications";
@@ -27,6 +28,7 @@ import { IdleOverlay } from "./components/IdleOverlay";
 import { useP2P, retryPeerTransport } from "./hooks/useP2P";
 import { useFeedController } from './features/feed/useFeedController';
 import { markBootReady } from './bootStatus';
+import { warmStoreData } from './services/storePrefetch';
 import type { ChatMessage } from "./hooks/useP2P";
 import { mergeMyCards, filterToActiveDeck, galleryItemVisible, type CanonicalCard } from "./utils/cardCollection";
 import { outboxStatesByGroup } from "./services/postOutbox";
@@ -234,6 +236,12 @@ export default function Home() {
   // node on this machine (never a hosted host).
   useEffect(() => {
     let dead = false;
+    // One-shot purge of feed/peer caches only. nameDirectory loads its map at
+    // import time, so reuse the reload path below to hydrate the new maps.
+    if (resetClientSocialCaches()) {
+      window.location.reload();
+      return;
+    }
     void (async () => {
       try {
         // A HOST launch must use THIS machine's node. A stored non-loopback
@@ -376,8 +384,17 @@ export default function Home() {
     if (!identity) return;
     void restoreRememberedParties(identity);
   }, [identity]);
-  // Watch tab: only a live ROOM gets the fullscreen treatment (see theater).
+  // Watch tab: the card is bounded by default; only an explicit browser
+  // fullscreen on the player recesses the island and removes the bottom inset.
   const watchRoomOpen = useWatchParty().parties.length > 0;
+  const [watchExplicitFullscreen, setWatchExplicitFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setWatchExplicitFullscreen(Boolean(
+      document.fullscreenElement?.classList?.contains('watch-party-slot'),
+    ));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
   const [users, setUsers] = useState<User[]>([]);
 
   // Name roster shared by every chat surface. /api/users is a CAPPED page, so
@@ -623,6 +640,12 @@ export default function Home() {
    *  so early callers reach it through this ref instead of re-creating the
    *  callback with loadUsers in its dependency list. */
   const loadUsersRef = useRef<(() => void) | null>(null)
+  /** forceRefreshFeed is declared ~800 lines below handleSetMainView; the nav
+   *  callback reaches the LATEST one through this ref. */
+  const forceRefreshFeedRef = useRef<(() => void) | null>(null)
+  /** Profile → feed re-read is bounded: a fast back/forth must not storm the
+   *  node. No new timer — this is one timestamp check on navigation. */
+  const lastProfileFeedRefreshRef = useRef(0)
 
   useEffect(() => { usersRef.current = users }, [users])
 
@@ -634,6 +657,17 @@ export default function Home() {
     }
     if (targetView === 'feed' && mainView === 'feed') {
       mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (targetView === 'feed' && mainView === 'profile') {
+      const now = Date.now();
+      if (now - lastProfileFeedRefreshRef.current > 5_000) {
+        lastProfileFeedRefreshRef.current = now;
+        // A shorter cached snapshot can replace the timeline, and a terminal
+        // media miss leaves a row collapsed in the feed's local `deadPosts`.
+        // Bypass the response cache AND re-arm media in the same guarded wave.
+        void forceRefreshFeedRef.current?.();
+        window.dispatchEvent(new Event(MEDIA_RETRY_EVENT));
+      }
     }
     if (targetView === 'games') setGamesSubTab('duel');
     setMainView(targetView);
@@ -1448,6 +1482,10 @@ export default function Home() {
   // re-reads the NEW node instead of capturing the first one forever.
   const loadServerFeedRef = useRef(loadServerFeed)
   useEffect(() => { loadServerFeedRef.current = loadServerFeed }, [loadServerFeed])
+
+  // The profile→feed nav refresh above reads whatever cache-bypassing refresh
+  // is current; a world/sort switch must not leave it pointing at the old node.
+  useEffect(() => { forceRefreshFeedRef.current = forceRefreshFeed }, [forceRefreshFeed])
 
   // Which rows the node actually serves. A delete that cannot reach the node
   // must not claim success for one of these: it used to vanish from the list
@@ -2688,10 +2726,13 @@ export default function Home() {
         if (seen.has(post.id)) return prev;
         return [post, ...prev];
       });
+      // Reconcile with the node so deletions and edits land too. The push is
+      // remembered above, so an older snapshot cannot swallow the new post.
+      forceRefreshFeed();
     };
     window.addEventListener('orbit-feed-new', onFeedNew);
     return () => window.removeEventListener('orbit-feed-new', onFeedNew);
-  }, []);
+  }, [forceRefreshFeed, rememberPushedPost]);
 
   useEffect(() => {
     const onScoreRefresh = () => { loadUsers(); };
@@ -3087,6 +3128,7 @@ export default function Home() {
               loadUsers().catch(() => { }),
               loadGallery().catch(() => { }),
               loadCards().catch(() => { }),
+              warmStoreData(identity).catch(() => { }),
               loadStories().catch(() => { }),
               fetchAnnouncements().catch(() => { }),
             ])
@@ -4700,9 +4742,7 @@ export default function Home() {
                 watch-party store, not in this component, so unmounting is NOT
                 leaving: coming back re-syncs to the room's live frame. */}
             {settings.watchPartyEnabled && identity && mainView === 'watch' && (
-              <div className={watchRoomOpen
-                    ? `absolute inset-0 left-0 ${chatOpen ? 'md:right-[min(720px,40vw)]' : 'right-0'} z-20 flex flex-col min-h-0 overflow-hidden`
-                    : `absolute top-9 bottom-[var(--island-clearance)] left-0 ${chatOpen ? 'md:right-[min(720px,40vw)]' : 'right-0'} z-20 flex flex-col min-h-0 overflow-hidden`}>
+              <div className={`absolute top-9 ${watchExplicitFullscreen ? 'bottom-0' : 'bottom-[var(--island-clearance)]'} left-0 ${chatOpen ? 'md:right-[min(720px,40vw)]' : 'right-0'} z-20 flex flex-col min-h-0 overflow-hidden`}>
                 <WatchPartyView identity={identity} profilePics={profilePics} />
               </div>
             )}
@@ -4724,7 +4764,7 @@ export default function Home() {
               roster={roster}
               onRetryPeer={retryPeerTransport}
               selfId={identity?.orbitId}
-              recessed={mainView === 'watch' && watchRoomOpen}
+              recessed={mainView === 'watch' && watchExplicitFullscreen}
               displayName={myProfile.displayName || myUser?.display_name || 'You'}
               profilePic={profilePics[identity?.orbitId || ''] || myProfile.pfpUrl}
               onOpenCreatePost={() => { setChatOpen(false); setShowCreatePostModal(true); }}

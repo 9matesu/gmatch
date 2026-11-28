@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { Film, History, Play, Plus, Ticket, Users } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { orbitFetch } from '../../utils/api'
-import { joinPartyById, rememberedRooms, type RememberedRoom } from '../../hooks/watchPartyStore'
+import { joinPartyById, watchJoinNotice, rememberedRooms, type RememberedRoom } from '../../hooks/watchPartyStore'
 import { watchInviteFromHash } from './invite'
 import { useObjectImage } from '../../hooks/useObjectImage'
 import { Button, Input } from '../../ui/kit'
@@ -99,7 +99,7 @@ export function WatchPartyRoomList({
   const [loading, setLoading] = useState(true)
   const [joinText, setJoinText] = useState('')
   const [joinBusy, setJoinBusy] = useState(false)
-  const [joinError, setJoinError] = useState('')
+  const [joinNotice, setJoinNotice] = useState<{ text: string; ok: boolean } | null>(null)
   // Rooms this device remembers but is not currently in. Re-read whenever the
   // list mounts so a room left a moment ago shows up immediately.
   const [recents, setRecents] = useState<RememberedRoom[]>(() => rememberedRooms(joinedIds))
@@ -154,15 +154,18 @@ export function WatchPartyRoomList({
           if (!raw || joinBusy) return
           const parsed = watchInviteFromHash(raw.includes('?') || raw.includes('#') ? raw : `#/watch?room=${raw}`)
           if (!parsed) {
-            setJoinError('Enter a room id or paste an invite link.')
+            setJoinNotice({ text: 'Enter a room id or paste an invite link.', ok: false })
             return
           }
           setJoinBusy(true)
-          setJoinError('')
+          setJoinNotice(null)
           void joinPartyById(identity, parsed.room, parsed.invite).then((ok) => {
             setJoinBusy(false)
+            const text = watchJoinNotice()
             if (ok) setJoinText('')
-            else setJoinError('Could not join that room. The id may be wrong, the invite expired, or the room closed.')
+            // The store owns the reason: bad invite, private room, ban, a
+            // closed socket (a queued join, not a failure), or a dead node.
+            setJoinNotice(text ? { text, ok } : null)
           })
         }}
       >
@@ -179,7 +182,11 @@ export function WatchPartyRoomList({
           {joinBusy ? 'Joining…' : 'Join'}
         </Button>
       </form>
-      {joinError && <p className={cx('mb-4', TYPE.body, STATUS.danger)}>{joinError}</p>}
+      {joinNotice && (
+        <p role="status" className={cx('mb-4', TYPE.body, joinNotice.ok ? COLOR.muted : STATUS.danger)}>
+          {joinNotice.text}
+        </p>
+      )}
 
       {/* Private rooms are hidden from the listing, so a room left a moment ago
           would otherwise vanish. These chips are the way back into it. */}

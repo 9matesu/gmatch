@@ -17,6 +17,7 @@ import {
   PADDING_X,
   PADDING_Y,
   RADIUS,
+  RECIPE,
   TRACKING,
   TYPE,
   cx,
@@ -182,7 +183,7 @@ export function WatchPartyView({ identity, profilePics }: { identity: IdentityLi
   if (!inRoom) {
     return (
       <div className="p-2 sm:p-4 h-full flex-1 flex flex-col min-h-0 overflow-hidden">
-        <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden', COLOR.panel, RADIUS.panel, 'border', COLOR.edge)}>
+        <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden', CHROME.overlayPanel)}>
           <div className={CHROME.barHeader}>
             <h3 className={cx(TYPE.body, 'font-bold', TRACKING.wider, COLOR.fg, 'flex items-center gap-2 text-balance')}>
               <Clapperboard className={cx(ICON.md, COLOR.accent)} aria-hidden />
@@ -210,24 +211,23 @@ export function WatchPartyView({ identity, profilePics }: { identity: IdentityLi
     )
   }
 
-  // ROOM MODE: full-bleed video; the rail holds only the room identity, the
-  // queue and chat. Everything else is one Details disclosure away.
+  // ROOM MODE: a bounded floating card with equal outer margins — NOT a
+  // naturally fullscreen bleed. The App wrapper owns the island strip; the
+  // explicit Fullscreen control in the timeline lifts the slot out of this
+  // card only when the player asks for it. The rail holds only the room
+  // identity, the queue and chat; the rest is one Details disclosure away.
   return (
     <div
       data-testid="watch-room-root"
       className={cn(
-        'group/watch relative h-full flex-1 flex flex-row min-h-0 overflow-hidden',
-        // Reserve the floating CommandIsland's strip so the rail's bottom (the
-        // chat composer) never slides under it. The whole view is height-bounded
-        // (min-h-0 + overflow-hidden) and the rail scrolls internally, so the
-        // page itself never overflows.
-        'pb-[var(--island-clearance)]',
+        'group/watch relative flex-1 flex flex-row min-h-0 overflow-hidden',
+        'm-2 sm:m-4 p-1.5',
+        CHROME.overlayPanel,
       )}
     >
       {/* The theater owns the remaining height. The transport bar is anchored to
-          this bounded column's bottom, so the controls never reach the island
-          strip the root reserves below it. */}
-      <div data-testid="watch-theater" className={cn('flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden', COLOR.canvas)}>
+          this bounded column's bottom. */}
+      <div data-testid="watch-theater" className={cn('flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden', RECIPE.stageFrame)}>
         {parties.length === 1 ? (
           <WatchPartySlot
             party={parties[0]}

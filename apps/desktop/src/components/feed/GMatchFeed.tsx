@@ -29,8 +29,9 @@ import {
   RefreshCw,
   Rows3,
   LayoutGrid,
+  MoreHorizontal,
 } from 'lucide-react';
-import { FeedbackState, type FeedbackTone } from '../../ui/kit';
+import { FeedbackState, useOverlayLayer, type FeedbackTone } from '../../ui/kit';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { OrbitObject as StoryItem } from '@orbit/shared';
 import { generateFallbackName, isDefaultPeerName } from '@orbit/shared';
@@ -51,8 +52,8 @@ import { NativeVideoPlayer } from '../media/NativeVideoPlayer';
 import { isVideoPost } from '../../utils/media';
 import { vaultBridge } from '../../services/vault';
 import {
-  classes, COLOR, DIALOG_WIDTH, GAP, ICON, LAYOUT, PADDING_X, RADIUS,
-  SHADOW, TRANSITION, TYPE, WEIGHT,
+  classes, CHROME, COLOR, DIALOG_WIDTH, GAP, ICON, LAYOUT, MOTION, PADDING_X,
+  RADIUS, RECIPE, SHADOW, TRANSITION, TYPE, WEIGHT,
 } from '../../ui/tokens';
 
 /** Sibling item MIME types for render-time video detection (see isVideoPost). */
@@ -89,7 +90,7 @@ import { usePeerCommentsByPost } from '../../hooks/usePeerComments';
 import { mergeCommentRows } from '../../utils/commentMerge';
 import { SharePostModal } from './SharePostModal';
 import { PostTimestamp } from './PostTimestamp';
-import { PostContextMenu } from './PostContextMenu';
+import { PostContextMenu, pointFromRect } from './PostContextMenu';
 import { ReportPostModal } from './ReportPostModal';
 import { PostCreatorModal } from './PostCreatorModal';
 import { PostLikersModal } from './PostLikersModal';
@@ -333,19 +334,25 @@ function GMatchFeedImpl({
   // Modals State
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [showExploreSearch, setShowExploreSearch] = useState(false);
-  // Inline expansion (replaces the feed lightbox): one post at a time. The
-  // expanded post is the one card, centred in the feed column — no second card
-  // stacked inside it.
+  // One post at a time. `expandedPostId` is the single source of truth — deep
+  // links, comment fetch and notification targeting all key off it; only the
+  // PRESENTATION is a portaled, centred overlay.
   const [expandedPostId, setExpandedPostId] = useState<string | null>(null);
-  // Esc collapses the inline-expanded card.
-  useEffect(() => {
-    if (!expandedPostId) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setExpandedPostId(null); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expandedPostId]);
   /** Comment to spotlight after a notification deep link lands on the post. */
   const [focusCommentId, setFocusCommentId] = useState<string | null>(null);
+  const expandedPost = expandedPostId
+    ? posts.find((p) => p.id === expandedPostId) ?? null
+    : null;
+  // The overlay stack owns z and Escape: a menu opened above the post closes on
+  // the first Escape, and only a second one collapses the post itself.
+  const closeExpanded = useCallback(() => {
+    setFocusCommentId(null);
+    setExpandedPostId(null);
+  }, []);
+  const expandedPanelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (expandedPost) expandedPanelRef.current?.focus();
+  }, [expandedPost]);
   const toggleExpand = useCallback((post: FeedPost) => {
     playPress(700);
     setFocusCommentId(null);
@@ -467,6 +474,10 @@ function GMatchFeedImpl({
   const [optionsPost, setOptionsPost] = useState<FeedPost | null>(null);
   const [optionsAt, setOptionsAt] = useState({ x: 0, y: 0 });
   const [reportingPost, setReportingPost] = useState<FeedPost | null>(null);
+  // A dialog opened from the post owns Escape while it is up; otherwise the
+  // post's capture listener would close the post and strand the dialog.
+  const postChildDialogOpen = Boolean(sharingPost || likersModalPostId || reportingPost);
+  const expandedLayer = useOverlayLayer(!!expandedPost && !postChildDialogOpen, closeExpanded);
 
   const openPostMenu = (post: FeedPost, position?: { x: number; y: number }) => {
     setOptionsPost(post);
@@ -509,13 +520,13 @@ function GMatchFeedImpl({
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); handleNameClick(post.author_id); }}
-        className="truncate text-sm font-semibold text-retro-fg hover:underline cursor-pointer"
+        className={classes('truncate', TYPE.sub, WEIGHT.semibold, COLOR.fg, 'hover:underline cursor-pointer')}
       >
         {post.author_name || generateFallbackName(post.author_id)}
       </button>
-      <span className="shrink-0 text-xs text-retro-faint">@{post.author_id.slice(0, 8)}</span>
-      <span className="shrink-0 text-xs text-retro-faint" aria-hidden="true">·</span>
-      <PostTimestamp createdAt={post.created_at} className="shrink-0 text-xs text-retro-faint" />
+      <span className={`shrink-0 ${TYPE.body} text-retro-faint`}>@{post.author_id.slice(0, 8)}</span>
+      <span className={`shrink-0 ${TYPE.body} text-retro-faint`} aria-hidden="true">·</span>
+      <PostTimestamp createdAt={post.created_at} className={`shrink-0 ${TYPE.body} text-retro-faint`} />
     </div>
   );
 
@@ -1227,8 +1238,8 @@ function GMatchFeedImpl({
             const mediaDead = !textOnly && deadPosts.has(post.id);
            const multiMedia = content.media && content.media.length > 1 ? content.media : null;
             const currentIdx = multiMedia ? Math.min(Math.max(0, mediaIdx[post.id] || 0), multiMedia.length - 1) : 0;
-            // Inline expand: the clicked card grows in place (image only), no
-            // side sheet. Click again / Esc collapses.
+            // The inline copy yields while the centred overlay owns the post; no
+            // side sheet. Close the overlay (X, backdrop or Esc) to come back.
             const expanded = expandedPostId === post.id;
             // A dead mark belongs to the whole post id, but one dead carousel
             // item must not erase its working siblings or the navigation. Only
@@ -1242,7 +1253,7 @@ function GMatchFeedImpl({
                 className={`bg-retro-panel border border-edge rounded-lg overflow-hidden flex flex-col shadow-xs mb-3 break-inside-avoid ${isNewPost ? 'animate-orbit-feed-in' : ''}`}
               >
                 {/* Sponsored Banner */}
-                <div className="bg-retro-bg px-4 py-2 flex items-center gap-2 text-xs text-retro-muted border-b border-edge">
+                <div className={`bg-retro-bg px-4 py-2 flex items-center gap-2 ${TYPE.body} text-retro-muted border-b border-edge`}>
                   <Sparkles className="w-3.5 h-3.5 text-retro-fg" />
                   <span>Sponsored</span>
                   <span className="ml-auto text-retro-muted">
@@ -1260,9 +1271,9 @@ function GMatchFeedImpl({
                       <>
                         <AdIcon className="w-16 h-16 opacity-30 absolute -bottom-4 -right-4 pointer-events-none" />
                         <div className="text-center p-6 space-y-3 z-10">
-                          <h3 className="text-xl font-black tracking-tight">{post.caption}</h3>
+                          <h3 className={`${TYPE.display} font-black tracking-tight`}>{post.caption}</h3>
                           {post.players_playing && (
-                            <p className="text-xs text-retro-body font-mono">
+                            <p className={`${TYPE.body} text-retro-body font-mono`}>
                               <Zap className="inline w-3 h-3" /> {formatCount(post.players_playing)} online
                             </p>
                           )}
@@ -1274,7 +1285,7 @@ function GMatchFeedImpl({
                               // the vercel-style refactor dropped these handlers).
                               onOpenGameAd?.(post.game_mode || 'duel');
                             }}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-retro-accent text-retro-accent-text font-bold text-xs uppercase tracking-wider hover:bg-retro-accent-hover transition-colors active:scale-(--scale-press) shadow-lg"
+                            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-retro-accent text-retro-accent-text font-bold ${TYPE.body} uppercase tracking-wider hover:bg-retro-accent-hover transition-colors active:scale-(--scale-press) shadow-lg`}
                           >
                             <span>{post.cta_label || 'Play Now'}</span>
                             <ChevronRight className="w-3.5 h-3.5" />
@@ -1295,12 +1306,9 @@ function GMatchFeedImpl({
                   // A single-media row whose bytes are gone collapses entirely
                   // — no empty bordered bar. The article and ObjectImage stay
                   // mounted so a retry can fill the very same tile again.
-                  collapseDead
+                  collapseDead || expanded
                     ? 'h-0 mb-0 p-0 border-0 bg-transparent'
                     : classes('mb-3', COLOR.surfaceRaised, 'border', COLOR.edge, RADIUS.control),
-                  // One card, centred in the feed column: the expanded post
-                  // supplies the content, not a nested card.
-                  expanded && classes(LAYOUT.center, 'w-full', DIALOG_WIDTH.lg),
                   isNewPost ? 'animate-orbit-feed-in' : '',
                 )}
               >
@@ -1485,7 +1493,7 @@ function GMatchFeedImpl({
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
-                          <div className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-xs text-2xs font-medium text-retro-fg/90">
+                          <div className={`absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-xs ${TYPE.caption} font-medium text-retro-fg/90`}>
                             {currentIdx + 1}/{multiMedia.length}
                           </div>
                         </>
@@ -1514,7 +1522,7 @@ function GMatchFeedImpl({
                     {renderAuthorAvatar(post, authorHasStory)}
                     <div className="min-w-0 flex-1">
                       {post.is_reposted && (
-                        <div className="flex items-center gap-1.5 pb-1 text-xs text-retro-muted">
+                        <div className={`flex items-center gap-1.5 pb-1 ${TYPE.body} text-retro-muted`}>
                           <Repeat className="w-3.5 h-3.5 text-retro-fg" />
                           <span>Reposted by <strong className="text-retro-fg font-medium">@{post.reposted_by || 'Peer'}</strong></span>
                         </div>
@@ -1527,7 +1535,7 @@ function GMatchFeedImpl({
                   <>
                     {/* Repost attribution (kept with the author block, under the media). */}
                     {post.is_reposted && (
-                      <div className="flex items-center gap-1.5 px-3 pt-2.5 text-xs text-retro-muted">
+                      <div className={`flex items-center gap-1.5 px-3 pt-2.5 ${TYPE.body} text-retro-muted`}>
                         <Repeat className="w-3.5 h-3.5 text-retro-fg" />
                         <span>Reposted by <strong className="text-retro-fg font-medium">@{post.reposted_by || 'Peer'}</strong></span>
                       </div>
@@ -1545,7 +1553,7 @@ function GMatchFeedImpl({
 
                     {/* Written body — under the author line. */}
                     {content.text ? (
-                      <p className={`px-3 pt-1 pb-2 text-xs leading-snug text-retro-body whitespace-pre-wrap break-words`}>
+                      <p className={`px-3 pt-1 pb-2 ${TYPE.body} leading-snug text-retro-body whitespace-pre-wrap break-words`}>
                         <Linkify text={content.text} />
                       </p>
                     ) : null}
@@ -1619,6 +1627,18 @@ function GMatchFeedImpl({
                         />
                       </button>
                     )}
+
+                    {/* The one menu: right-click and this button both open the
+                        SAME portaled PostContextMenu via openPostMenu. */}
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); openPostMenu(post, pointFromRect(e.currentTarget)); }}
+                      aria-label="Post options"
+                      title="Post options"
+                      className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                    >
+                      <MoreHorizontal className="w-4 h-4 stroke-[1.75]" />
+                    </button>
                     </div>
                   </div>
 
@@ -1631,7 +1651,7 @@ function GMatchFeedImpl({
                         playPress(700);
                         setLikersModalPostId(post.id);
                       }}
-                      className="text-left text-xs text-retro-muted hover:text-retro-fg hover:underline cursor-pointer w-fit transition-colors"
+                      className={`text-left ${TYPE.body} text-retro-muted hover:text-retro-fg hover:underline cursor-pointer w-fit transition-colors`}
                       aria-label="View who liked this post"
                     >
                       {likedByLabel || `${formatCount(currentLikes)} ${currentLikes === 1 ? 'like' : 'likes'}`}
@@ -1648,7 +1668,7 @@ function GMatchFeedImpl({
                           key={t}
                           type="button"
                           onClick={() => boostTagAffinity([t])}
-                          className="text-xs font-mono px-1.5 py-0.5 rounded bg-glass-w12 text-retro-body hover:text-retro-fg cursor-pointer transition-colors"
+                          className={`${TYPE.body} font-mono px-1.5 py-0.5 rounded bg-glass-w12 text-retro-body hover:text-retro-fg cursor-pointer transition-colors`}
                         >
                           #{t.replace(/^#/, '')}
                         </button>
@@ -1666,14 +1686,14 @@ function GMatchFeedImpl({
                       <button
                         type="button"
                         onClick={() => toggleExpand(post)}
-                        className="text-left text-xs text-retro-muted hover:text-retro-fg cursor-pointer font-medium block"
+                        className={`text-left ${TYPE.body} text-retro-muted hover:text-retro-fg cursor-pointer font-medium block`}
                       >
                         View all {postCommentCount} comment{postCommentCount === 1 ? '' : 's'}
                       </button>
 
                       {/* Snippet: only once we've actually loaded the list. */}
                       {postComments.length > 0 && (
-                        <div className="text-xs text-retro-fg flex items-center justify-between">
+                        <div className={`${TYPE.body} text-retro-fg flex items-center justify-between`}>
                           <div className="truncate">
                             <strong className="font-semibold text-retro-fg mr-1.5">{postComments[postComments.length - 1].author_name}</strong>
                             <span className="text-retro-muted"><Linkify text={postComments[postComments.length - 1].text} /></span>
@@ -1687,30 +1707,6 @@ function GMatchFeedImpl({
                 </div>
                 </>)}
                 </>)}
-                {expanded && (
-                  <ProfileExpandedPost
-                    post={post}
-                    onClose={() => toggleExpand(post)}
-                    identity={identity}
-                    profilePics={profilePics}
-                    isLiked={!!likedPosts[post.id]}
-                    isSaved={!!savedPosts[post.id]}
-                    likeCount={likeCounts[post.id] ?? post.like_count ?? 0}
-                    comments={commentsFor(post.id)}
-                    commentsLoading={commentsLoadingId === post.id}
-                    onToggleLike={toggleLike}
-                    onToggleSave={toggleSave}
-                    onAddComment={handleAddComment}
-                    onToggleCommentLike={handleToggleCommentLike}
-                    onReportComment={onReportComment}
-                    onOpenShare={(p) => setSharingPost(p)}
-                    onOptionsClick={(p, pos) => openPostMenu(p, pos)}
-                    onOpenLikers={(id) => setLikersModalPostId(id)}
-                    onAvatarClick={handleAvatarClick}
-                    onSelectUser={handleAvatarClick}
-                    onSaveToVault={(p) => void savePostToVault(p)}
-                  />
-                )}
               </article>
             );
           })}
@@ -1848,6 +1844,60 @@ function GMatchFeedImpl({
         document.body,
       )}
 
+      {/* ─── Expanded post: one centred overlay, the page hijacked by the post.
+          `expandedPostId` is still the only state; the card merely hides its
+          inline copy while this is open, so deep links, comment fetch and
+          notification targeting keep working unchanged. ─── */}
+      {expandedPost && createPortal(
+        <div
+          data-testid="expanded-post-overlay"
+          className={RECIPE.modalOverlay}
+          // Below plain dialogs: Share/Likers/Edit/zoom must sit above the post.
+          style={{ zIndex: 'calc(var(--z-modal) - 1)' }}
+          onClick={closeExpanded}
+          data-layer={expandedLayer.zIndex}
+        >
+          <div
+            ref={expandedPanelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Post"
+            tabIndex={-1}
+            className={classes(
+              CHROME.overlayPanel, MOTION.keyframe.pop,
+              LAYOUT.center, DIALOG_WIDTH.lg, 'w-full',
+              'max-h-full overflow-y-auto styled-scrollbar',
+            )}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ProfileExpandedPost
+              post={expandedPost}
+              onClose={closeExpanded}
+              identity={identity}
+              profilePics={profilePics}
+              isLiked={!!likedPosts[expandedPost.id]}
+              isSaved={!!savedPosts[expandedPost.id]}
+              likeCount={likeCounts[expandedPost.id] ?? expandedPost.like_count ?? 0}
+              comments={commentsFor(expandedPost.id)}
+              commentsLoading={commentsLoadingId === expandedPost.id}
+              focusCommentId={focusCommentId}
+              onToggleLike={toggleLike}
+              onToggleSave={toggleSave}
+              onAddComment={handleAddComment}
+              onToggleCommentLike={handleToggleCommentLike}
+              onReportComment={onReportComment}
+              onOpenShare={(p) => setSharingPost(p)}
+              onOptionsClick={(p, pos) => openPostMenu(p, pos)}
+              onOpenLikers={(id) => setLikersModalPostId(id)}
+              onAvatarClick={handleAvatarClick}
+              onSelectUser={handleAvatarClick}
+              onSaveToVault={(p) => void savePostToVault(p)}
+            />
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {/* ─── MODAL 4: Report Post Category Selection (portaled) ─── */}
       {reportingPost && createPortal(
         <ReportPostModal
@@ -1859,8 +1909,7 @@ function GMatchFeedImpl({
         document.body,
       )}
 
-      {/* Inline expand replaces the comments side sheet: the clicked card grows
-          in place (image only). Comments are not shown inline. */}
+      {/* The expanded post is a centred overlay above; comments live there. */}
 
       {/* ─── MODAL 5b: Likers Modal ─── */}
       {likersModalPostId && (

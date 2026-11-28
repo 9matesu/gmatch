@@ -629,7 +629,7 @@ function addLinkToCaption(raw: string): void {
                   rows={2}
                   maxLength={1000}
                 />
-                <div className="text-right text-2xs font-mono text-retro-muted mt-0.5">
+                <div className={`text-right ${TYPE.caption} font-mono text-retro-muted mt-0.5`}>
                   {caption.length}/1000
                 </div>
               </div>
@@ -692,7 +692,7 @@ function addLinkToCaption(raw: string): void {
             <X className="w-5 h-5" />
           </Button>
 
-          <span className="font-black uppercase tracking-tight text-base text-retro-fg">
+          <span className={`font-black uppercase tracking-tight ${TYPE.base} text-retro-fg`}>
             {mode === 'story' ? 'Create Story' : 'Create Post'} {mediaList.length > 0 ? `(${mediaList.length} media)` : ''}
           </span>
 
@@ -712,7 +712,7 @@ function addLinkToCaption(raw: string): void {
         {publishStatus && (
           <div
             role={publishStatus.kind === 'error' ? 'alert' : 'status'}
-            className={`flex items-center justify-between gap-2 px-4 py-2 border-b text-xs ${publishStatus.kind === 'error' ? 'border-danger/40 bg-danger/10 text-danger-fg' : 'border-success/40 bg-success/10 text-success-fg'}`}
+            className={`flex items-center justify-between gap-2 px-4 py-2 border-b ${TYPE.body} ${publishStatus.kind === 'error' ? 'border-danger/40 bg-danger/10 text-danger-fg' : 'border-success/40 bg-success/10 text-success-fg'}`}
           >
             <span>{publishStatus.message}</span>
             {publishStatus.kind === 'error' && (
@@ -750,7 +750,7 @@ function addLinkToCaption(raw: string): void {
           {textMode ? (
             <div className="space-y-3">
               <div className={`${OPAQUE_PLATE} p-4`}>
-                <label className="text-xs font-bold text-retro-body" htmlFor="text-post-body">Your post</label>
+                <label className={`${TYPE.body} font-bold text-retro-body`} htmlFor="text-post-body">Your post</label>
                 <div className="mt-2">{captionField}</div>
               </div>
               <Button variant="secondary" size="md" onClick={() => setTextMode(false)}>
@@ -771,7 +771,7 @@ function addLinkToCaption(raw: string): void {
           {mediaSource === 'camera' && (
             <div className={`${OPAQUE_PLATE} p-2 flex flex-col items-center gap-3`}>
               {cameraError ? (
-                <div className="p-6 text-center text-xs text-retro-error font-bold">
+                <div className={`p-6 text-center ${TYPE.body} text-retro-error font-bold`}>
                   {cameraError}
                 </div>
               ) : (
@@ -793,8 +793,8 @@ function addLinkToCaption(raw: string): void {
             <div className={`${OPAQUE_PLATE} border-2 border-dashed p-5 flex flex-col items-center gap-3 text-center`}>
               <UploadCloud className="w-8 h-8 text-retro-muted" />
               <div>
-                <p className="text-xs font-bold text-retro-body">Drop photos or video here</p>
-                <span className="text-2xs text-retro-muted">{mediaList.length}/{MAX_MEDIA} added</span>
+                <p className={`${TYPE.body} font-bold text-retro-body`}>Drop photos or video here</p>
+                <span className={`${TYPE.caption} text-retro-muted`}>{mediaList.length}/{MAX_MEDIA} added</span>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
@@ -846,12 +846,12 @@ function addLinkToCaption(raw: string): void {
               <div className={`relative w-full rounded-xl overflow-hidden ${COLOR.canvasSurface} flex items-center justify-center border border-edge group`}>
                 {currentMedia.isVideoPage ? (
                   <div className="w-full aspect-video flex flex-col items-center justify-center gap-2 p-4 text-center">
-                    <span className={`w-10 h-10 rounded-full ${COLOR.canvasSurface} border border-edge flex items-center justify-center text-retro-fg text-xs font-black`}>▶</span>
-                    <span className="text-xs font-semibold text-retro-fg">Video link attached</span>
-                    <span className="text-2xs text-retro-muted break-all max-w-full">
+                    <span className={`w-10 h-10 rounded-full ${COLOR.canvasSurface} border border-edge flex items-center justify-center text-retro-fg ${TYPE.body} font-black`}>▶</span>
+                    <span className={`${TYPE.body} font-semibold text-retro-fg`}>Video link attached</span>
+                    <span className={`${TYPE.caption} text-retro-muted break-all max-w-full`}>
                       {(currentMedia.originalUrl || currentMedia.previewUrl).slice(0, 80)}
                     </span>
-                    <span className="text-2xs text-retro-muted">
+                    <span className={`${TYPE.caption} text-retro-muted`}>
                       {currentMedia.resolveNote || 'Media attaches when you share'}
                     </span>
                   </div>
@@ -876,7 +876,7 @@ function addLinkToCaption(raw: string): void {
                 )}
 
                 {/* Aspect Ratio Switcher */}
-                <div className="absolute bottom-3 left-3 bg-black/75 backdrop-blur-md rounded-xl p-1 flex items-center gap-1 text-2xs font-bold text-retro-fg z-10">
+                <div className={`absolute bottom-3 left-3 bg-black/75 backdrop-blur-md rounded-xl p-1 flex items-center gap-1 ${TYPE.caption} font-bold text-retro-fg z-10`}>
                   {(['square', 'portrait', 'landscape'] as const).map((ratio) => (
                     <Button
                       key={ratio}
@@ -935,13 +935,13 @@ function addLinkToCaption(raw: string): void {
                         }`}
                     >
                       {m.isVideoPage ? (
-                        <span className="w-full h-full flex items-center justify-center bg-glass-w12 text-retro-fg text-xs font-black">▶</span>
+                        <span className={`w-full h-full flex items-center justify-center bg-glass-w12 text-retro-fg ${TYPE.body} font-black`}>▶</span>
                       ) : itemLooksVideo(m) ? (
                         <video src={m.previewUrl} muted className="w-full h-full object-cover" />
                       ) : (
                         <img src={m.previewUrl} alt="" className="w-full h-full object-cover" />
                       )}
-                      <span className="absolute bottom-0.5 right-0.5 px-1 bg-black/70 text-2xs font-bold text-retro-fg rounded">
+                      <span className={`absolute bottom-0.5 right-0.5 px-1 bg-black/70 ${TYPE.caption} font-bold text-retro-fg rounded`}>
                         #{idx + 1}
                       </span>
                     </div>

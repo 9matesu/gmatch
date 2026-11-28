@@ -157,6 +157,30 @@ describe('name directory', () => {
     expect(nameFor('d1')).toBe('Dm One')
   })
 
+  it('a signed rename outranks a later node batch and survives a reload', () => {
+    rememberNames([{ id: 'r', display_name: 'Old Node Name' }])
+    rememberSignedName('r', 'Signed Rename')
+    rememberNames([{ id: 'r', display_name: 'Stale Node Name' }])
+    expect(signedNameFor('r')).toBe('Signed Rename')
+    expect(nameFor('r')).toBe('Signed Rename')
+    expect(nameRoster().get('r')?.display_name).toBe('Signed Rename')
+    expect(ls.get('gmatch.name_directory_signed_v1')).toContain('Signed Rename')
+
+    __resetNameDirectoryForTests()
+    hydrateFromStorage()
+    expect(signedNameFor('r')).toBe('Signed Rename')
+    expect(nameFor('r')).toBe('Signed Rename')
+  })
+
+  it('a hydrated signed name cannot be clobbered by rememberNames', () => {
+    rememberSignedName('s2', 'Hydrated Signed')
+    __resetNameDirectoryForTests()
+    hydrateFromStorage()
+    rememberNames([{ id: 's2', display_name: 'Node Says Otherwise' }])
+    expect(signedNameFor('s2')).toBe('Hydrated Signed')
+    expect(nameFor('s2')).toBe('Hydrated Signed')
+  })
+
   it('seeds a verified beacon name into the trusted class the feed reads', () => {
     rememberPresenceName('beacon-peer', 'CrossNode Browser')
     expect(signedNameFor('beacon-peer')).toBe('CrossNode Browser')
@@ -180,6 +204,15 @@ describe('name directory', () => {
     rememberPresenceName('b', 'Beacon Name')
     rememberSignedName('b', 'Renamed By Profile Update')
     expect(signedNameFor('b')).toBe('Renamed By Profile Update')
+  })
+
+  it('an empty signed display name clears the durable name', () => {
+    rememberSignedName('cleared', 'Alice')
+    rememberSignedName('cleared', '')
+    expect(signedNameFor('cleared')).toBeUndefined()
+    // A later node read must not resurrect a cleared signed name.
+    rememberNames([{ id: 'cleared', display_name: 'Alice' }])
+    expect(signedNameFor('cleared')).toBe('Alice')
   })
 
   it('never freezes a minted placeholder from a beacon as a permanent name', () => {

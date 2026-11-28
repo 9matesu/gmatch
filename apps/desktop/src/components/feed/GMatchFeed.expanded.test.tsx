@@ -60,17 +60,33 @@ describe('GMatchFeed · one body, one card', () => {
 
     // The expanded text is the only copy: the inline duplicate is not rendered.
     expect(screen.getAllByText(CAPTION)).toHaveLength(1)
-    expect(document.querySelector('[data-expanded-post]')).toBeTruthy()
+    const expanded = document.querySelector('[data-expanded-post]') as HTMLElement
+    expect(expanded).toBeTruthy()
+    expect(card.contains(expanded)).toBe(false)
     expect(card.querySelector('[data-testid="post-author-overlay"]')).toBeNull()
 
-    // One card, centred in the feed column — not a card inside a card.
-    expect(card.className).toContain('mx-auto')
-    expect(card.className).toContain('max-w-lg')
-    const expanded = document.querySelector('[data-expanded-post]') as HTMLElement
+    // One centred, portaled panel — not a card inside a card.
+    const overlay = screen.getByTestId('expanded-post-overlay')
+    expect(overlay.className).toContain('fixed')
+    const panel = expanded.parentElement as HTMLElement
+    expect(panel.className).toContain('max-w-lg')
+    expect(panel.className).toContain('animate-orbit-pop')
+    expect(card.className).not.toContain('max-w-lg')
     expect(expanded.className).not.toMatch(/solid-panel|bg-surface-raised|border-edge/)
 
     // Collapse restores the inline body, still exactly once.
     fireEvent.click(document.querySelector('[aria-label="Collapse post"]') as HTMLElement)
+    expect(screen.getAllByText(CAPTION)).toHaveLength(1)
+  })
+
+  it('clicking outside the centred panel closes it', () => {
+    renderFeed()
+    const card = document.querySelector('article[data-post-id]') as HTMLElement
+    fireEvent.click(card.querySelector('.group\\/post div[role="button"]') as HTMLElement)
+    expect(document.querySelector('[data-expanded-post]')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('expanded-post-overlay'))
+    expect(document.querySelector('[data-expanded-post]')).toBeNull()
     expect(screen.getAllByText(CAPTION)).toHaveLength(1)
   })
 

@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { restoreIdentity } from '@orbit/crypto'
+import { createSocialOperation } from '@orbit/protocol'
+import { __resetNameDirectoryForTests, rememberNames, signedNameFor } from '../game/nameDirectory'
 import { SocialOperationLog, SENDING_EVICT_MS, type LoggedOperation, type OperationLogBackend } from './socialOperationLog'
 import { publishSignedPostOperation } from './socialPublish'
 import { acceptInboundOperation, broadcastPendingOperations, broadcastRecentOperations } from './socialOpTransport'
@@ -87,6 +89,27 @@ describe('socialOpTransport (L4 seed)', () => {
     // Rewriting actorId invalidates the operation-id preimage, the actor
     // binding, and the signature — every layer rejects independently.
     expect(await acceptInboundOperation(peerLog, { ...operation, actorId: 'e'.repeat(64) })).toBe('rejected')
+  })
+
+  it('an accepted profile.update is a signed name a later node read cannot demote', async () => {
+    __resetNameDirectoryForTests()
+    const rename = createSocialOperation({
+      protocol: 'gmatch-social',
+      version: 1,
+      type: 'profile.update',
+      actorId: AUTHOR.orbitId,
+      signingKey: AUTHOR.publicKeyHex,
+      actorSequence: 1,
+      previousOperationId: null,
+      createdAt: 1,
+      objectId: AUTHOR.orbitId,
+      payload: { displayName: 'Signed Rename' },
+    }, AUTHOR.privateKeyHex)
+    expect(await acceptInboundOperation(peerLog, rename)).toBe('accepted')
+    expect(signedNameFor(AUTHOR.orbitId)).toBe('Signed Rename')
+
+    rememberNames([{ id: AUTHOR.orbitId, display_name: 'Stale Node Name' }])
+    expect(signedNameFor(AUTHOR.orbitId)).toBe('Signed Rename')
   })
 
   it('broadcast hands pending operations to the network and never claims delivered', async () => {

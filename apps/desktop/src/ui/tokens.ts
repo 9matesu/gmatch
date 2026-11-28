@@ -118,7 +118,7 @@ export const SHADOW = {
 } as const
 
 // ─── Type ──────────────────────────────────────────────────────────────────
-/** Six steps (docs/DESIGN.md, floor 10px). `font-mono` resolves to the sans
+/** Eight steps (docs/DESIGN.md, floor 10px). `font-mono` resolves to the sans
  *  face; MONO only buys tabular alignment. */
 export const TYPE = {
   caption: 'text-2xs',

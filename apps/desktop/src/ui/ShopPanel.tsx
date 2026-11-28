@@ -259,16 +259,16 @@ function TagsTab() {
         </div>
       )}
 
-      {/* Market Offers Section */}
+      {/* Market Offers — one more layer, opened only when asked for. */}
       {marketTags.length > 0 && (
-        <div className="pt-2 border-t border-edge space-y-1.5">
-          <span className="text-2xs font-bold uppercase tracking-wider text-retro-muted flex items-center justify-between">
-            <span>Market Discoveries ({marketTags.length})</span>
-          </span>
-          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto styled-scrollbar pr-0.5">
+        <details data-testid="tag-market-discoveries" className="pt-2 border-t border-edge">
+          <summary className={`${MONO} cursor-pointer text-2xs font-bold uppercase tracking-wider text-retro-muted`}>
+            Market Discoveries ({marketTags.length})
+          </summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto styled-scrollbar pr-0.5">
             {marketTags.map(renderTagPill)}
           </div>
-        </div>
+        </details>
       )}
     </div>
   )

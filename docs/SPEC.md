@@ -375,6 +375,15 @@ product path.
   text. `npm run dev` opens a browser; a boot that cannot load its bundle now
   reports the failure on the splash instead of lifting it into a silent black
   page (a healthy slow boot cancels the failsafe).
+- **Feed stays live without a reload (2026-11-28).** One ~10s poll calls
+  `useFeedController.load()` while the document is visible, and an
+  `orbit-feed-new` push also triggers a cache-bypassing refresh so edits and
+  deletions reconcile, not just insertions. One one-time, version-keyed sweep
+  (`gmatch.social_cache_reset.v1`) deletes only feed snapshots, peer/name/node
+  caches and known-peer hints — never the idle save, identity, config,
+  tombstones, outbox or IndexedDB stores. A signed `profile.update` now persists
+  in its own name class so a later node-directory or beacon row cannot bring a
+  stale display name back.
 - Toasts for purchases/unlocks live in the header 🔔 tab (capped at 50, no
   floating overlay spam).
 - The Goon Panel scores on **press** (`pointerdown`), not release, so a click
@@ -590,21 +599,23 @@ product path.
   unread `CountBadge`) that opens a fixed, animated **left sidebar**
   (`NotificationSidebar`) dedicated to the unified `NotificationCenter` (opened
   expanded) — not in the header.
-- **The feed post opens as a side sheet (2026-11-25).** Clicking a timeline
-  post opens the detail in a right `SideSheet` (media + caption + like/save/vault/
-  share + comments), like opening a photo in the profile — the row no longer
-  expands inline. The sheet content is padded (`pb-24`) so the bottom nav never
-  covers it. The post caption sits **below** the image at a smaller size, and
-  Save + Add-to-Vault are grouped on the right. The like chime (`playLike`/
-  `playLikeOnce`) is deleted for good. `ObjectImage` keeps the last loaded `src`
-  until a vault/cached swap loads, so opening a post no longer blinks.
-- **Clicking out of the side sheet closes it (2026-11-25).** The sheet's overlay
-  carried `pointer-events-none` on the whole thing, so an outside click could
-  never reach a handler and the panel stayed open until Escape — the user asked
-  for "clicking out of it intentionally should close it". The click-catcher is
-  now a **sibling** of the sheet (not a wrapper), so it covers exactly the page
-  area BESIDE the panel and never the panel itself; a click inside still keeps
-  it open. Both the feed and the profile use the same `SideSheet`, so both
+- **The feed post opens as a centered overlay (2026-11-28).** Clicking a
+  timeline post portals the same `ProfileExpandedPost` into one centered dialog
+  (`RECIPE.modalOverlay` + `CHROME.overlayPanel`, pop animation), so the page is
+  hijacked by the post. `expandedPostId` is still the single source of truth:
+  deep links, comment fetch and notification targeting are unchanged. The modal
+  sits just below plain dialogs, so Share/Likers/Edit/Zoom open above it; the
+  three-dots menu stays above both. Escape (overlay stack), the X and a backdrop
+  click all close it. The card collapses to zero height while expanded, so no
+  empty bordered row is left behind. The caption sits below the media and the
+  like chime stays deleted. The old right-side-sheet and inline-card variants
+  are both gone.
+- **Clicking out of the post closes it (2026-11-28).** The centered overlay's
+  scrim is the click-catcher: a pointerdown outside the panel closes the post,
+  while clicks inside the panel stop propagation. Escape closes only the top
+  overlay layer, so a context menu opened from the post dismisses first. The
+  former side-sheet sibling catcher is gone with the side sheet. Both the feed
+  and the profile use the same `ProfileExpandedPost` content, so both
   surfaces now dismiss the same way.
 - **Timeline order: media → author → caption → actions (2026-11-25).** A
   timeline card renders the **media first**, then the author row (avatar, name,
@@ -637,9 +648,9 @@ product path.
   the profile grid uses, so the image sidepanel is visually identical in both
   surfaces (and closes on outside click / Esc). The bespoke feed detail JSX was
   removed.
-- **Post options are a RIGHT-CLICK context menu (2026-11-25).** The three-dots
-  button is gone: right-click a post (in the timeline or in the detail
-  sidepanel) and the menu opens at the cursor, clamped to the viewport. It
+- **Post options are ONE context menu, two triggers (2026-11-28).** Right-click
+  a post or use its three-dots button (timeline card and expanded post); both
+  open the SAME `PostContextMenu`, clamped to the viewport. It
   carries every action the post has — like, save, save-to-vault, repost, share,
   copy link, **edit**, archive, delete, report. Two rules carried over from the
   old action sheet: every row is gated on its handler (a surface that cannot
@@ -1287,6 +1298,16 @@ payload field back (`String(q.url)`, `Number(q.size)`). A malformed frame
 therefore became a room with a blank name and a queue of empty entries, and
 neither side could say what the other actually sent.
 
+- **The theater is a floating card by default (2026-11-28).** The Watch tab
+  renders the room inside a bounded `CHROME.overlayPanel` with margins and an
+  inset stage frame; the island is only recessed during an explicit browser
+  fullscreen on the player. A join applies the already-fetched HTTP snapshot
+  immediately and re-sends `watch.join` when the socket was not open, so a slow
+  ticket cannot leave a blank room. Cross-node rooms are still a documented
+  boundary: invites carry no node coordinate, so a peer must join the hosting
+  server (client mode) — the UI now reports the real reason instead of a
+  generic failure.
+
 - **The contract lives in `packages/protocol/src/watch-frame.ts`** — the
   shared package both sides already import. It holds the inbound frame
   (`WatchFrame` + `parseWatchFrame`), the outbound payloads (`WatchPayload`,
@@ -1693,6 +1714,14 @@ and a message that is merely delivered is never shown as read.
 the selected post, each independently scrollable; a post opens on the right
 without closing the modal. Layered Escape (picture → card → post → modal) with
 focus restored to the trigger.
+
+**Main shell profile (2026-11-28):** the same two-column contract is used on
+`#/profile` — left = the normal browsing tabs (posts/saved/reposts/cards), right
+= a dynamic detail column that mounts only while a post is open and vanishes on
+close. The Keepsakes shelf was removed (it is not a browsing tab); profile
+pictures use the shared `Avatar` resolver with its geometric fallback instead of
+a second bespoke `ObjectImage` + initial-letter path, so a peer whose bytes are
+not available still gets a sane avatar.
 
 **Invites** remain server-authoritative (the existing invite protocol — no
 sealed-invite variant, and no invite-as-text-message). Because `detectMailMode`

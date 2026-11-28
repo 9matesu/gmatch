@@ -6,6 +6,7 @@ import { parseTags, type User, type OrbitObject } from '@orbit/shared';
 import { X, Copy, Check, Star, Ban, Send, Grid, MessageCircle, Play, Swords, Flag, Bell } from 'lucide-react';
 import { playPress } from '../utils/sounds';
 import { ObjectImage } from './ObjectImage';
+import { Avatar } from './Avatar';
 import { useProfilePostLightbox } from './feed/useProfilePostLightbox';
 import type { FeedPost, PostComment } from './feed/GMatchFeed';
 import { orbitFetch, invalidateCache } from '../utils/api';
@@ -14,6 +15,7 @@ import { usePresence } from '../game/presenceStore';
 import { nameFor } from '../game/nameDirectory';
 import { contentHashFromRef } from '../utils/contentAddressedMedia';
 import { resolveObjectRefId } from '../utils/objectRef';
+import { TYPE } from '../ui/tokens';
 
 /**
  * The profile's post window starts from the timeline slice, but a peer's rows
@@ -117,8 +119,6 @@ export function UserProfileModal({
   /** Bumped by an accepted `profile.update` from this peer. The name itself
    *  lives in the durable signed-name directory, never in a second copy here. */
   const [nameTick, setNameTick] = useState(0);
-  const [avatarUnavailable, setAvatarUnavailable] = useState(false);
-  useEffect(() => { setAvatarUnavailable(false) }, [profilePic]);
   /** Which profile post is open in the right-hand pane. Kept here (not in the
    *  lightbox hook) so the empty state and the pane share one source. */
   const [activePostId, setActivePostId] = useState<string | null>(null);
@@ -339,7 +339,7 @@ export function UserProfileModal({
           <div className="flex items-center justify-between px-4 py-3 border-b border-edge shrink-0">
             <div className="flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-success' : 'bg-glass-w20'}`} />
-              <span className="text-xs font-medium text-retro-muted">
+              <span className={`${TYPE.body} font-medium text-retro-muted`}>
                 {isOnline ? 'Online' : 'Offline'}
               </span>
             </div>
@@ -374,30 +374,14 @@ export function UserProfileModal({
                       : 'border-edge'
                   }`}
                 >
-                  {profilePic && !avatarUnavailable ? (
-                    <ObjectImage
-                      contentUrl={profilePic}
-                      objectId={resolveObjectRefId(profilePic)}
-                      contentHash={contentHashFromRef(profilePic)}
-                      identity={identity}
-                      alt={displayName}
-                      className="w-full h-full object-cover"
-                      loading="eager"
-                      hideUnavailable
-                      onMediaUnavailable={() => setAvatarUnavailable(true)}
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-glass-w12 flex items-center justify-center text-lg font-semibold text-retro-muted">
-                      {displayName.substring(0, 2).toUpperCase()}
-                    </div>
-                  )}
+                  <Avatar id={user.id} imageUrl={profilePic} fill />
                 </button>
 
                 {hasStories && (
                   <button
                     type="button"
                     onClick={handleStoryBadgeClick}
-                    className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-retro-accent text-retro-bg text-2xs font-semibold flex items-center gap-0.5 cursor-pointer shadow-xs"
+                    className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-retro-accent text-retro-bg ${TYPE.caption} font-semibold flex items-center gap-0.5 cursor-pointer shadow-xs`}
                   >
                     <Play className="w-2 h-2 fill-current" />
                     <span>Story</span>
@@ -407,8 +391,8 @@ export function UserProfileModal({
 
               <div className="flex-1 flex items-center justify-around text-center">
                 <div className="flex flex-col">
-                  <span className="text-sm font-semibold text-retro-fg font-mono tabular-nums">{userPosts.length}</span>
-                  <span className="text-2xs text-retro-muted">posts</span>
+                  <span className={`${TYPE.sub} font-semibold text-retro-fg font-mono tabular-nums`}>{userPosts.length}</span>
+                  <span className={`${TYPE.caption} text-retro-muted`}>posts</span>
                 </div>
 
                 <button
@@ -420,10 +404,10 @@ export function UserProfileModal({
                     onOpenFollowers?.('followers');
                   }}
                 >
-                  <span className="text-sm font-semibold text-retro-fg group-hover:underline font-mono tabular-nums">
+                  <span className={`${TYPE.sub} font-semibold text-retro-fg group-hover:underline font-mono tabular-nums`}>
                     {followersCount !== null ? followersCount : (user.likes_received ?? 0)}
                   </span>
-                  <span className="text-2xs text-retro-muted">followers</span>
+                  <span className={`${TYPE.caption} text-retro-muted`}>followers</span>
                 </button>
 
                 <button
@@ -435,23 +419,23 @@ export function UserProfileModal({
                     onOpenFollowers?.('following');
                   }}
                 >
-                  <span className="text-sm font-semibold text-retro-fg font-mono tabular-nums">
+                  <span className={`${TYPE.sub} font-semibold text-retro-fg font-mono tabular-nums`}>
                     {followingCount !== null ? followingCount : (user.following_count ?? 0)}
                   </span>
-                  <span className="text-2xs text-retro-muted">following</span>
+                  <span className={`${TYPE.caption} text-retro-muted`}>following</span>
                 </button>
               </div>
             </div>
 
             {/* Name & ID */}
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-retro-fg">@{displayName}</h3>
-              <div className="flex items-center gap-2 text-xs text-retro-muted font-mono">
+              <h3 className={`${TYPE.sub} font-semibold text-retro-fg`}>@{displayName}</h3>
+              <div className={`flex items-center gap-2 ${TYPE.body} text-retro-muted font-mono`}>
                 <span className="truncate max-w-[220px]">{user.id}</span>
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="text-2xs text-retro-muted hover:text-retro-fg px-2 py-0.5 border border-edge bg-retro-bg rounded-md cursor-pointer flex items-center gap-1 shrink-0 transition-colors"
+                  className={`${TYPE.caption} text-retro-muted hover:text-retro-fg px-2 py-0.5 border border-edge bg-retro-bg rounded-md cursor-pointer flex items-center gap-1 shrink-0 transition-colors`}
                   title="Copy ID"
                 >
                   {copied ? <Check className="w-2.5 h-2.5 text-success-fg" /> : <Copy className="w-2.5 h-2.5" />}
@@ -466,14 +450,14 @@ export function UserProfileModal({
                 {tags.map((tag) => (
                   <span
                     key={tag}
-                    className="text-2xs font-mono font-medium px-2 py-0.5 rounded-md bg-retro-bg border border-edge text-retro-muted"
+                    className={`${TYPE.caption} font-mono font-medium px-2 py-0.5 rounded-md bg-retro-bg border border-edge text-retro-muted`}
                   >
                     #{tag}
                   </span>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-retro-muted italic">No tags set</p>
+              <p className={`${TYPE.body} text-retro-muted italic`}>No tags set</p>
             )}
 
             {/* Action Buttons */}
@@ -485,7 +469,7 @@ export function UserProfileModal({
                     onSendCard(user.id);
                     onClose();
                   }}
-                  className="py-2 px-3 bg-retro-accent hover:bg-retro-fg text-retro-bg font-semibold text-xs rounded-md transition duration-150 active:scale-(--scale-press-sm) shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 bg-retro-accent hover:bg-retro-fg text-retro-bg font-semibold ${TYPE.body} rounded-md transition duration-150 active:scale-(--scale-press-sm) shadow-xs cursor-pointer flex items-center justify-center gap-1.5`}
                 >
                   <Send className="w-3.5 h-3.5 stroke-[2]" />
                   <span>Send Card</span>
@@ -499,7 +483,7 @@ export function UserProfileModal({
                     onStartPm({ id: user.id, display_name: displayName });
                     onClose();
                   }}
-                  className="py-2 px-3 bg-glass-w12 hover:bg-glass-w20 border border-edge text-retro-fg font-semibold text-xs rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 bg-glass-w12 hover:bg-glass-w20 border border-edge text-retro-fg font-semibold ${TYPE.body} rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
                 >
                   <MessageCircle className="w-3.5 h-3.5 stroke-[1.75]" />
                   <span>Message</span>
@@ -510,7 +494,7 @@ export function UserProfileModal({
                 <button
                   type="button"
                   onClick={() => onInviteToGame(user.id)}
-                  className="py-2 px-3 bg-glass-w12 hover:bg-glass-w12 border border-edge text-retro-fg font-semibold text-xs rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 bg-glass-w12 hover:bg-glass-w12 border border-edge text-retro-fg font-semibold ${TYPE.body} rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
                 >
                   <Swords className="w-3.5 h-3.5 stroke-[1.75]" />
                   <span>Invite to Game</span>
@@ -522,7 +506,7 @@ export function UserProfileModal({
                   type="button"
                   onClick={onPingAttention}
                   title="Float your profile to the top of the roster for 30 seconds"
-                  className="py-2 px-3 bg-glass-w12 hover:bg-glass-w20 border border-edge text-retro-fg font-semibold text-xs rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 bg-glass-w12 hover:bg-glass-w20 border border-edge text-retro-fg font-semibold ${TYPE.body} rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
                 >
                   <Bell className="w-3.5 h-3.5 stroke-[1.75]" />
                   <span>Ping</span>
@@ -536,7 +520,7 @@ export function UserProfileModal({
                 <button
                   type="button"
                   onClick={() => followHandler(user.id)}
-                  className={`flex-1 py-2 px-3 border text-xs font-semibold rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5 ${
+                  className={`flex-1 py-2 px-3 border ${TYPE.body} font-semibold rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5 ${
                      following
                        ? 'border-warning/30 bg-warning/10 text-warning-fg'
                       : 'border-edge bg-retro-bg text-retro-fg hover:border-edge hover:bg-retro-panel'
@@ -554,7 +538,7 @@ export function UserProfileModal({
                     onBlockUser(user.id);
                     onClose();
                   }}
-                  className="py-2 px-3 border border-danger/25 bg-danger/10 hover:bg-danger/20 text-danger-fg text-xs font-medium rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 border border-danger/25 bg-danger/10 hover:bg-danger/20 text-danger-fg ${TYPE.body} font-medium rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
                 >
                   <Ban className="w-3.5 h-3.5" />
                   <span>Block</span>
@@ -567,7 +551,7 @@ export function UserProfileModal({
                     onReportUser(user.id, user.display_name?.trim() || 'Unknown User');
                     onClose();
                   }}
-                  className="py-2 px-3 border border-danger/25 bg-danger/10 hover:bg-danger/20 text-danger-fg text-xs font-medium rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5"
+                  className={`py-2 px-3 border border-danger/25 bg-danger/10 hover:bg-danger/20 text-danger-fg ${TYPE.body} font-medium rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
                   title="Report this user"
                 >
                   <Flag className="w-3.5 h-3.5" />
@@ -579,7 +563,7 @@ export function UserProfileModal({
             {/* Posts Gallery: public posts are the primary profile content. */}
             {userPosts.length > 0 && (
               <div className="space-y-2 border-t border-edge pt-3">
-                <span className="text-xs font-medium text-retro-body flex items-center gap-1.5">
+                <span className={`${TYPE.body} font-medium text-retro-body flex items-center gap-1.5`}>
                   <Grid className="w-3.5 h-3.5" />
                   <span>Posts ({userPosts.length})</span>
                 </span>
@@ -618,7 +602,7 @@ export function UserProfileModal({
             {userCards.length > 0 && (
               <div className="space-y-2 border-t border-edge pt-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-retro-body flex items-center gap-1.5">
+                  <span className={`${TYPE.body} font-medium text-retro-body flex items-center gap-1.5`}>
                     <Grid className="w-3.5 h-3.5" />
                     <span>Cards ({userCards.length})</span>
                   </span>
@@ -656,7 +640,7 @@ export function UserProfileModal({
                 ) : (
                   <div className="h-full min-h-[12rem] flex flex-col items-center justify-center text-center gap-2 text-retro-muted select-none">
                     <Grid className="w-5 h-5" />
-                    <p className="text-xs">
+                    <p className={TYPE.body}>
                       {userPosts.length > 0 ? 'Select a post to open it here.' : 'No posts yet.'}
                     </p>
                   </div>

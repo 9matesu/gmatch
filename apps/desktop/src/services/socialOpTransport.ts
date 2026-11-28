@@ -7,7 +7,7 @@ import {
   type SocialOperation,
 } from '@orbit/protocol'
 import type { SocialOperationLog } from './socialOperationLog'
-import { rememberNames } from '../game/nameDirectory'
+import { rememberSignedName } from '../game/nameDirectory'
 import { purgeSwarmObject } from '../utils/p2pSwarm'
 
 /**
@@ -114,8 +114,8 @@ export async function acceptInboundOperation(
       // actor's latest signed display name (an empty string is a clear;
       // the directory keeps hints, the projection is authoritative).
       const name = (operation.payload as { displayName?: unknown }).displayName
-      if (typeof name === 'string' && name.trim()) {
-        rememberNames([{ id: operation.actorId, display_name: name.trim() }])
+      if (typeof name === 'string') {
+        rememberSignedName(operation.actorId, name.trim())
       }
     }
     if (outcome === 'appended' && operation.type === 'post.delete') {

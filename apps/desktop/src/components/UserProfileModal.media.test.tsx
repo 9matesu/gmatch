@@ -35,6 +35,13 @@ vi.mock('./ObjectImage', () => ({
     />
   ),
 }));
+// The avatar now goes through the ONE verified content ladder in Avatar; it is
+// no longer a bespoke ObjectImage + initial-letter overlay.
+vi.mock('./Avatar', () => ({
+  Avatar: ({ id, imageUrl, fill }: any) => (
+    <div data-testid="avatar" data-id={id || ''} data-url={imageUrl || ''} data-fill={String(fill)} />
+  ),
+}));
 
 const HASH = 'b'.repeat(64);
 const identity = { orbitId: 'me', publicKeyHex: 'p', privateKeyHex: 'k' } as any;
@@ -52,7 +59,7 @@ describe('UserProfileModal media + name resolution', () => {
   });
   afterEach(() => __resetNameDirectoryForTests());
 
-  it('renders the avatar through ObjectImage with the content address from a urn ref', () => {
+  it('renders the avatar through Avatar with the content address from a urn ref, not a blank frame', () => {
     render(
       <UserProfileModal
         user={baseUser}
@@ -61,9 +68,12 @@ describe('UserProfileModal media + name resolution', () => {
         onClose={() => {}}
       />,
     );
-    const avatar = screen.getAllByTestId('object-image')[0];
-    expect(avatar).toHaveAttribute('data-hash', HASH);
+    const avatar = screen.getByTestId('avatar');
     expect(avatar).toHaveAttribute('data-url', `urn:sha256:${HASH}`);
+    expect(avatar).toHaveAttribute('data-id', baseUser.id);
+    expect(avatar).toHaveAttribute('data-fill', 'true');
+    // No initial-letter stand-in left behind: Avatar owns the fallback.
+    expect(screen.queryByText('ST')).toBeNull();
   });
 
   it('hands the post content hash to the resolver so peer bytes can be fetched', () => {

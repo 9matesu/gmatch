@@ -58,12 +58,15 @@ palette. Focus ring = `--ring`.
 until 2026-11: the utility it compiled to (`border-border-glass`) read its property
 word twice, in 920 call sites. The role is EDGE, so it now reads once.
 
-## Type scale (6 steps, floor 10px)
-caption `text-2xs` (10px: meta, counters, uppercase labels) -> body `text-xs` ->
-field `text-sm` -> sub `text-lg` -> title `text-xl` -> display `text-2xl` (hero only).
-`text-2xs` is a named step since 2026-11: 585 `text-[10px]` arbitrary values and 15
-`text-[11px]` collapsed into it, line-height 1.5 so nothing moved. Instructional copy
-(a sentence a person must read, not a label) is `text-xs` or larger, never 10px.
+## Type scale (8 steps, floor 10px)
+caption `text-2xs` (10px: meta, counters, uppercase labels) -> body `text-xs` (12px) ->
+base `text-base` (16px) -> field `text-field` (13px) -> sub `text-sm` (14px) ->
+title `text-lg` (18px) -> display `text-xl` (20px) -> brand `text-brand` (32px, hero only).
+`ui/tokens.ts` `TYPE` is the single source of truth; components must use `TYPE.*` rather
+than raw `text-*` utilities. `text-2xs` is a named step since 2026-11: 585 `text-[10px]`
+arbitrary values and 15 `text-[11px]` collapsed into it, line-height 1.5 so nothing moved.
+Instructional copy (a sentence a person must read, not a label) is `TYPE.body` or larger,
+never `TYPE.caption`. Post body text on profile/feed is `TYPE.sub`, not `TYPE.base`.
 
 ## Radius (4 steps)
 `rounded-md` chips/icon-buttons · `rounded-lg` cards/buttons/inputs ·

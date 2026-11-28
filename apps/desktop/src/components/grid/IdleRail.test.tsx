@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import IdleRail from './IdleRail'
+import { useGame } from '../../game/store'
+import type { BooruPost } from '../../game/types'
+
+vi.mock('../../utils/sounds', () => ({ playPress: vi.fn() }))
+vi.mock('../../services/booru', () => ({
+  fetchPosts: vi.fn(async () => ({ posts: [], source: null, ok: false, offline: true })),
+}))
+vi.mock('../../services/imageCache', () => ({
+  imageCacheStats: vi.fn(async () => ({ files: 0, bytes: 0 })),
+  clearImageCache: vi.fn(async () => {}),
+}))
+vi.mock('../../ui/StatsPanel', () => ({ default: () => <div data-testid="full-stats-body" /> }))
+
+const foe: BooruPost = {
+  id: 'rail-foe',
+  kind: 'image',
+  url: 'https://cdn.test/rail.jpg',
+  preview: 'https://cdn.test/rail-p.jpg',
+  tags: ['blonde'],
+  rating: 'explicit',
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  useGame.setState({
+    viewMode: '1x1',
+    current: foe,
+    gallery: [],
+    tags: [],
+    caps: [],
+    capsUsed: [],
+    xp: 0,
+    points: 0,
+    allowReal: true,
+    allowHentai: true,
+    achievements: [],
+  } as never)
+})
+
+describe('IdleRail', () => {
+  it('is absent until opened', () => {
+    const { container } = render(<IdleRail open={false} onClose={() => {}} />)
+    expect(container.firstChild).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Feed layout' })).toBeNull()
+  })
+
+  it('opens with every action reachable in one place', () => {
+    render(<IdleRail open onClose={() => {}} />)
+    expect(screen.getByRole('group', { name: 'Feed layout' })).toBeInTheDocument()
+    for (const mode of ['1×1', '1×2', '2×2', '3×3']) {
+      expect(screen.getByRole('button', { name: mode })).toBeInTheDocument()
+    }
+    expect(screen.getByRole('button', { name: 'Save current image to keepsakes' })).toBeInTheDocument()
+    for (const tab of ['Tags', 'Caps', 'Prestige']) {
+      expect(screen.getByRole('tab', { name: new RegExp(tab) })).toBeInTheDocument()
+    }
+    expect(screen.getByText('Full stats')).toBeInTheDocument()
+  })
+
+  it('switches to 3x3 from the rail and back to the single card', () => {
+    render(<IdleRail open onClose={() => {}} />)
+    const grid = screen.getByRole('button', { name: '3×3' })
+    fireEvent.click(grid)
+    expect(useGame.getState().viewMode).toBe('3x3')
+    expect(grid).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '1×1' }))
+    expect(useGame.getState().viewMode).toBe('1x1')
+  })
+
+  it('saves the current image through the existing keepsake action', () => {
+    const save = vi.fn()
+    useGame.setState({ addGalleryImage: save } as never)
+    render(<IdleRail open onClose={() => {}} />)
+    fireEvent.click(screen.getByTestId('rail-save-image'))
+    expect(save).toHaveBeenCalledWith(foe.url, foe.tags)
+  })
+
+  it('closes on the backdrop, its close button and Escape', () => {
+    const onClose = vi.fn()
+    const { unmount } = render(<IdleRail open onClose={onClose} />)
+    fireEvent.click(document.querySelector('[data-side-sheet-backdrop]')!)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    unmount()
+
+    const again = vi.fn()
+    render(<IdleRail open onClose={again} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(again).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(again).toHaveBeenCalledTimes(2)
+  })
+})

@@ -199,7 +199,8 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     // newest request is discarded instead of replacing fresher state.
     const seq = ++seqRef.current
     setStatus((prev) => (prev === 'idle' ? 'loading' : prev))
-    setHasMore(true)
+    // Paging is derived from the snapshot at :230. Re-arming here made every
+    // liveness tick briefly offer "load more" when there was no next page.
     const pushed = pushedRef.current
     const current = () => seqRef.current
     return fetchFeedSnapshot({ fetch: orbitFetch, pushed }, identity, seq, current, { limit: PAGE_SIZE, sort: feedSort })
@@ -324,6 +325,35 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [identity, refresh])
+
+  /**
+   * Keep the timeline reconciled with the node while the app sits open: a
+   * deleted (or newly arrived) row must appear without a click or a navigation.
+   * ONE recursive timer, using `load` (not `refresh`) so the 3s response cache
+   * expires naturally between ticks and the request generation guard above
+   * still discards superseded answers. Skips hidden windows and overlapping
+   * reads so a slow node cannot stack requests.
+   */
+  const livenessTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (!identity || typeof document === 'undefined') return
+    let cancelled = false
+    let inFlight = false
+    const tick = () => {
+      if (cancelled) return
+      if (!document.hidden && !inFlight) {
+        inFlight = true
+        void load().finally(() => { inFlight = false })
+      }
+      // Re-arm even on a skipped tick: the next tick can be the visible one.
+      livenessTimer.current = setTimeout(tick, 10_000)
+    }
+    livenessTimer.current = setTimeout(tick, 10_000)
+    return () => {
+      cancelled = true
+      if (livenessTimer.current) clearTimeout(livenessTimer.current)
+    }
+  }, [identity, load])
 
   const loadMore = useCallback(async () => {
     if (!identity || loadingMore || !hasMore) return

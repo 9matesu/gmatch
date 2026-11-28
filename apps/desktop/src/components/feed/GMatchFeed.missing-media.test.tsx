@@ -139,6 +139,25 @@ describe('GMatchFeed media without bytes', () => {
     expect(article.className).toContain('mb-3');
   });
 
+  it('a profile→feed remount clears deadPosts and the retry wave fills the new tile', () => {
+    const first = renderFeed();
+    fireEvent.click(screen.getByTestId('media-waiting'));
+    expect((first.container.querySelector('article') as HTMLElement).className).toContain('h-0');
+
+    // Leaving for #/profile unmounts the feed: its component-local deadPosts
+    // must not be carried back into the timeline.
+    first.unmount();
+    const second = renderFeed();
+    expect(screen.getByText('My own post without local bytes')).toBeTruthy();
+    expect((second.container.querySelector('article') as HTMLElement).className).not.toContain('h-0');
+
+    // App's nav handler dispatches the retry wave too; the RE-MOUNTED tile
+    // accepts it instead of leaving a dead row that only a reload could clear.
+    act(() => { window.dispatchEvent(new Event(MEDIA_RETRY_EVENT)); });
+    expect(screen.getByTestId('media-ready')).toBeInTheDocument();
+    expect(second.container.querySelector('article')).not.toBeNull();
+  });
+
   it('wires onLoad so the first arriving bytes also clear the dead mark (no retry)', () => {
     const { container } = renderFeed();
     fireEvent.click(screen.getByTestId('media-waiting'));
@@ -192,7 +211,8 @@ describe('GMatchFeed media without bytes', () => {
       act(() => { window.dispatchEvent(new Event('hashchange')); });
       await waitFor(() => expect(document.querySelector('[data-expanded-post="missing-post"]')).not.toBeNull());
       const article = container.querySelector('article') as HTMLElement;
-      expect(article.className).not.toContain('h-0');
+      // The card collapses; the expanded content lives in the centred portal.
+      expect(article.className).toContain('h-0');
       expect(screen.getByText('My own post without local bytes')).toBeTruthy();
     } finally {
       window.location.hash = '';

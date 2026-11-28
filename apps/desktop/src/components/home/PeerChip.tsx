@@ -11,6 +11,7 @@ import {
   type TransportRegistry,
 } from '../../utils/transportState';
 import {
+  CHROME,
   COLOR,
   GAP,
   ICON,
@@ -22,7 +23,6 @@ import {
   RADIUS,
   SHADOW,
   STATUS,
-  SURFACE_TONE,
   TYPE,
   WEIGHT,
   classes,
@@ -191,7 +191,8 @@ export function PeerChip({
           TYPE.body, WEIGHT.medium, MOTION.transition.micro,
           'active:scale-(--scale-press)', 'cursor-pointer',
           'focus-visible:outline-none', 'focus-visible:ring-2', COLOR.focusRing,
-          open && COLOR.glassW12,
+          // Same opaque card surface as every other card, not translucent glass.
+          open && CHROME.tile,
         )}
       >
         <UsersThree className={ICON.md} weight={open ? 'fill' : 'regular'} aria-hidden="true" />
@@ -207,7 +208,7 @@ export function PeerChip({
           style={anchor ? { right: anchor.right, bottom: anchor.bottom } : undefined}
           className={classes(
             'fixed z-[var(--z-picker)]', 'w-72', 'flex flex-col', 'max-h-[var(--layout-sheet)]',
-            SURFACE_TONE.raised, RADIUS.panel, SHADOW.panel, PADDING[2],
+            CHROME.popover, RADIUS.panel, SHADOW.panel, PADDING[2],
             MOTION.keyframe.pop, 'origin-bottom-right',
           )}
         >

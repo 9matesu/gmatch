@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The avatar is not allowed to vanish because a signed object fetch was slow or
-// hit its 8s ceiling. Only a confirmed absence (the profile itself carries no
-// photo) may replace it with the initial-letter fallback.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+// A peer's pfp must resolve through the ONE verified content ladder (Avatar),
+// not a bespoke ObjectImage + initial-letter overlay that never showed a
+// cross-node picture in Electron. Avatar owns its own geometric fallback, so
+// this surface hands it the ref and never renders a blank frame.
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { GMatchProfile } from './GMatchProfile';
 
 vi.mock('../../hooks/useCropper', () => ({
@@ -12,19 +13,11 @@ vi.mock('../../hooks/useCropper', () => ({
 vi.mock('../../utils/sounds', () => ({ playPress: vi.fn(), playWin: vi.fn() }));
 vi.mock('../../utils/profile', () => ({ saveUserProfile: vi.fn().mockResolvedValue({ ok: true, status: 200 }) }));
 
-/** What the last rendered avatar image was handed. ObjectImage owns the retry
- *  wave; this stub only records the props and exposes its callbacks. */
-let avatarProps: any = null;
-vi.mock('../ObjectImage', () => ({
-  ObjectImage: (props: any) => {
-    avatarProps = props;
-    return (
-      <div data-testid="avatar-image" role="button"
-        onClick={() => props.onMediaUnavailable?.()}
-        onDoubleClick={() => props.onLoad?.()}
-      />
-    );
-  },
+/** Avatar is the single resolver; pin what the profile hands it. */
+vi.mock('../Avatar', () => ({
+  Avatar: ({ id, imageUrl, fill }: any) => (
+    <div data-testid="avatar" data-id={id || ''} data-url={imageUrl || ''} data-fill={String(fill)} />
+  ),
 }));
 
 const identity = { orbitId: 'user_123', publicKeyHex: 'pk', privateKeyHex: 'sk' } as any;
@@ -37,57 +30,32 @@ function renderProfile(overrides: Partial<React.ComponentProps<typeof GMatchProf
       myUser={myUser}
       profilePic="/api/objects/pfp-1"
       posts={[]}
-      cards={[]}
+      cards={[]
+      }
       {...overrides}
     />,
   );
 }
 
-describe('GMatchProfile avatar availability', () => {
-  beforeEach(() => { avatarProps = null; });
-
-  it('shows the initial on a terminal miss but keeps the ref through the retry wave', () => {
+describe('GMatchProfile avatar', () => {
+  it('hands the profile photo to Avatar with the owning id and fill', () => {
     renderProfile();
-    expect(avatarProps.contentUrl).toBe('/api/objects/pfp-1');
-    expect(avatarProps.hideUnavailable).toBe(true);
-    // A confirmed miss shows the initial fallback — but the handler must only
-    // mark the display, never erase the pfp ref: the SAME mounted ObjectImage
-    // is still there for the retry to refill.
-    expect(typeof avatarProps.onMediaUnavailable).toBe('function');
-    expect(typeof avatarProps.onLoad).toBe('function');
-    fireEvent.click(screen.getByTestId('avatar-image'));
-    expect(screen.getByText('A')).toBeInTheDocument();
-    expect(avatarProps.contentUrl).toBe('/api/objects/pfp-1');
-    expect(screen.getByTestId('avatar-image')).toBeInTheDocument();
-
-    act(() => { window.dispatchEvent(new Event('gmatch-media-retry')); });
-    expect(screen.queryByText('A')).toBeNull();
-    expect(avatarProps.contentUrl).toBe('/api/objects/pfp-1');
-    expect(screen.getByTestId('avatar-image')).toBeInTheDocument();
+    const avatar = screen.getByTestId('avatar');
+    expect(avatar).toHaveAttribute('data-url', '/api/objects/pfp-1');
+    expect(avatar).toHaveAttribute('data-id', 'user_123');
+    expect(avatar).toHaveAttribute('data-fill', 'true');
   });
 
-  it('clears the fallback as soon as the bytes load', () => {
+  it('never renders a blank frame or an initial-letter stand-in', () => {
     renderProfile();
-    fireEvent.click(screen.getByTestId('avatar-image'));
-    expect(screen.getByText('A')).toBeInTheDocument();
-    fireEvent.doubleClick(screen.getByTestId('avatar-image'));
+    expect(screen.getByTestId('avatar')).toBeInTheDocument();
+    // The old pfpDead overlay rendered "A" on a stuck signed fetch. No second
+    // resolver means that display mark is gone for good.
     expect(screen.queryByText('A')).toBeNull();
-    expect(avatarProps.contentUrl).toBe('/api/objects/pfp-1');
   });
 
-  it('falls back to the initial only when the profile confirms there is no photo', () => {
-    const { rerender } = renderProfile();
-    expect(screen.getByTestId('avatar-image')).toBeInTheDocument();
-
-    rerender(
-      <GMatchProfile
-        identity={identity}
-        myUser={{ ...myUser, pfp_url: '' }}
-        profilePic=""
-        posts={[]}
-        cards={[]}
-      />,
-    );
-    expect(screen.queryByTestId('avatar-image')).toBeNull();
+  it('still uses Avatar (its own fallback) when the profile has no photo', () => {
+    renderProfile({ profilePic: '', myUser: { ...myUser, pfp_url: '' } });
+    expect(screen.getByTestId('avatar')).toHaveAttribute('data-url', '');
   });
 });

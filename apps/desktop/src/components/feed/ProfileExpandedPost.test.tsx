@@ -137,3 +137,19 @@ describe('ProfileExpandedPost · author header', () => {
     expect(avatar).not.toBeNull()
   })
 })
+
+describe('ProfileExpandedPost · post options', () => {
+  it('opens the shared menu from the header three-dots button', () => {
+    const onOptionsClick = vi.fn()
+    const p = post()
+    render(<ProfileExpandedPost post={p} onClose={() => {}} identity={null} onOptionsClick={onOptionsClick} />)
+
+    const button = screen.getByLabelText('Post options') as HTMLElement
+    expect(button.getAttribute('title')).toBe('Post options')
+    fireEvent.click(button)
+
+    expect(onOptionsClick).toHaveBeenCalledTimes(1)
+    expect(onOptionsClick.mock.calls[0][0]).toBe(p)
+    expect(onOptionsClick.mock.calls[0][1]).toEqual({ x: expect.any(Number), y: expect.any(Number) })
+  })
+})

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useFeedController, type FeedControllerInput } from './useFeedController'
 import type { FeedPost } from '../../components/feed/GMatchFeed'
@@ -383,6 +383,44 @@ describe('useFeedController projection stability', () => {
     expect(result.current.status).toBe('offline')
   })
 
+  it('recovers the full timeline after a partial snapshot via the profile→feed refresh', async () => {
+    // A shorter snapshot can replace the list while the player is away; the
+    // nav back to feed re-reads with the response cache bypassed (App's
+    // forceRefreshFeedRef) and must restore every row without a profile query.
+    const full = [post('a'), post('b'), post('c')]
+    let reads = 0
+    vi.mocked(orbitFetch).mockImplementation(async () => {
+      reads += 1
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ posts: reads === 2 ? [post('a')] : full }),
+      } as Response
+    })
+
+    const { result } = renderHook(() => useFeedController({
+      identity: IDENTITIES.mount as never,
+      users: USERS,
+      profilePics: PROFILE_PICS,
+      myProfile: MY_PROFILE,
+      items: ITEMS,
+      deletedPostIds: DELETED,
+      archivedPostIds: ARCHIVED,
+      feedSort: 'latest',
+      normalizePost: normalizeFeedPost,
+    }))
+
+    await waitFor(() => {
+      expect(result.current.posts.map((p) => p.id)).toEqual(['a', 'b', 'c'])
+    })
+    await act(async () => { await result.current.refresh() })
+    expect(result.current.posts.map((p) => p.id)).toEqual(['a'])
+
+    await act(async () => { await result.current.refresh() })
+    expect(result.current.posts.map((p) => p.id)).toEqual(['a', 'b', 'c'])
+    expect(invalidateCache).toHaveBeenCalledWith('/api/posts')
+  })
+
   it('drops the previous world\'s timeline when a server switch commits', () => {
     const { result } = renderHook(() => useFeedController({
       identity: null,
@@ -412,5 +450,62 @@ describe('useFeedController projection stability', () => {
     expect(result.current.serverPosts).toEqual([])
     expect(result.current.myProfilePosts).toEqual([])
     expect(result.current.status).toBe('idle')
+  })
+})
+
+describe('useFeedController liveness', () => {
+  let hidden = false
+
+  beforeEach(() => {
+    for (const key of Object.keys(storage)) delete storage[key]
+    vi.mocked(orbitFetch).mockReset()
+    vi.mocked(invalidateCache).mockClear()
+    hidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    hidden = false
+    vi.useRealTimers()
+  })
+
+  it('re-reads every ~10s while visible, skips hidden windows and stops on unmount', async () => {
+    let reads = 0
+    vi.mocked(orbitFetch).mockImplementation(async () => {
+      reads += 1
+      return { ok: true, status: 200, json: async () => ({ posts: [post('live')] }) } as Response
+    })
+
+    const { unmount } = renderHook(() => useFeedController({
+      identity: IDENTITIES.mount as never,
+      users: USERS,
+      profilePics: PROFILE_PICS,
+      myProfile: MY_PROFILE,
+      items: ITEMS,
+      deletedPostIds: DELETED,
+      archivedPostIds: ARCHIVED,
+      feedSort: 'latest',
+      normalizePost: normalizeFeedPost,
+    }))
+
+    // The boot read settles in a microtask chain, not a timer.
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(reads).toBe(1)
+
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(reads).toBe(2)
+
+    hidden = true
+    await act(async () => { vi.advanceTimersByTime(20_000) })
+    expect(reads).toBe(2)
+
+    hidden = false
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(reads).toBe(3)
+
+    unmount()
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(reads).toBe(3)
   })
 })
