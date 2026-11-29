@@ -38,14 +38,37 @@ export function throttled<T extends (...a: never[]) => unknown>(
   }) as unknown as T;
 }
 
-const MUTE_KEY = '***';
+// ONE toggle: the Sound switch in Settings writes `soundEffects` to this
+// settings object, and the header speaker icon routes through setAudioMuted.
+// Reading the same field means the icon, the switch and what actually plays
+// can no longer disagree (the old separate storage key silently diverged).
+const SETTINGS_KEY = 'goonmatch-settings';
+
+function soundEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return true;
+    return (JSON.parse(raw) as { soundEffects?: boolean }).soundEffects !== false;
+  } catch { return true; }
+}
 
 export function isAudioMuted(): boolean {
-  try { return localStorage.getItem(MUTE_KEY) === 'true'; } catch { return false; }
+  return !soundEnabled();
 }
 
 export function setAudioMuted(muted: boolean): void {
-  try { localStorage.setItem(MUTE_KEY, String(muted)); } catch { /* private mode */ }
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    const settings = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    settings.soundEffects = !muted;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    // Let a mounted useSettings reflect the header toggle immediately.
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('orbit-settings-updated', {
+        detail: { key: 'soundEffects', value: !muted },
+      }));
+    }
+  } catch { /* private mode */ }
 }
 
 function ensureCtx(): AudioContext | null {
@@ -119,6 +142,25 @@ function playRimshot() {
 /** Idle clicker hit sound: atonal rimshot click when attacking image or cells */
 export function playHit(crit: boolean = false) {
   playAtonalClick(crit ? 0.18 : 0.12, crit ? 0.032 : 0.02);
+}
+
+/** Foe drained: short rising two-note capture blip (distinct from a hit/crit). */
+export function playKo() {
+  const audio = ensureCtx();
+  if (!audio) return;
+  const now = audio.currentTime;
+  [523.25, 783.99].forEach((freq, idx) => {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    const start = now + idx * 0.06;
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.22, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(start);
+    osc.stop(start + 0.16);
+  });
 }
 
 export function playChatMessage() {

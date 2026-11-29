@@ -365,6 +365,9 @@ export function ImageViewer({
                     autoPlay
                     loop
                     playsInline
+                    hideUnavailable
+                    unavailableTimeoutMs={8000}
+                    onMediaUnavailable={() => setLoadError(true)}
                     onError={() => setLoadError(true)}
                   />
                   {isVideo && <MediaBadge className="absolute top-3 left-3" />}

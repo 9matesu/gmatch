@@ -4,8 +4,9 @@ import { clickGain, heatMultiplier, heatStreakAfter, IDLE_SHARD_INTERVAL_MS, idl
 import type { EconomyInput } from './economy'
 import { buyTag as buyTagLevel, deriveTagStats, discoverTags, feedQuery, FREE_TAG_PICKS, mergeTags as mergeTagList, newTagCost, normalizeCustomTag, removeTag as removeTagList, soloTag as soloTagList, toggleTag as toggleTagLevel, validateCustomTag } from './tags'
 import { buildRoundQueries, roundQueryKey, PILLS_PER_ROUND, RECENT_QUERY_DEPTH, RECENT_TAG_WINDOW } from './queryBuilder'
-import { getUserExcludes, banTagsInBlocklist, isNoise, isQueryBlocked, rankTags, setUserExcludes } from './tagFilter'
+import { anyTagBlocked, getUserExcludes, banTagsInBlocklist, isNoise, isQueryBlocked, rankTags, setUserExcludes } from './tagFilter'
 import { tagHitsAnyTerm } from '@orbit/shared'
+import * as sfx from '../utils/sounds'
 import { learnPurge, setCoRules, setFeedIntent } from './tagCooccur'
 import { KILL_XP, foeMaxHp, killBonusPoints } from './battle'
 import { ALL_CAP_IDS, CAPS, activeCaps, capPrice, capStackMultiplier, capStacks, popCap as popCapList } from './caps'
@@ -24,7 +25,7 @@ import {
 import type { SaveData } from './save'
 import { fetchPosts, fetchPostsMulti, matchesQuery, clearMirrorCooldowns, clearSeenMemory } from '../services/booru'
 import { vaultUnpin, vaultRemove } from '../services/vault'
-import { evictImage, clearFeedCache } from '../services/imageCache'
+import * as imageCache from '../services/imageCache'
 import { isCustomMediaUrl, sampleCustomSources } from '../services/customSources'
 import type { ActiveCap, BooruPost, CapId, CustomSource, GalleryImage, GridCell, KoDrop, OwnedTag, ViewMode } from './types'
 
@@ -39,6 +40,20 @@ export interface ClickResult {
   killed: boolean
   /** Heat combo multiplier applied to this click (>=1). */
   heat: number
+}
+
+/**
+ * The visual half of a KO held back until the renderer confirms the
+ * replacement's bytes decoded. Scoring/gallery/shards land immediately; the
+ * drained picture stays mounted (and `imageReady` stays false) until commit.
+ */
+export interface PendingNext {
+  current: BooruPost | null
+  queue: BooruPost[]
+  foeHp: number
+  foeMaxHp: number
+  foeClicks: number
+  grid: GridCell[]
 }
 
 export interface GameState {
@@ -116,6 +131,9 @@ export interface GameState {
    *  picture (session RAM cache only, nothing hits disk). */
   imageReady: boolean
   setImageReady: (ready: boolean) => void
+  /** Held KO swap — applied atomically by `commitNextFoe` once decoded. */
+  pendingNext: PendingNext | null
+  commitNextFoe: () => void
   toasts: Toast[]
 
   clickImage: () => ClickResult
@@ -323,6 +341,7 @@ function freshSession() {
     recentQueryKeys: [] as string[],
     pendingDrops: [] as KoDrop[],
     imageReady: false,
+    pendingNext: null as PendingNext | null,
     fetching: false,
   }
 }
@@ -509,18 +528,35 @@ export function gridSizeForMode(mode: ViewMode): number {
   }
 }
 
+/**
+ * Pre-cache the foe that steps in next the moment a foe becomes active (and
+ * on a KO), so a swap lands on local bytes instead of holding the defeated
+ * picture while the replacement downloads.
+ */
+function warmFoe(post: BooruPost | null): void {
+  const url = post?.url
+  if (!url) return
+  try {
+    // Best-effort: a strict cache-module mock may omit this export, and a
+    // missing cache must never block the foe swap.
+    void imageCache.resolveImageNow(url).catch(() => {})
+  } catch {
+    /* no cache bridge — swap still happens */
+  }
+}
+
 /** Fill empty grid squares from the queue head (fresh HP per cell). Pure. */
 function fillGrid(
   grid: GridCell[],
   queue: BooruPost[],
-  defeated: number,
+  tier: number,
   target = GRID_SIZE,
 ): { grid: GridCell[]; queue: BooruPost[] } {
   const g = [...grid]
   const q = [...queue]
   while (g.length < target && q.length > 0) {
     const post = q.shift() as BooruPost
-    const maxHp = foeMaxHp(defeated)
+    const maxHp = foeMaxHp(tier)
     g.push({ post, hp: maxHp, maxHp, clicks: 0 })
   }
   return { grid: g, queue: q }
@@ -624,13 +660,15 @@ function kickKeepsakePersist(img: GalleryImage) {
     })
 }
 
-function koFoe(s: GameState, now: number, clicksOnFoe: number) {
+function koFoe(s: GameState, now: number, clicksOnFoe: number, tier: number) {
   const post = s.current as BooruPost
   const spoil = gallerySpoils(s, post, clicksOnFoe, now)
   const current = s.queue[0] ?? null
   const queue = s.queue.slice(1)
-  // Harder with each KO: the next foe scales off the new lifetime total.
-  const foe = current ? foeMaxHp(spoil.defeated) : 0
+  // Harder with each tier: the replacement is already warming in the cache,
+  // so the swap never waits on a download.
+  warmFoe(current)
+  const foe = current ? foeMaxHp(tier) : 0
   return {
     ...spoil,
     current,
@@ -652,12 +690,37 @@ function withoutDropTag(drops: KoDrop[], id: string, tag: string): KoDrop[] {
     .filter((d) => d.tags.length > 0)
 }
 
+/** Navigation owns the stage now: flush a held KO before it mutates the same
+ *  current/queue/grid fields, so a late commit can never resurrect old foes. */
+function flushPending(): void {
+  if (useGame.getState().pendingNext) useGame.getState().commitNextFoe()
+}
+
 export const useGame = create<GameState>((set, get) => ({
   ...freshData(),
 
   setImageReady: (ready) => set({ imageReady: ready }),
 
+  commitNextFoe: () => {
+    const p = get().pendingNext
+    if (!p) return
+    set({
+      current: p.current,
+      queue: p.queue,
+      foeHp: p.foeHp,
+      foeMaxHp: p.foeMaxHp,
+      foeClicks: p.foeClicks,
+      grid: p.grid,
+      pendingNext: null,
+      imageReady: false,
+    })
+    warmFoe(p.current)
+    // No replacement in single mode: the KO's refetch takes it from here.
+    if (!p.current && !isGridMode(get().viewMode)) void get().fetchFeed()
+  },
+
   clickImage: () => {
+    flushPending()
     const s = get()
     const now = Date.now()
     // The game never runs blind: no current post or its picture is not
@@ -723,8 +786,10 @@ export const useGame = create<GameState>((set, get) => ({
       })
       return { gain, crit, killed: false, heat }
     }
-    // KO: the drained foe joins the gallery with a pts kill bonus.
-    const ko = koFoe(s, now, clicksOnFoe)
+    // KO: the drained foe joins the gallery with a pts kill bonus. Tier comes
+    // from the XP THIS click banks, so the replacement scales to the new tier.
+    const koTier = tierForXp(s.xp + clickXp + KILL_XP)
+    const ko = koFoe(s, now, clicksOnFoe, koTier)
     const next: GameState = {
       ...s,
       points: s.points + gain + ko.bonus,
@@ -761,21 +826,41 @@ export const useGame = create<GameState>((set, get) => ({
       gallery: next.gallery,
       defeated: next.defeated,
       pendingDrops: next.pendingDrops,
-      current: next.current,
-      queue: next.queue,
-      foeHp: next.foeHp,
-      foeMaxHp: next.foeMaxHp,
-      foeClicks: next.foeClicks,
+      // Hold the drained picture until the replacement decodes: scoring,
+      // gallery, shards and drops already landed above; only the visual swap
+      // waits. With no replacement, apply it now (the refetch covers it).
+      current: ko.current ? s.current : next.current,
+      queue: ko.current ? s.queue : next.queue,
+      foeHp: ko.current ? 0 : next.foeHp,
+      foeMaxHp: ko.current ? s.foeMaxHp : next.foeMaxHp,
+      foeClicks: ko.current ? s.foeClicks : next.foeClicks,
+      imageReady: false,
+      pendingNext: ko.current
+        ? {
+            current: ko.current,
+            queue: ko.queue,
+            foeHp: ko.foeHp,
+            foeMaxHp: ko.foeMaxHp,
+            foeClicks: ko.foeClicks,
+            grid: s.grid,
+          }
+        : null,
       heatStreak: streak,
       lastClickAt: now,
       maxHeatStreak: Math.max(s.maxHeatStreak, streak),
       ...progress(next, s.xp),
     })
+    sfx.playKo?.()
     if (!ko.current) void get().fetchFeed()
     return { gain, crit, killed: true, heat }
   },
 
   clickCell: (index) => {
+    // A held square still shows the drained foe: it is not clickable until its
+    // replacement commits. Check BEFORE flushing, or navigation would revive it.
+    const held = get().grid[index]
+    if (!held || held.hp <= 0) return { gain: 0, crit: false, killed: false, heat: 1 }
+    flushPending()
     const s = get()
     const now = Date.now()
     const clickNumber = s.clicks + 1
@@ -785,8 +870,7 @@ export const useGame = create<GameState>((set, get) => ({
     const gain = clickGain(econ(s), clickNumber, now, streak)
     const clickXp = crit ? 5 : 1
     const cell = s.grid[index]
-    // Empty square: dead click, no reward, no counters.
-    if (!cell) return { gain: 0, crit: false, killed: false, heat: 1 }
+    if (!cell || cell.hp <= 0) return { gain: 0, crit: false, killed: false, heat: 1 }
     // NOTE: deliberately NOT gated on `imageReady`, unlike clickImage.
     // That flag is a SINGLE-image signal — in grid mode the store never
     // populates `current` (see fetchFeed), so GoonPanel holds imageReady
@@ -826,7 +910,7 @@ export const useGame = create<GameState>((set, get) => ({
     const filled = fillGrid(
       s.grid.filter((_, i) => i !== index),
       s.queue,
-      spoil.defeated,
+      tierForXp(s.xp + clickXp + KILL_XP),
       gridSizeForMode(s.viewMode),
     )
     const next: GameState = {
@@ -861,28 +945,41 @@ export const useGame = create<GameState>((set, get) => ({
       past: next.past,
       gallery: next.gallery,
       defeated: next.defeated,
-      queue: next.queue,
-      grid: next.grid,
+      // Same rule as 1×1: the drained square keeps its (cleared) picture until
+      // its replacement decodes; points/gallery/shards already landed.
+      queue: s.queue,
+      grid: s.grid.map((c, i) => (i === index ? { ...c, hp: 0, clicks: clicksOnCell } : c)),
+      imageReady: false,
+      pendingNext: {
+        current: s.current,
+        queue: filled.queue,
+        foeHp: s.foeHp,
+        foeMaxHp: s.foeMaxHp,
+        foeClicks: s.foeClicks,
+        grid: filled.grid,
+      },
       heatStreak: streak,
       lastClickAt: now,
       maxHeatStreak: Math.max(s.maxHeatStreak, streak),
       ...progress(next, s.xp),
     })
+    sfx.playKo?.()
     if (filled.grid.length < gridSizeForMode(get().viewMode)) void get().fetchFeed()
     return { gain, crit, killed: true, heat }
   },
 
   dropCell: (index) => {
+    flushPending()
     const s = get()
     const cell = s.grid[index]
     if (!cell) return
     // Broken image: no reward, no KO — drop its bytes, slide a fresh foe in.
-    void evictImage(cell.post.url)
+    void imageCache.evictImage(cell.post.url)
     const target = gridSizeForMode(s.viewMode)
     const filled = fillGrid(
       s.grid.filter((_, i) => i !== index),
       s.queue,
-      s.defeated,
+      tierForXp(s.xp),
       target,
     )
     set({
@@ -894,6 +991,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   setViewMode: (mode) => {
+    flushPending()
     const s = get()
     if (!isGridMode(mode)) {
       if (s.viewMode !== mode) set({ viewMode: mode })
@@ -902,7 +1000,7 @@ export const useGame = create<GameState>((set, get) => ({
     const target = gridSizeForMode(mode)
     // Trim oversized boards when shrinking layouts; preserve order.
     const grid = s.grid.slice(0, target)
-    const filled = fillGrid(grid, s.queue, s.defeated, target)
+    const filled = fillGrid(grid, s.queue, tierForXp(s.xp), target)
     set({ viewMode: mode, queue: filled.queue, grid: filled.grid })
     if (filled.grid.length < target && !get().fetching) void get().fetchFeed()
   },
@@ -1010,7 +1108,7 @@ export const useGame = create<GameState>((set, get) => ({
     const tags = [...s.tags]
     tags[idx] = next
     // Intent changed: old-tag memo slots must not serve again.
-    void clearFeedCache()
+    void imageCache.clearFeedCache()
     if (next.selected === false) {
       // Deselected: drop its unseen tagged posts now (untagged posts can't
       // be attributed; gallery/past kept).
@@ -1032,7 +1130,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (!next) return false
     // Intent narrowed to one tag: drop the old-tag memo, flush unseen
     // posts from every other tag, then refill from the solo tag at once.
-    void clearFeedCache()
+    void imageCache.clearFeedCache()
     const s = get()
     const keep = (p: BooruPost) => postMatchesIntent(p, name)
     set({
@@ -1052,7 +1150,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (!next) return false
     // Removal of a tag means removal of its cache: drop the memo and its
     // unseen posts now (gallery/past history and bytes kept).
-    void clearFeedCache()
+    void imageCache.clearFeedCache()
     const drop = (p: BooruPost) => postMatchesIntent(p, name) && p.tags.length > 0
     set({
       tags: next,
@@ -1070,7 +1168,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (!next) return false
     // Consumed pills are gone as queries: drop the memo (queued posts stay,
     // they still match the merged pair's content).
-    void clearFeedCache()
+    void imageCache.clearFeedCache()
     const name = `${a} ${b}`
     set({ tags: next, priorityTag: name, toasts: pushToast(s, `Merged into ${name} — combined search, best level kept.`) })
     return true
@@ -1240,7 +1338,10 @@ export const useGame = create<GameState>((set, get) => ({
       const customs = (s.customSources || []).filter((c) => c.enabled)
       if (customs.length > 0) {
         const customPosts = await sampleCustomSources(customs, 10)
-        if (customPosts.length > 0) posts = shufflePosts(customPosts)
+        // The renderer's booru path gates these; custom URLs do not go through
+        // it, so apply the SAME canonical blocklist/exclude rule here.
+        const safe = customPosts.filter((p) => !anyTagBlocked(p.tags ?? []))
+        if (safe.length > 0) posts = shufflePosts(safe)
       }
       if (!posts) {
         const owned = feedQuery(s.tags)
@@ -1296,14 +1397,15 @@ export const useGame = create<GameState>((set, get) => ({
         }
         if (res?.ok && res.posts?.length > 0) {
           // Random order every round — never push API sequence straight to the feed.
-          posts = shufflePosts(res.posts)
+          // One canonical safety gate for both custom and booru posts.
+          posts = shufflePosts(res.posts.filter((p) => !anyTagBlocked(p.tags ?? [])))
           if (priority) set({ priorityTag: null })
         }
       }
       if (posts && posts.length > 0) {
         // Success: clear the offline flag + reset the retry backoff.
         clearFeedRetry()
-        const foe = foeMaxHp(s.defeated)
+        const foe = foeMaxHp(tierForXp(get().xp))
         // Filter any post already known (queue/grid/past/gallery/current): never repeat
         const existingUrls = new Set([
           ...get().past.map((p) => p.url),
@@ -1320,7 +1422,7 @@ export const useGame = create<GameState>((set, get) => ({
             // Grid consumes the whole batch: append to the queue, top up squares.
             const target = gridSizeForMode(get().viewMode)
             const q = [...get().queue, ...usablePosts]
-            const filled = fillGrid(get().grid, q, get().defeated, target)
+            const filled = fillGrid(get().grid, q, tierForXp(get().xp), target)
             set({
               queue: filled.queue,
               grid: filled.grid,
@@ -1329,6 +1431,7 @@ export const useGame = create<GameState>((set, get) => ({
               feedEmptyFresh: false,
               fetching: false,
             })
+            warmFoe(filled.grid[0]?.post ?? null)
             return
           }
           set({
@@ -1342,6 +1445,7 @@ export const useGame = create<GameState>((set, get) => ({
             feedEmptyFresh: false,
             fetching: false,
           })
+          warmFoe(usablePosts[1] ?? null)
         } else {
           scheduleFeedRetry()
           set({ fetching: false })
@@ -1355,7 +1459,7 @@ export const useGame = create<GameState>((set, get) => ({
         if (isGridMode(get().viewMode)) {
           // Only use live, unseen queue posts — never recycle past.
           const target = gridSizeForMode(get().viewMode)
-          const filled = fillGrid(get().grid, get().queue, get().defeated, target)
+          const filled = fillGrid(get().grid, get().queue, tierForXp(get().xp), target)
           set({
             fetching: false,
             feedOffline: filled.grid.length === 0,
@@ -1392,6 +1496,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   advanceFeed: () => {
+    flushPending()
     const s = get()
     // NO eviction here. Moving on is not rejecting: the picture the player
     // just saw stays in the encrypted disk cache, so the BACK arrow brings it
@@ -1403,7 +1508,7 @@ export const useGame = create<GameState>((set, get) => ({
       // The skipped foe stays reachable via the back arrow at full HP.
       // RANDOM pick (not the queue head): a small pool + sequential walk is what
       // made the same pictures repeat in order. A random unseen index keeps it fresh.
-      const foe = foeMaxHp(s.defeated)
+      const foe = foeMaxHp(tierForXp(s.xp))
       const idx = Math.floor(Math.random() * s.queue.length)
       const next = s.queue[idx]
       const queue = [...s.queue.slice(0, idx), ...s.queue.slice(idx + 1)]
@@ -1416,6 +1521,7 @@ export const useGame = create<GameState>((set, get) => ({
         foeClicks: 0,
         feedOffline: false,
       })
+      warmFoe(next)
     } else {
       if (s.current) set({ past: pushPast(s.past, s.current) })
       void s.fetchFeed()
@@ -1423,6 +1529,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   goBack: () => {
+    flushPending()
     const s = get()
     if (s.past.length === 0) return false
     const prev = s.past[s.past.length - 1]
@@ -1430,7 +1537,7 @@ export const useGame = create<GameState>((set, get) => ({
     const queue = s.current ? [s.current, ...s.queue] : s.queue
     // Beaten foes (in the gallery) come back with no battle, like re-features.
     const beaten = s.gallery.some((g) => g.url === prev.url)
-    const foe = beaten ? 0 : foeMaxHp(s.defeated)
+    const foe = beaten ? 0 : foeMaxHp(tierForXp(s.xp))
     set({
       past: s.past.slice(0, -1),
       current: prev,
@@ -1480,6 +1587,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   skipGrid: () => {
+    flushPending()
     const s = get()
     if (!isGridMode(s.viewMode) || s.grid.length === 0) return
     // The skipped board stays reachable through the undo stack, so its bytes
@@ -1487,15 +1595,16 @@ export const useGame = create<GameState>((set, get) => ({
     const gridPast = [...s.gridPast, s.grid].slice(-GRID_HISTORY_CAP)
     // Fresh board: every square refills from the queue head (fetch tops up).
     const target = gridSizeForMode(s.viewMode)
-    const filled = fillGrid([], s.queue, s.defeated, target)
+    const filled = fillGrid([], s.queue, tierForXp(s.xp), target)
     set({ grid: filled.grid, queue: filled.queue, gridPast, feedOffline: false })
     // ponytail: refill when board has gaps OR queue falls below 2 boards ahead (18)
     if ((filled.grid.length < target || filled.queue.length < target * 2) && !s.fetching) void s.fetchFeed()
   },
 
   purgePost: (post) => {
+    flushPending()
     const s = get()
-    void evictImage(post.url)
+    void imageCache.evictImage(post.url)
     // "Never show this again" applies everywhere, not just to the visible
     // tile: a purged foe used to survive in the queue and the back-arrow
     // history (with its bytes already evicted), so it came straight back.
@@ -1503,7 +1612,7 @@ export const useGame = create<GameState>((set, get) => ({
     // old code left the drained foe's remaining HP on the replacement.
     const purgingCurrent = !!s.current && s.current.id === post.id
     const nextCurrent = purgingCurrent ? s.queue.find((p) => p.id !== post.id) ?? null : s.current
-    const freshHp = foeMaxHp(s.defeated)
+    const freshHp = foeMaxHp(tierForXp(s.xp))
     set({
       current: nextCurrent,
       queue: s.queue.filter((p) => p.id !== post.id),
@@ -1513,6 +1622,7 @@ export const useGame = create<GameState>((set, get) => ({
         ? { foeHp: nextCurrent ? freshHp : 0, foeMaxHp: nextCurrent ? freshHp : 0, foeClicks: 0 }
         : {}),
     })
+    warmFoe(nextCurrent)
     // Learn: the 3 rarest content tags become anti-tags, but never a tag the
     // player is actively feeding on (intent beats the algorithm).
     const feed = new Set(feedQuery(s.tags))
@@ -1532,6 +1642,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   undoGrid: () => {
+    flushPending()
     const s = get()
     if (s.gridPast.length === 0) return false
     const prev = s.gridPast[s.gridPast.length - 1]
@@ -1540,6 +1651,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   featureImage: (id) => {
+    flushPending()
     const s = get()
     const img = s.gallery.find((g) => g.id === id)
     if (!img) return

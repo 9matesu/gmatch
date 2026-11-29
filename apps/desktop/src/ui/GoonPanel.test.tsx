@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react'
 import GoonPanel from './GoonPanel'
 import { useGame, __resetFeedRetryForTests } from '../game/store'
 import type { BooruPost, GridCell } from '../game/types'
@@ -23,7 +23,7 @@ vi.mock('./CachedImg', () => ({
 }))
 
 vi.mock('../utils/sound', () => ({ playHit: vi.fn() }))
-vi.mock('../utils/sounds', () => ({ playHit: vi.fn(), playPress: vi.fn() }))
+vi.mock('../utils/sounds', () => ({ playHit: vi.fn(), playPress: vi.fn(), playKo: vi.fn() }))
 
 // Card drops are random and unit-tested in game/cardDrop.test.ts; here we only
 // assert the WIRING: one roll per KO, one ticket on a hit, none on a miss.
@@ -38,6 +38,8 @@ vi.mock('../game/cardDrop', () => ({
 const mocks = vi.hoisted(() => ({
   getCurrentIdentity: vi.fn(),
   cachedImageFor: vi.fn<(url: string) => string | undefined>(() => undefined),
+  resolveImage: vi.fn(async (_url: string) => undefined as string | undefined),
+  prefetchImages: vi.fn(),
 }))
 vi.mock('../hooks/useIdentity', () => ({ getCurrentIdentity: mocks.getCurrentIdentity }))
 vi.mock('../services/imageCache', async (importOriginal) => {
@@ -45,13 +47,18 @@ vi.mock('../services/imageCache', async (importOriginal) => {
   return {
     ...mod,
     cachedImageFor: mocks.cachedImageFor,
-    prefetchImages: vi.fn(),
-    resolveImage: vi.fn(async () => undefined),
+    prefetchImages: mocks.prefetchImages,
+    resolveImage: mocks.resolveImage,
   }
 })
 
 beforeEach(() => {
   __resetFeedRetryForTests()
+  mocks.resolveImage.mockReset()
+  // Stays pending so tests never take an async state update outside act; the
+  // byte-gated stage still mounts its src-less <img>. The resolution test
+  // overrides this with a real gmcache URL.
+  mocks.resolveImage.mockImplementation(() => new Promise<string | undefined>(() => {}))
   // One roll per KO, defaulting to a miss; the mint suite opts into a drop.
   dropRoll.rollCardDrop.mockReset()
   dropRoll.rollCardDrop.mockReturnValue(null)
@@ -96,7 +103,7 @@ const cell = (id: string, hp: number, maxHp: number): GridCell =>
 
 describe('GoonPanel click feedback', () => {
   beforeEach(() => {
-    useGame.setState({ viewMode: '1x1', current: post('foe-1'), foeHp: 100, foeMaxHp: 100, grid: [], imageReady: true } as never)
+    useGame.setState({ viewMode: '1x1', current: post('foe-1'), foeHp: 100, foeMaxHp: 100, grid: [], imageReady: true, pendingNext: null } as never)
   })
 
   // THE BUG. The stage used to carry `key={shakeCell === null ? shakeKey : 0}`,
@@ -176,7 +183,7 @@ describe('GoonPanel click feedback', () => {
   it('shows no damage wash at full health and deepens it as HP falls', () => {
     seedSingle(100, 100)
     const { container, rerender } = render(<GoonPanel />)
-    expect(container.querySelector('[data-testid="goon-hit-flash"]')).toBeNull()
+    expect(container.querySelector('[data-testid="goon-white-flash"]')).toBeNull()
 
     // The progressive wash is the sibling span that carries a radial-gradient
     // background AND an explicit inline opacity (the per-hit flash has no
@@ -205,25 +212,22 @@ describe('GoonPanel click feedback', () => {
     expect(almost).toBeLessThanOrEqual(0.75)
   })
 
-  it('emits a per-hit flash above the media and keeps it hit-restartable', () => {
-    seedSingle(100, 100)
+  it('owns hit feedback in ONE white flash; the tint is the progressive wash only', () => {
+    // Huge pool: two hits cannot KO, so both flashes are from live presses.
+    seedSingle(1e9, 1e9)
     const { container } = render(<GoonPanel />)
     const stage = container.querySelector('button[aria-label="Attack the current foe"]')!
-    // Scoring is gated on the picture having painted; jsdom never loads
-    // images, so fire the load the browser would.
     fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
 
-    fireEvent.click(stage)
-    const first = container.querySelector('[data-testid="goon-hit-flash"]')
-    expect(first).toBeTruthy()
-    // a/b alternation: the animation-name must change between hits, which is
-    // what restarts it without a remount.
-    const firstName = first!.className
-    fireEvent.click(stage)
-    const second = container.querySelector('[data-testid="goon-hit-flash"]')
-    expect(second).toBeTruthy()
-    expect(second!.className).not.toBe(firstName)
-    // And the media still never remounted.
+    // 1x1 scores on PRESS; the follow-up click is deliberately ignored.
+    press(stage)
+    const flash = container.querySelector('[data-testid="goon-white-flash"]')!
+    expect(flash).toBeTruthy()
+    press(stage)
+    // The white flash is the ONE hit flash; the tint is the progressive wash
+    // only and never mounts a second animated flash layer.
+    expect(container.querySelector('[data-testid="goon-white-flash"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="goon-hit-flash"]')).toBeNull()
     expect(container.querySelector('img[alt="goon feed"]')).toBe(
       container.querySelector('img[alt="goon feed"]'),
     )
@@ -250,6 +254,50 @@ describe('GoonPanel click feedback', () => {
 
     fireEvent.click(stage)
     expect(useGame.getState().clicks).toBe(1)
+  })
+
+  it('never mounts the bare hotlink first: it waits for gmcache bytes', async () => {
+    seedSingle(100, 100)
+    mocks.resolveImage.mockImplementation(async (url) =>
+      url.includes('foe-1') ? 'gmcache://foe-1' : url,
+    )
+    const { container } = render(<GoonPanel />)
+    // The provider URL is NOT the initial src — a rejecting host would fire
+    // onError and drop a valid foe before the encrypted cache answered.
+    const img = container.querySelector('img[alt="goon feed"]')!
+    expect(img.getAttribute('src')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Loading…')
+    await waitFor(() => expect(img.getAttribute('src')).toBe('gmcache://foe-1'))
+    expect(container.querySelector('img[src="https://cdn.test/foe-1.jpg"]')).toBeNull()
+  })
+
+  it('never paints a remote hotlink while warm local bytes are still being looked up', async () => {
+    // Local storage is authoritative: a fast remote frame must not replace a
+    // local copy the device already holds.
+    const probes: Array<{ onload: (() => void) | null; onerror: (() => void) | null; src: string; load: () => void }> = []
+    class ProbeImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      src = ''
+      constructor() { probes.push(this) }
+      load() { this.onload?.() }
+    }
+    const originalImage = globalThis.Image
+    vi.stubGlobal('Image', ProbeImage)
+    try {
+      let settle!: (url: string | undefined) => void
+      mocks.resolveImage.mockImplementation(() => new Promise<string | undefined>((resolve) => { settle = resolve }))
+      seedSingle(100, 100)
+      const { container } = render(<GoonPanel />)
+      const img = container.querySelector('img[alt="goon feed"]')!
+      expect(img.getAttribute('src')).toBeNull()
+      await act(async () => { probes.at(-1)?.load() })
+      expect(img.getAttribute('src')).toBeNull()
+      await act(async () => { settle('gmcache://foe-1') })
+      expect(img.getAttribute('src')).toBe('gmcache://foe-1')
+    } finally {
+      vi.stubGlobal('Image', originalImage)
+    }
   })
 
   it('scores on press, ignores the follow-up click, and keeps keyboard activation', () => {
@@ -387,6 +435,7 @@ describe('GoonPanel gacha hit sequence', () => {
       fetching: false,
       queue: [],
       defeated: 0,
+      pendingNext: null,
     } as never)
   })
 
@@ -547,13 +596,63 @@ describe('GoonPanel gacha hit sequence', () => {
     expect((second.querySelector('[data-testid="foe-hp-fill"]') as HTMLElement).className).toContain('hp-hairline-fill')
   })
 
-  it('renders no counter cluster anywhere in the stage', () => {
+  it('keeps the stage HUD to the one-tap cap buys — readouts live in sidebar STATS', () => {
     useGame.setState({ points: 999, shards: 7, heatStreak: 12, lastClickAt: Date.now() } as never)
-    const { container } = render(<GoonPanel />)
-    expect(screen.queryByTestId('clicker-hud')).toBeNull()
+    render(<GoonPanel />)
+    const hud = screen.getByTestId('clicker-hud')
     expect(screen.queryByTestId('counter-cluster')).toBeNull()
-    expect(container.textContent).not.toContain('999 pts')
-    expect(container.textContent).not.toContain('7 shards')
+    for (const id of ['hud-pts', 'hud-shards', 'hud-combo']) {
+      expect(screen.queryByTestId(id)).toBeNull()
+      expect(hud.textContent).not.toMatch(/pts|shards|combo/i)
+    }
+    expect(screen.getAllByTestId('cap-row')).toHaveLength(1)
+    expect(within(hud).getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('puts the rarity label on the picture, top-left, with a scrim — no sidebar chip', () => {
+    useGame.setState({ gallery: [], foeClicks: 0 } as never)
+    const { container } = render(<GoonPanel />)
+    const media = container.querySelector('.stage-media')!
+    const chip = screen.getByTestId('feed-rarity')
+    expect(media).toContainElement(chip)
+    expect(chip.textContent).toMatch(/Common|Copper|Silver|Gold|Diamond/)
+    expect(chip.className).toContain('pointer-events-none')
+    expect(chip.className).toContain('absolute')
+    expect(chip.className).toContain('top-2')
+    expect(chip.className).toContain('left-2')
+    expect(chip.className).toContain('bg-black/30')
+    // Solid RARITY fill, not a new palette colour or a glass fill.
+    expect(chip.firstElementChild!.className).toMatch(/bg-rarity-(common|copper|silver|gold|diamond)/)
+    expect(chip.firstElementChild!.className).not.toContain('bg-glass-')
+    // The picture keeps object-contain: the chip never crops or expands it.
+    expect(container.querySelector('img[alt="goon feed"]')!.className).toMatch(/object-contain/)
+  })
+
+  it('buys a cap in one tap with the next multiplier and price disclosed on the control', () => {
+    const popCap = vi.fn()
+    useGame.setState({ points: 1000, caps: [], popCap } as never)
+    render(<GoonPanel />)
+    const cap = screen.getByTestId('cap-blue')
+    expect(cap.getAttribute('title')).toContain('Costs 150 pts')
+    expect(cap.getAttribute('aria-label')).toContain('x2 click after this pop')
+    fireEvent.click(cap)
+    expect(popCap).toHaveBeenCalledWith('blue')
+  })
+
+  it('preloads the next foes off-stage so the swap is not a loading frame', async () => {
+    useGame.setState({
+      current: post('foe-1'),
+      queue: [post('next-1'), post('next-2')],
+      foeHp: 100,
+      foeMaxHp: 100,
+    } as never)
+    render(<GoonPanel />)
+    await waitFor(() => {
+      const urls = mocks.resolveImage.mock.calls.map((c) => c[0])
+      expect(urls).toContain('https://cdn.test/next-1.jpg')
+      expect(urls).toContain('https://cdn.test/next-2.jpg')
+    })
+    expect(mocks.resolveImage.mock.calls.length).toBeLessThanOrEqual(4)
   })
 
   it('keeps the media and the attack target in the one stage-media box', () => {
@@ -681,6 +780,64 @@ describe('GoonPanel gacha hit sequence', () => {
       vi.useRealTimers()
     }
   })
+
+  it('holds the drained foe until the replacement decodes, then commits', async () => {
+    useGame.setState({
+      viewMode: '1x1',
+      current: post('held-foe'),
+      queue: [post('next-foe')],
+      foeHp: 1,
+      foeMaxHp: 100,
+      imageReady: true,
+      gallery: [],
+      defeated: 0,
+      clicks: 0,
+    } as never)
+    mocks.cachedImageFor.mockImplementation((u) =>
+      u.includes('held-foe') ? 'gmcache://held' : undefined,
+    )
+    mocks.resolveImage.mockImplementation(async (u) =>
+      u.includes('held-foe') ? 'gmcache://held' : 'gmcache://next',
+    )
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    // Scoring landed, but the picture is still the drained foe.
+    expect(useGame.getState().defeated).toBe(1)
+    expect(useGame.getState().current?.id).toBe('held-foe')
+    expect(useGame.getState().pendingNext?.current?.id).toBe('next-foe')
+    await waitFor(() => expect(useGame.getState().pendingNext).toBeNull())
+    expect(useGame.getState().current?.id).toBe('next-foe')
+  })
+
+  it('a decode failure still advances — the player is never stranded on the dead foe', async () => {
+    useGame.setState({
+      viewMode: '1x1',
+      current: post('doomed-foe'),
+      queue: [post('next-foe')],
+      foeHp: 1,
+      foeMaxHp: 100,
+      imageReady: true,
+      clicks: 0,
+    } as never)
+    // Stage bytes resolve so the foe is live; the NEXT foe's decode fails.
+    mocks.cachedImageFor.mockImplementation((u) =>
+      u.includes('doomed-foe') ? 'gmcache://doomed' : undefined,
+    )
+    mocks.resolveImage.mockImplementation(async (u) =>
+      u.includes('doomed-foe') ? 'gmcache://doomed' : Promise.reject(new Error('no bytes')),
+    )
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+    expect(useGame.getState().current?.id).toBe('doomed-foe')
+    await waitFor(() => expect(useGame.getState().pendingNext).toBeNull())
+    // Advance to the next foe; its own byte ladder decides what to show.
+    expect(useGame.getState().current?.id).toBe('next-foe')
+  })
 })
 
 describe('GoonPanel mint hook', () => {
@@ -716,6 +873,7 @@ describe('GoonPanel mint hook', () => {
       queue: [],
       defeated: 0,
       imageReady: true,
+      pendingNext: null,
     } as never)
   })
 
@@ -827,6 +985,7 @@ describe('GoonPanel mint hook', () => {
       useGame.setState({
         grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
         queue: [post('q1'), post('q2')],
+        pendingNext: null, // undone before the next KO — nothing held
       } as never)
     })
     fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
@@ -889,6 +1048,7 @@ describe('GoonPanel stage contract', () => {
       clicks: 0,
       crits: 0,
       defeated: 0,
+      pendingNext: null,
     } as never)
   })
 
@@ -1107,11 +1267,10 @@ describe('GoonPanel stage contract', () => {
     expect(useGame.getState().current?.id).toBe('past-foe')
   })
 
-  it('renders no counters, chips, caps, ban picker or drop tray in the stage', () => {
+  it('renders no chips, ban picker, drop tray or duplicated counter cluster in the stage', () => {
     useGame.setState({ dryKos: 7, points: 200 } as never)
     const { container } = render(<GoonPanel dryKos={7} />)
     for (const id of [
-      'clicker-hud',
       'counter-cluster',
       'goon-icon-row',
       'clicker-buy-row',
@@ -1119,14 +1278,15 @@ describe('GoonPanel stage contract', () => {
       'foe-rarity',
       'current-tag',
       'redeem-shards',
-      'cap-row',
     ]) {
       expect(screen.queryByTestId(id)).toBeNull()
     }
     expect(screen.queryByLabelText('Ban tags from this image')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Buy E-Girl Spit/ })).toBeNull()
     expect(container.textContent).not.toContain('983 shards')
     expect(container.textContent).not.toContain('dry 7')
+    // One HUD, one cap row — never a second stat/cap surface.
+    expect(screen.getAllByTestId('clicker-hud')).toHaveLength(1)
+    expect(screen.getAllByTestId('cap-row')).toHaveLength(1)
   })
 
   it('uses opaque surfaces only — no glass fills and no backdrop blur', () => {

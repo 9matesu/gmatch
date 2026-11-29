@@ -291,6 +291,15 @@ export const RARITY = {
   diamond: 'text-rarity-diamond border-rarity-diamond/60',
 } as const satisfies Record<string, string>
 export type RarityTier = keyof typeof RARITY
+/** Solid fills for the on-picture rarity chip — same tiers, same palette.
+ *  Kept beside RARITY so adding a tier updates text and fill in one place. */
+export const RARITY_FILL = {
+  common: 'bg-rarity-common',
+  copper: 'bg-rarity-copper',
+  silver: 'bg-rarity-silver',
+  gold: 'bg-rarity-gold',
+  diamond: 'bg-rarity-diamond',
+} as const satisfies Record<RarityTier, string>
 
 // ─── Button ────────────────────────────────────────────────────────────────
 /** Press feedback and the one disabled contract are shared by every button
@@ -343,11 +352,12 @@ export const FIELD = {
   textarea: classes('w-full p-3 resize-none'),
   select: classes('px-2.5 py-1.5 cursor-pointer'),
   /** Transparent, borderless field embedded in an already-shelled control. */
-  bare: classes('w-full bg-transparent border-none focus:outline-none', COLOR.fg, 'placeholder:text-retro-muted'),
-  /** The bordered wrapper around a `bare` field with a leading icon. */
-  shell: classes(RADIUS.control, 'border', COLOR.edge, 'bg-surface-canvas', PADDING_X[3], PADDING_Y[2]),
-  /** Compact search shell — the chat-player-search single-line height contract. */
-  compactShell: classes(RADIUS.control, 'border', COLOR.edge, 'bg-surface-canvas', PADDING_X[3], PADDING_Y[1.5]),
+  bare: classes('w-full min-w-0 bg-transparent border-none focus:outline-none', COLOR.fg, 'placeholder:text-retro-muted'),
+  /** The bordered wrapper around a `bare` field with a leading icon. One flex
+   *  row: without it the icon and input stack and the bar reads as two lines. */
+  shell: classes(RADIUS.control, 'flex items-center gap-2 border', COLOR.edge, 'bg-surface-canvas', PADDING_X[3], PADDING_Y[1.5]),
+  /** Compact search shell — the single-line height contract for every search. */
+  compactShell: classes(RADIUS.control, 'flex items-center gap-2 border', COLOR.edge, 'bg-surface-canvas', PADDING_X[3], PADDING_Y[1]),
   /** Checkboxes/radios: one accent and one disabled contract, no bespoke fills. */
   check: 'w-4 h-4 accent-retro-accent cursor-pointer disabled:opacity-30',
 } as const
@@ -366,6 +376,9 @@ export const LOGO = {
    *  favicon, the PWA icons and the pre-bundle splash (font-independent raster,
    *  so no SVG text can reflow between the splash and the mounted lockup). */
   markSrc: '/icon.png',
+  /** The shipped mark is a black squircle with white letters: invert it on dark
+   *  chrome like the boot splash, restore it in the light theme. */
+  markTint: classes('object-contain', 'invert', '[html.theme-light_&]:invert-0'),
   /** Mark + wordmark on one axis, with the one gap and a floor width. */
   lockup: classes('inline-flex items-center', 'gap-(--logo-gap)', 'min-w-(--logo-min-width)'),
   /** Clear-space belongs to the lockup, not to the layout around it. */

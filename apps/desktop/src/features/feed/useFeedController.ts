@@ -10,7 +10,13 @@ import { projectFeed } from './feedProjection'
 import {
   feedTimelineUnchanged, fetchFeedSnapshot, fetchPostById, invalidateFeedCache,
 } from './feedRepository'
-import { readCachedFeed, writeCachedFeed } from './feedSnapshotCache'
+import {
+  clearAllGoodFeeds, lastGoodFeed, readCachedFeed, rememberGoodFeed, writeCachedFeed,
+} from './feedSnapshotCache'
+import { PEER_ONLINE_EVENT } from '../../utils/p2pSwarm'
+import { MEDIA_RETRY_EVENT } from '../../hooks/useObjectImage'
+import { listCachedPictures } from '../../services/imageCache'
+import { contentHashFromRef } from '../../utils/contentAddressedMedia'
 
 /**
  * Feed controller: the stateful half. Owns the request sequence (so a slow
@@ -31,6 +37,12 @@ export interface FeedControllerInput {
   myProfile: { displayName: string }
   /** Locally-held objects (gallery/swarm store). */
   items: readonly OrbitObject[]
+  /**
+   * True once the caller's async gallery/store read has settled. Before that
+   * `items` is knowingly incomplete, so the availability gate must stay off —
+   * otherwise a node with real posts paints an empty timeline on first render.
+   */
+  itemsHydrated?: boolean
   deletedPostIds: ReadonlySet<string>
   archivedPostIds: ReadonlySet<string>
   feedSort: string
@@ -73,9 +85,13 @@ const PAGE_SIZE = 50
 const MORE_PAGE_SIZE = 20
 
 export function useFeedController(input: FeedControllerInput): FeedController {
-  const { identity, users, profilePics, myProfile, items, deletedPostIds, archivedPostIds, feedSort, normalizePost } = input
+  const { identity, users, profilePics, myProfile, items, itemsHydrated, deletedPostIds, archivedPostIds, feedSort, normalizePost } = input
+  const identityId = identity?.orbitId ?? null
 
-  const [serverPosts, setServerPosts] = useState<FeedPost[]>([])
+  // The last-known-good timeline is on screen on the FIRST render — before
+  // the hydration effect and before the background read settles. A refresh
+  // only ever replaces it; a failed one leaves it untouched.
+  const [serverPosts, setServerPosts] = useState<FeedPost[]>(() => lastGoodFeed(identityId) ?? [])
   const [status, setStatus] = useState<FeedStatus>('idle')
   const [hasMore, setHasMore] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -124,13 +140,11 @@ export function useFeedController(input: FeedControllerInput): FeedController {
    * honest: the UI can say "showing what you had" instead of implying the node
    * answered. Cleared the moment a live snapshot lands.
    */
-  const [restoredFromCache, setRestoredFromCache] = useState(false)
+  const [restoredFromCache, setRestoredFromCache] = useState(() => Boolean(lastGoodFeed(identityId)))
 
-  // Hydrate from the durable snapshot BEFORE the first read, so a node that is
-  // still booting (or a machine that is offline) shows the timeline this device
-  // already holds instead of "Loading…". This is a STALE read by definition:
-  // the live snapshot below replaces it as soon as it lands.
-  const identityId = identity?.orbitId ?? null
+  // The session cache above paints on first render; this effect also covers a
+  // cold launch where only the durable snapshot exists. Both are STALE reads:
+  // the live snapshot below replaces them as soon as it lands.
   useEffect(() => {
     if (!identityId) {
       setServerPosts([])
@@ -142,7 +156,8 @@ export function useFeedController(input: FeedControllerInput): FeedController {
       setServerPosts((prev) => (prev.length > 0 ? prev : cached.posts))
       setRestoredFromCache(true)
     } else {
-      setRestoredFromCache(false)
+      // A session-only good list still counts as stale, not as a live answer.
+      setRestoredFromCache(Boolean(lastGoodFeed(identityId)))
     }
   }, [identityId])
 
@@ -158,6 +173,7 @@ export function useFeedController(input: FeedControllerInput): FeedController {
   // identity to read.
   useEffect(() => {
     if (identityId) return
+    clearAllGoodFeeds()
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith('gmatch.feed.snapshot.v1:')) localStorage.removeItem(key)
     }
@@ -173,6 +189,69 @@ export function useFeedController(input: FeedControllerInput): FeedController {
 
   const peerFeedPosts = usePeerFeedPosts(identity?.orbitId)
 
+  /**
+   * Local-bytes index. `items` is this device's durable gallery / swarm store
+   * snapshot; the encrypted disk-cache index and the vault refs are added from
+   * one bounded async pass. A row whose object id or content hash is here can
+   * paint; a node-served `/api/objects` row is allowed by the projection even
+   * without a local key (the node streams it, ObjectImage hides a miss). A peer
+   * coming online or a resumed local read re-evaluates the same set; App
+   * refreshes `items` and the cache on those signals.
+   */
+  const [localMediaEpoch, setLocalMediaEpoch] = useState(0)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const retry = () => setLocalMediaEpoch((n) => n + 1)
+    window.addEventListener(PEER_ONLINE_EVENT, retry)
+    window.addEventListener(MEDIA_RETRY_EVENT, retry)
+    return () => {
+      window.removeEventListener(PEER_ONLINE_EVENT, retry)
+      window.removeEventListener(MEDIA_RETRY_EVENT, retry)
+    }
+  }, [])
+  const [extraLocalKeys, setExtraLocalKeys] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    let live = true
+    const addKey = (keys: Set<string>, value?: string | null) => {
+      if (!value) return
+      keys.add(value)
+      const hash = contentHashFromRef(value)
+      if (hash) keys.add(hash)
+    }
+    void (async () => {
+      const keys = new Set<string>()
+      try {
+        const refs = await window.gmatch?.vaultList?.()
+        if (!live) return
+        for (const row of refs ?? []) {
+          addKey(keys, row?.ref)
+          if (row?.ref) addKey(keys, `vault://f/${row.ref}`)
+        }
+      } catch { /* no vault bridge: best effort */ }
+      try {
+        const cached = await listCachedPictures()
+        if (!live) return
+        for (const pic of cached) {
+          addKey(keys, pic.url)
+          addKey(keys, pic.local)
+        }
+      } catch { /* no cache bridge: best effort */ }
+      if (live) setExtraLocalKeys(keys)
+    })()
+    return () => { live = false }
+  }, [localMediaEpoch])
+  const availableMedia = useMemo(() => {
+    const keys = new Set<string>(extraLocalKeys)
+    for (const obj of items) {
+      if (obj.id) keys.add(obj.id)
+      const hash = (obj as OrbitObject & { content_hash?: string | null }).content_hash
+      if (hash) keys.add(hash)
+    }
+    void localMediaEpoch
+    return keys
+  }, [items, localMediaEpoch, extraLocalKeys])
+
   const localPending = useMemo(
     () => localFeedPosts(identity, myProfile.displayName),
     // outboxTick is the invalidation signal for the durable store
@@ -184,10 +263,11 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     serverPosts, repostedPosts, myProfilePosts,
     deletedPostIds, archivedPostIds, users, profilePics,
     identity, myProfile, normalizePost: normalizePostRef.current,
+    availableMedia, itemsHydrated,
   }), [
     items, optimisticPosts, localPending, pinnedPosts, peerFeedPosts, serverPosts,
     repostedPosts, myProfilePosts, deletedPostIds, archivedPostIds, users,
-    profilePics, identity, myProfile,
+    profilePics, identity, myProfile, availableMedia, itemsHydrated,
   ])
 
   useEffect(() => { postsRef.current = posts }, [posts])
@@ -225,6 +305,7 @@ export function useFeedController(input: FeedControllerInput): FeedController {
           return serverPostsRef.current
         }
         setServerPosts((prev) => (feedTimelineUnchanged(prev, snap.posts) ? prev : snap.posts))
+        rememberGoodFeed(identityId, snap.posts)
         setRestoredFromCache(false)
         statusRef.current = 'ready'
         setStatus('ready')

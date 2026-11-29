@@ -24,9 +24,20 @@ describe('Brand', () => {
     expect(hero.querySelector('img')?.className).toContain('w-(--logo-mark-size-hero)');
   });
 
+  it('tints the shipped dark mark for dark chrome, restoring it in the light theme', () => {
+    const { container } = render(<Brand />);
+    const mark = container.querySelector('img');
+    expect(mark?.className).toContain('object-contain');
+    expect(mark?.className).toContain('invert');
+    expect(mark?.className).toContain('[html.theme-light_&]:invert-0');
+  });
+
   it('announces the mark alone by the brand name, never a bare image', () => {
-    render(<Brand markOnly />);
+    const { container } = render(<Brand markOnly />);
     expect(screen.getByRole('img', { name: 'gMatch' })).toBeInTheDocument();
     expect(screen.queryByText('gMatch')).toBeNull();
+    // No wordmark: no gap or 5rem floor to push the mark off a compact tile.
+    expect(container.firstElementChild?.className).not.toContain('gap-(--logo-gap)');
+    expect(container.firstElementChild?.className).not.toContain('min-w-(--logo-min-width)');
   });
 });

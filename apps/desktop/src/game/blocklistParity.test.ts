@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { createRequire } from 'node:module'
-import { hitsAtTokenStart, normalizeTagText } from '@orbit/shared'
+import { DEFAULT_BLOCKLIST, hitsAtTokenStart, normalizeTagText, tagHitsAnyTerm } from '@orbit/shared'
+import { __resetUserExcludes, anyTagBlocked, setUserExcludes } from './tagFilter'
 
 /**
  * The blocklist rule is implemented twice on purpose: the canonical rule
@@ -89,5 +90,34 @@ describe('the rule itself (must-block / must-allow)', () => {
     for (const tag of MUST_ALLOW) {
       expect(blocked(tag), tag).toBe(false)
     }
+  })
+})
+
+/**
+ * The renderer's feed/cache gate is not allowed to grow its own matcher: it
+ * must fold the hard list AND the player's excludes through the same canonical
+ * rule the main process mirrors. A drift here is a child-safety hole.
+ */
+describe('the renderer gate is the canonical rule', () => {
+  afterEach(() => __resetUserExcludes())
+
+  it('matches the canonical verdict for the hard blocklist', () => {
+    for (const tag of TAGS) {
+      const canonical = tagHitsAnyTerm(tag, DEFAULT_BLOCKLIST)
+      expect(anyTagBlocked([tag]), tag).toBe(canonical)
+      // The CJS mirror must agree with the renderer on that same tag.
+      const cjsHit = DEFAULT_BLOCKLIST.some((term) =>
+        cjs.hitsAtTokenStart(cjs.normalizeTagText(tag), cjs.normalizeTagText(term)),
+      )
+      expect(cjsHit, tag).toBe(canonical)
+    }
+  })
+
+  it('treats a user exclude exactly like a hard term', () => {
+    setUserExcludes(['feet'])
+    expect(anyTagBlocked(['wet', 'bare_feet'])).toBe(true)
+    expect(anyTagBlocked(['wet', 'foot_fetish'])).toBe(false)
+    setUserExcludes(['feet', 'loli'])
+    expect(anyTagBlocked(['gangbang', 'lolicon'])).toBe(true)
   })
 })

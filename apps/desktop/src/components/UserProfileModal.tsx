@@ -638,11 +638,8 @@ export function UserProfileModal({
                 {activePostId ? (
                   expandedNode
                 ) : (
-                  <div className="h-full min-h-[12rem] flex flex-col items-center justify-center text-center gap-2 text-retro-muted select-none">
-                    <Grid className="w-5 h-5" />
-                    <p className={TYPE.body}>
-                      {userPosts.length > 0 ? 'Select a post to open it here.' : 'No posts yet.'}
-                    </p>
+                  <div className="h-full min-h-[12rem] flex items-center justify-center text-retro-muted select-none">
+                    <Grid className="w-5 h-5" aria-hidden="true" />
                   </div>
                 )}
               </div>

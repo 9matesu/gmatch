@@ -51,4 +51,22 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true })
 }
 
+// Tags persisted with the bytes survive list(), and mirrors of identical bytes
+// UNION their tags: a ban on one mirror's tag must still hide the picture
+// when another mirror won the newest-sighting dedupe.
+const cacheTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gmatch-imgcache-'))
+cache.init(cacheTmp, 'test-agent', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+cache._test.putBytes('tag-key-a', Buffer.from('same-bytes'))
+cache._test.putBytes('tag-key-b', Buffer.from('same-bytes'))
+cache._test.setMeta('https://x/mirror-a.jpg', { key: 'tag-key-a', hash: 'abc123', tags: ['lolicon'], ts: 100 })
+cache._test.setMeta('https://x/mirror-b.jpg', { key: 'tag-key-b', hash: 'abc123', tags: ['blonde'], ts: 200 })
+const deduped = cache.list().find((row) => row.hash === 'abc123')
+assert.ok(deduped, 'tagged row is listed')
+assert.deepStrictEqual(
+  [...deduped.tags].sort(), ['blonde', 'lolicon'],
+  'mirrors of the same bytes union their tags so a ban hides every sighting',
+)
+
+fs.rmSync(cacheTmp, { recursive: true, force: true })
+
 console.log('imageCache feed-memo tests OK')

@@ -59,17 +59,6 @@
   75% { transform: translateX(-1px); }
 }
 
-/* Per-hit spike layered over DamageTint. Same a/b alternation trick so the
-   flash restarts per hit without a remount. */
-@keyframes gg-hit-flash-a {
-  0% { opacity: 0.55; }
-  100% { opacity: 0; }
-}
-@keyframes gg-hit-flash-b {
-  0% { opacity: 0.55; }
-  100% { opacity: 0; }
-}
-
 /* Low HP blink — game semantics */
 @keyframes gg-hp-low {
   0%,

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import ShopPanel, { TagsMini, TagsTab } from './ShopPanel'
+import ShopPanel, { TagsAdd, TagsMini, TagsTab } from './ShopPanel'
 import { useGame } from '../game/store'
 
 vi.mock('../services/booru', () => ({
@@ -86,8 +86,8 @@ describe('ShopPanel category separation tags (REAL / HENTAI)', () => {
   })
 })
 
-describe('TagsMini is the sidebar\'s one-line tag owner', () => {
-  it('shows only the pool selector, active count and Add — no market or custom field', () => {
+describe('TagsMini is the FEED section\'s one rating-filter owner', () => {
+  it('shows only the pool selector and active count — no Add, market or custom field', () => {
     useGame.setState({
       allowReal: true,
       allowHentai: true,
@@ -96,25 +96,34 @@ describe('TagsMini is the sidebar\'s one-line tag owner', () => {
         { name: 'cyberpunk', level: 0, base: 10, income: 1, weight: 1 },
       ],
     })
-    const { container } = render(<TagsMini onAdd={vi.fn()} />)
+    const { container } = render(<TagsMini />)
 
     expect(screen.getByRole('button', { name: /^REAL$/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^HENTAI$/ })).toBeInTheDocument()
     expect(screen.getByTestId('active-tags-count')).toHaveTextContent('Active Tags (1)')
-    expect(screen.getByRole('button', { name: /Add Tag/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add Tag/i })).toBeNull()
     expect(screen.queryByTestId('tag-market-discoveries')).toBeNull()
     expect(screen.queryByLabelText('Search a custom tag')).toBeNull()
-    expect(container.querySelectorAll('button')).toHaveLength(3)
+    expect(container.querySelectorAll('button')).toHaveLength(2)
   })
 
-  it('toggles the pools in place and delegates Add to the modal opener', async () => {
-    const onAdd = vi.fn()
+  it('toggles the pools in place', async () => {
     useGame.setState({ allowReal: true, allowHentai: true, tags: [] })
-    render(<TagsMini onAdd={onAdd} />)
+    render(<TagsMini />)
 
     await userEvent.click(screen.getByRole('button', { name: /^REAL$/ }))
     expect(useGame.getState().allowReal).toBe(false)
-    await userEvent.click(screen.getByRole('button', { name: /Add Tag/i }))
+  })
+})
+
+describe('TagsAdd is the FEED section\'s one Add Tag control', () => {
+  it('delegates Add to the modal opener', async () => {
+    const onAdd = vi.fn()
+    render(<TagsAdd onAdd={onAdd} />)
+
+    const button = screen.getByRole('button', { name: /Add Tag/i })
+    expect(button.className).toContain('min-h-9')
+    await userEvent.click(button)
     expect(onAdd).toHaveBeenCalledTimes(1)
   })
 })

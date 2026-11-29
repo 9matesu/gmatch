@@ -4,7 +4,7 @@ import { render, fireEvent, waitFor } from '@testing-library/react';
 import { generateIdentity } from '@orbit/crypto';
 import { Avatar } from './Avatar';
 import { broadcastPresence, fetchPresenceRosterFrom } from '../services/courierPresence';
-import { registerLocalObject, sha256HexBlob } from '../utils/p2pSwarm';
+import { registerLocalObject, sha256HexBlob, PEER_ONLINE_EVENT } from '../utils/p2pSwarm';
 
 vi.mock('../services/imageCache', () => ({
   resolveImage: vi.fn(async (url: string) =>
@@ -24,6 +24,7 @@ vi.mock('../hooks/useIdentity', () => ({
   })),
 }));
 vi.mock('../hooks/useObjectImage', () => ({
+  MEDIA_RETRY_EVENT: 'gmatch-media-retry',
   useObjectImage: vi.fn(() => ({
     url: null, failed: false, isVideo: false, isLink: false, linkUrl: null, awaitingSeeder: false,
   })),
@@ -178,5 +179,36 @@ describe('Avatar offline cache and fallback', () => {
     expect(useObjectImage).toHaveBeenCalledWith(hash, expect.anything(), { contentHash: hash });
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('svg')).toBeTruthy();
+  });
+
+  it('retries a hashed avatar when a peer comes online', async () => {
+    const { useObjectImage } = await import('../hooks/useObjectImage');
+    const hash = 'd'.repeat(64);
+    vi.mocked(useObjectImage).mockReturnValue({
+      url: null, failed: true, isVideo: false,
+      isLink: false, linkUrl: null, awaitingSeeder: false,
+    });
+    const { container } = render(<Avatar id="peer-retry" imageUrl={`urn:sha256:${hash}`} />);
+    expect(container.querySelector('svg')).toBeTruthy();
+
+    // The ladder re-resolves on PEER_ONLINE; Avatar must reflect the new bytes
+    // instead of leaving the geometric fallback up for the whole session.
+    vi.mocked(useObjectImage).mockReturnValue({
+      url: 'blob:late-peer-avatar', failed: false, isVideo: false,
+      isLink: false, linkUrl: null, awaitingSeeder: false,
+    });
+    fireEvent(window, new Event(PEER_ONLINE_EVENT));
+    await waitFor(() => {
+      expect(container.querySelector('img')).toHaveAttribute('src', 'blob:late-peer-avatar');
+    });
+  });
+
+  it('retries a direct avatar that failed once a peer arrives', async () => {
+    const { container } = render(<Avatar id="peer-direct" imageUrl="https://cdn.example.com/peer.jpg" />);
+    fireEvent.error(container.querySelector('img')!);
+    await waitFor(() => expect(container.querySelector('svg')).toBeTruthy());
+
+    fireEvent(window, new Event(PEER_ONLINE_EVENT));
+    await waitFor(() => expect(container.querySelector('img')).toBeTruthy());
   });
 });

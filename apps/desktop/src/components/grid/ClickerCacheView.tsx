@@ -7,6 +7,7 @@ import {
   onCacheUpdated,
 } from '../../services/imageCache'
 import { useGame } from '../../game/store'
+import { anyTagBlocked } from '../../game/tagFilter'
 import { thumbUrl } from '../../utils/thumb'
 import type { CachedPicture } from '../../types/gmatch-bridge'
 
@@ -50,6 +51,14 @@ export function ClickerCacheView({
   // behaviour. The viewer shows a bounded window and grows it on demand.
   const [windowSize, setWindowSize] = useState(CACHE_WINDOW)
   const addGalleryImage = useGame((s) => s.addGalleryImage)
+  // A cached row has bytes + a url, not tags. The tags live on the posts the
+  // game already holds; resolve them here and apply the SAME canonical gate as
+  // the feed so a banned/excluded picture is never shown again.
+  const past = useGame((s) => s.past)
+  const gallery = useGame((s) => s.gallery)
+  const queue = useGame((s) => s.queue)
+  const grid = useGame((s) => s.grid)
+  const current = useGame((s) => s.current)
   const available = isCacheAvailable()
 
   const load = useCallback(async () => {
@@ -79,7 +88,23 @@ export function ClickerCacheView({
     await load()
   }
 
-  const total = items.reduce((n, p) => n + (p.bytes || 0), 0)
+  const tagsByUrl = new Map<string, string[]>()
+  const remember = (url: string | undefined, tags: readonly string[] | undefined) => {
+    if (url && tags && !tagsByUrl.has(url)) tagsByUrl.set(url, [...tags])
+  }
+  remember(current?.url, current?.tags)
+  for (const p of [...past, ...queue]) remember(p.url, p.tags)
+  for (const c of grid) remember(c.post.url, c.post.tags)
+  for (const g of gallery) remember(g.url, g.tags)
+  // A cached row carries its own tags across restarts; fall back to a foe the
+  // session still holds. A row with NO known tags is hidden: after a ban (or a
+  // restart) the viewer must never re-serve a picture whose tags it cannot
+  // prove are safe.
+  const visible = items.filter((p) => {
+    const tags = tagsByUrl.get(p.url) ?? p.tags
+    return !!tags && tags.length > 0 && !anyTagBlocked(tags)
+  })
+  const total = visible.reduce((n, p) => n + (p.bytes || 0), 0)
 
   const save = (p: CachedPicture) => {
     if (addGalleryImage(p.url)) {
@@ -95,7 +120,7 @@ export function ClickerCacheView({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-retro-fg">
           <HardDrive className="h-4 w-4" />
-          Temporary picture cache ({items.length})
+          Temporary picture cache ({visible.length})
           {total > 0 && <span className="font-normal text-retro-muted">· {fmtBytes(total)}</span>}
         </div>
         {available && (
@@ -124,11 +149,11 @@ export function ClickerCacheView({
         <p className="text-xs text-retro-muted">Cache unavailable in browser dev</p>
       ) : loading ? (
         <p className="text-xs text-retro-muted">Reading cache…</p>
-      ) : items.length === 0 ? (
+      ) : visible.length === 0 ? (
         <p className="text-xs text-retro-muted">No cached pictures on this device</p>
       ) : (
         <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-          {items.slice(0, windowSize).map((p) => (
+          {visible.slice(0, windowSize).map((p) => (
             <button
               key={p.url}
               type="button"
@@ -174,14 +199,14 @@ export function ClickerCacheView({
           ))}
         </div>
       )}
-      {available && items.length > windowSize && (
+      {available && visible.length > windowSize && (
         <button
           type="button"
           data-testid="cache-show-more"
           onClick={() => setWindowSize((n) => n + CACHE_WINDOW)}
           className="min-h-11 w-full cursor-pointer rounded-md border border-edge bg-surface-raised py-1.5 text-2xs font-semibold text-retro-fg transition hover:border-edge-strong"
         >
-          Show more ({items.length - windowSize} left)
+          Show more ({visible.length - windowSize} left)
         </button>
       )}
     </div>

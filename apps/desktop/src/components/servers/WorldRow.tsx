@@ -13,8 +13,9 @@ import { Loader2, Lock, MoreVertical, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { serverKey, type DirectoryServer } from './directoryMerge'
 import { worldGlyph, worldTileStyle } from './worldIdentity'
+import { Brand } from '../../ui/Brand'
 import {
-  classes, CHROME, COLOR, GAP, ICON, LOGO, MONO, MOTION, PADDING_X, PADDING_Y,
+  classes, CHROME, COLOR, GAP, ICON, MONO, MOTION, PADDING_X, PADDING_Y,
   PRESENCE, RADIUS, SHADOW, STATUS, TRACKING, TRANSITION,
   TYPE, WEIGHT,
 } from '../../ui/tokens'
@@ -124,20 +125,24 @@ export function WorldRow({
     <>
       <span className={classes('flex min-w-0 items-center', GAP[2.5], BROWSER_COLUMNS.server)}>
         {/* Deterministic glyph so two worlds are recognisable at a glance. The
-            official own node shows the shipped game logo instead. It is chrome,
-            never a reachability claim — status is the dot below. */}
+            official own node uses the ONE shared Brand lockup instead — no
+            second tile, crop or glyph. Chrome only; status is the dot below. */}
         <span className="relative shrink-0" aria-hidden>
-          <span
-            className={classes(
-              'flex size-9 items-center justify-center overflow-hidden border',
-              RADIUS.control, TYPE.sub, WEIGHT.bold, COLOR.fgSoft, SHADOW.inset,
-            )}
-            style={state.official ? undefined : worldTileStyle(key)}
-          >
-            {state.official
-              ? <img src={LOGO.markSrc} alt="" className="size-full object-cover" />
-              : worldGlyph(server.name)}
-          </span>
+          {state.official ? (
+            <span className="flex size-9 items-center justify-center">
+              <Brand markOnly />
+            </span>
+          ) : (
+            <span
+              className={classes(
+                'flex size-9 items-center justify-center border',
+                RADIUS.control, TYPE.sub, WEIGHT.bold, COLOR.fgSoft, SHADOW.inset,
+              )}
+              style={worldTileStyle(key)}
+            >
+              {worldGlyph(server.name)}
+            </span>
+          )}
           <span
             className={classes(
               'absolute -bottom-0.5 -right-0.5 size-2.5 ring-2 ring-retro-bg',

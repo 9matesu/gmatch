@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useFeedController, type FeedControllerInput } from './useFeedController'
 import type { FeedPost } from '../../components/feed/GMatchFeed'
-import { writeCachedFeed } from './feedSnapshotCache'
+import { clearAllGoodFeeds, rememberGoodFeed, writeCachedFeed } from './feedSnapshotCache'
 import { invalidateCache, orbitFetch } from '../../utils/api'
 
 // The controller owns the network; stub it so a first read can be made to
@@ -150,6 +150,40 @@ describe('useFeedController projection stability', () => {
       expect(result.current.posts.map((p) => p.id)).toEqual(['live-1'])
     })
     expect(result.current.restoredFromCache).toBe(false)
+  })
+
+  it('paints a session-only last-known-good list before a fresh read settles', async () => {
+    // No durable snapshot was written yet, but this session already read a
+    // timeline: a remount must not blank it behind a background refresh.
+    clearAllGoodFeeds()
+    rememberGoodFeed('session-paint', [post('session-live')])
+    let release: (res: Response) => void = () => {}
+    vi.mocked(orbitFetch).mockImplementation(() => new Promise<Response>((r) => { release = r }))
+    const input = {
+      identity: { orbitId: 'session-paint' } as never,
+      users: USERS,
+      profilePics: PROFILE_PICS,
+      myProfile: MY_PROFILE,
+      items: ITEMS,
+      deletedPostIds: DELETED,
+      archivedPostIds: ARCHIVED,
+      feedSort: 'latest',
+      normalizePost: normalizeFeedPost,
+    }
+    const first = renderHook(() => useFeedController(input))
+    expect(first.result.current.posts.map((p) => p.id)).toEqual(['session-live'])
+    expect(first.result.current.restoredFromCache).toBe(true)
+    await act(async () => {
+      release({ ok: true, status: 200, json: async () => ({ posts: [post('fresh')] }) } as Response)
+    })
+    await waitFor(() => expect(first.result.current.posts.map((p) => p.id)).toEqual(['fresh']))
+    expect(first.result.current.restoredFromCache).toBe(false)
+    first.unmount()
+
+    // Remount before any durable write: still instant, still honest.
+    const second = renderHook(() => useFeedController(input))
+    expect(second.result.current.posts.map((p) => p.id)).toEqual(['fresh'])
+    second.unmount()
   })
 
   it('retries a failed first read until the node answers, with no navigation', async () => {

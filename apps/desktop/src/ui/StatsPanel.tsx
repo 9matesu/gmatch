@@ -1,19 +1,36 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGame } from '../game/store'
-import { CRIT_MULT, clickPower } from '../game/economy'
+import { CRIT_MULT, HEAT_WINDOW_MS, clickPower, heatMultiplier } from '../game/economy'
 import { clearImageCache, imageCacheStats, onCacheUpdated, type ImageCacheStats } from '../services/imageCache'
 import { formatNum } from './format'
-import { MONO, PLATE } from './styles'
+import { COLOR, MONO, PLATE, TRACKING, TYPE, WEIGHT, classes } from './styles'
+import { useReducedMotion } from './useReducedMotion'
 import { Skeleton } from '../components/Skeleton'
+import { useNow } from '../hooks/useNow'
 import {
+  Cards,
+  Coin,
   Coins,
-  Lightning,
   CursorClick,
-  Sparkle,
+  Diamond,
+  Gauge,
   Images,
+  Lightning,
+  Sparkle,
   Trash,
 } from '@phosphor-icons/react'
 import { playPress } from '../utils/sounds'
+import ShardRedeemDialog from '../components/shards/ShardRedeemDialog'
+
+/** Existing globals.css colour tokens, one per STATS readout. Applied ONLY to
+ *  that cell's icon and value — no other surface takes an accent. */
+const STAT_ACCENT = {
+  gold: 'text-rarity-gold',
+  violet: 'text-chrome-lav',
+  orange: 'text-rarity-copper',
+  cyan: 'text-info-fg',
+  pink: 'text-chrome-pink',
+} as const
 
 function formatCacheMb(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.ceil(bytes / 1024))} KB`
@@ -130,5 +147,154 @@ export default function StatsPanel() {
         )}
       </div>
     </aside>
+  )
+}
+
+/* ── Clicker sidebar STATS — the ONE owner of the stage's former readout chips ── */
+
+/** Full count with comma groups, independent of the machine locale. `formatNum`
+ *  compacts (8.3k); the sidebar shows the real number (8,338). */
+function fullNumber(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '0'
+  return String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+/** A ~300ms ease-out tween toward the target. A new target starts from the
+ *  value currently on screen, so a burst of clicks never snaps or overshoots. */
+function useTweened(target: number, reduce: boolean): number {
+  const [shown, setShown] = useState(target)
+  const current = useRef(target)
+  useEffect(() => {
+    if (reduce || typeof requestAnimationFrame !== 'function') {
+      current.current = target
+      setShown(target)
+      return
+    }
+    const from = current.current
+    if (from === target) return
+    const started = performance.now()
+    let frame = 0
+    const step = (now: number) => {
+      const p = Math.min(1, (now - started) / 300)
+      const eased = 1 - (1 - p) ** 3
+      const next = p >= 1 ? target : from + (target - from) * eased
+      current.current = next
+      setShown(next)
+      if (p < 1) frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [target, reduce])
+  return shown
+}
+
+/** The accent pop alternates between two identical keyframes so each change
+ *  restarts it IN PLACE — no remount, and the tween keeps its own text node. */
+function TweenValue({ value, format, testId, accent, active }: {
+  value: number
+  format: (n: number) => string
+  testId: string
+  accent?: string
+  active?: boolean
+}) {
+  const reduce = useReducedMotion()
+  const shown = useTweened(value, reduce)
+  const first = useRef(true)
+  const [pulse, setPulse] = useState(0)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    setPulse((p) => p + 1)
+  }, [value])
+  return (
+    <span
+      data-testid={testId}
+      className={classes(
+        MONO, TYPE.base, WEIGHT.bold, accent ?? (active ? 'text-warning-fg' : COLOR.fg),
+        !reduce && pulse > 0 && (pulse % 2 ? 'stat-pop-a' : 'stat-pop-b'),
+      )}
+    >
+      {format(shown)}
+    </span>
+  )
+}
+
+function StatCell({ testId, icon, label, value, format, title, accent, active, wide, onClick }: {
+  testId: string
+  icon: ReactNode
+  label: string
+  value: number
+  format: (n: number) => string
+  title: string
+  accent?: string
+  active?: boolean
+  wide?: boolean
+  /** Turns the read-only cell into a real button (the shards cash-out entry). */
+  onClick?: () => void
+}) {
+  const cellClass = classes(
+    'flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5',
+    COLOR.edgeStrong, COLOR.canvasSurface, wide && 'col-span-2',
+    onClick && 'w-full cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-retro-accent',
+  )
+  const iconClass = classes(
+    'flex size-7 shrink-0 items-center justify-center rounded-md',
+    COLOR.surfaceRaised, accent ?? (active ? 'text-warning-fg' : COLOR.accent),
+  )
+  const body = (
+    <>
+      <span aria-hidden="true" className={iconClass}>{icon}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <TweenValue value={value} format={format} testId={testId} accent={accent} active={active} />
+        <span className={classes(MONO, TYPE.caption, COLOR.muted, TRACKING.wide, 'uppercase')}>{label}</span>
+      </span>
+    </>
+  )
+  if (!onClick) return <div title={title} aria-label={title} className={cellClass}>{body}</div>
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={`${title} — open redemption dialog`}
+      onClick={onClick}
+      className={cellClass}
+    >
+      {body}
+    </button>
+  )
+}
+
+/** Sidebar STATS: full numbers, big Phosphor icons, one owner per readout.
+ *  `tickets` is the shell's session mint queue — a fact, not an invented stat. */
+export function ClickerStats({ tickets }: { tickets: number }) {
+  const points = useGame((s) => s.points)
+  const shards = useGame((s) => s.shards)
+  const heatStreak = useGame((s) => s.heatStreak)
+  const lastClickAt = useGame((s) => s.lastClickAt)
+  const achievements = useGame((s) => s.achievements)
+  const tags = useGame((s) => s.tags)
+  const gallery = useGame((s) => s.gallery)
+  const caps = useGame((s) => s.caps)
+  // A ticking clock (not Date.now() at render) so the hot highlight expires
+  // with the 2s window even when no tween is re-rendering the cell.
+  const now = useNow(500)
+  const [redeemOpen, setRedeemOpen] = useState(false)
+  const heat = heatMultiplier(heatStreak)
+  const global = clickPower(
+    { shards, achievementsEarned: achievements.length, tags, gallery, caps },
+    now,
+  )
+
+  return (
+    <section data-testid="sidebar-stats" aria-label="Clicker stats" className="flex flex-col gap-2 border-b border-edge pb-2">
+      <h3 className={classes(MONO, TYPE.caption, WEIGHT.semibold, COLOR.muted, TRACKING.wide, 'uppercase')}>STATS</h3>
+      <div data-testid="sidebar-footer" className="grid grid-cols-2 gap-2">
+        <StatCell testId="hud-pts" icon={<Coin size={18} weight="bold" />} label="Points" value={points} format={fullNumber} accent={STAT_ACCENT.gold} title="Idle points — earned by clicking" />
+        <StatCell testId="hud-shards" icon={<Diamond size={18} weight="bold" />} label="Shards" value={shards} format={fullNumber} accent={STAT_ACCENT.violet} onClick={() => setRedeemOpen(true)} title="Corruption shards — each adds 10% click power" />
+        <StatCell testId="hud-combo" icon={<Lightning size={18} weight="bold" />} label="Combo" value={heat} format={(n) => `x${n.toFixed(2)}`} accent={STAT_ACCENT.orange} active={heat > 1 && now - lastClickAt <= HEAT_WINDOW_MS} title={`Heat combo: ${heatStreak} rapid clicks`} />
+        <StatCell testId="hud-mult" icon={<Gauge size={18} weight="bold" />} label="Multiplier" value={global} format={(n) => `x${n.toFixed(2)}`} accent={STAT_ACCENT.cyan} title="Global click multiplier — shards, caps and trophies" />
+        <StatCell testId="hud-tickets" icon={<Cards size={18} weight="bold" />} label="Cards" value={tickets} format={fullNumber} accent={STAT_ACCENT.pink} title={`${tickets} card ticket${tickets === 1 ? '' : 's'} waiting`} wide />
+      </div>
+      {redeemOpen && <ShardRedeemDialog onClose={() => setRedeemOpen(false)} />}
+    </section>
   )
 }

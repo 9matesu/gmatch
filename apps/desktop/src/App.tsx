@@ -1536,6 +1536,7 @@ export default function Home() {
     profilePics,
     myProfile,
     items,
+    itemsHydrated: !itemsLoading,
     deletedPostIds,
     archivedPostIds,
     feedSort,

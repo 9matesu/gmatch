@@ -118,12 +118,16 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
 
 1. An image fills the clicker stage (fetched from a booru by owned tags); it is
    shown whole with `object-contain` and the foe's HP is a colored hairline over
-   the picture. A foe starts at 3 HP and HP grows x1.15 per lifetime KO
-   (`game/battle.ts`).
+   the picture. Foe HP is **12 + 2 × Pornification tier** (`foeMaxHp(tier)` in
+   `game/battle.ts`): progressive by tier, so a capture always takes many
+   clicks while the early game stays snappy. The every-25th-click CRIT remains
+   the jackpot.
 2. Click it → +clickPower pts, splat animation, +XP. Every 25th click is a
    **CRIT** ("cumshot flash") worth x3 (`game/economy.ts`). KOs have a disclosed
    20% chance to drop a random card; cards are redeemed in a one-shot 5s QTE
-   (Accept / Edit / Decline), never in a persistent rack.
+   that opens as a CENTERED MODAL showing the actual card in the same style as
+   the Cards tab (regular / holographic / 3D), with Accept / Edit / Decline and
+   the disclosed drop rate — never in the right sidebar or a persistent rack.
 3. Spend pts in the Tag Market / Image Shop / GoonCap Vending Machine.
 4. Owned tags bias which images appear, and decide what the market offers.
 5. Reach Pornification tier thresholds → new titles, UI accents, unlocks.
@@ -154,7 +158,12 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
   idempotent per redemption key, credited only by the authoritative ledger (the
   client never credits itself). Shards are client-local, so the node cannot
   verify their provenance — the rate and the cap are the only guard, and that
-  limitation is intentional and accepted.
+   limitation is intentional and accepted. The player reaches it by clicking the
+   shards cell in the sidebar STATS block: one dialog states the balance, the
+   exact rate, the 6h/24h caps and the next eligible time, then calls
+   `services/shardRedeem.ts`. Success updates the local shard balance from the
+   ledger's response and toasts the real amount; failure changes nothing locally.
+   No client-side g$ credit exists.
 
 ## 3. Tags (the "appliances" market)
 
@@ -268,7 +277,31 @@ text overlays kept for caption hunts, §6).
   byte total). A tile renders from its local `gmcache://` url and clicking it
   saves it to the gallery — the bytes are captured durably through the same
   `persistKeepsake` route a drained foe takes, reading them from the encrypted
-  disk cache instead of the network. Read-only apart from that save.
+  disk cache instead of the network. Read-only apart from that save. Tiles are
+  gated by the same `anyTagBlocked(tags)` check as the feed, so a cached picture
+  whose tags hit the blocklist or the player's excludes is never shown. Tags are
+  persisted WITH the bytes in `index.json` (`cacheImage(url, tags)`), so the ban
+  survives a restart; a cached row whose tags cannot be proven safe is hidden
+  rather than shown by default.
+- **Seamless picture loading (2026-11-29).** The clicker used to mount the
+  provider URL as `<img src>` on first paint and only then ask main for the
+  encrypted cache copy; hosts that reject a bare hotlink fired `onError` before
+  `gmcache://` arrived and dropped a valid foe. A cache-first gate then waited
+  up to 8s, which made even a good connection wait on a picture. Both stages now
+  ask local storage FIRST (one fast IPC) and only probe the remote when no local
+  bytes exist, under one 8s ceiling — a warm local copy always wins over a
+  fast hotlink. Only a total failure yields the honest no-image state. The
+  prefetch window is ~10 ahead, deduped and bounded, and the last-known-good
+  post list is served from a session cache while a background refresh
+  reconciles, so a feed fetch never blanks the timeline.
+  This node's own `/api/objects/<id>` avatars and feed media never wait on a
+  cache lookup: main does not re-fetch them. A descriptor row (`magnet:` /
+  `urn:`) never fires a doomed `/api/objects` request; a real 404 degrades to
+  the reversible hidden state, never a broken image.
+  The Electron fetch lane got the same 15s `AbortController` bound as the node
+  one, so a hung host can no longer leave an IPC promise pending forever. On a
+  KO the next foe is pre-warmed before the swap, so the picture never appears to
+  stall between kills.
 - **The clicker's modals close on Escape (2026-11-25).** The Keepsakes
   Gallery, the Tag Browser and the Picture Cache are hand-rolled shells (a
   wide custom header the kit's `Modal` does not have), so they carry their own
@@ -384,6 +417,38 @@ product path.
   gradient, monospace numbers, floating `+pts` texts, subtle pulse on affordable items.
 - Age-gate overlay on first launch (must tick "I am 18+"). NSFW blur toggle in
   header (blurs images until hover) — default ON.
+- **Clicker feedback & sound (2026-11-29).** The clicker and card QTE carry the
+  game's attention-seeking feedback: damage-proportional white flash, shake,
+  floating numbers, crit burst, KO reveal and card shimmer/3D tilt; one owner
+  per effect, all respecting `prefers-reduced-motion`. Click/crit/KO sounds are
+  synthesized (`utils/sounds.ts`) and default ON; the header speaker and
+  Settings → `soundEffects` are ONE flag, synced both ways. KO audio is owned by
+  the store's KO transition, not a second UI handler.
+- **Search fields (2026-11-29).** `FIELD.shell` / `FIELD.compactShell` are one
+  flex row (`items-center gap-2`) with thin vertical padding: the leading icon
+  and the input share a single line instead of stacking into a tall two-line
+  bar. A shell whose content is stacked (conversation search + results) opts
+  back into `flex-col items-stretch`.
+- **Clicker sidebar hierarchy (2026-11-29).** The right column is 288px and
+  opens with a STATS section: idle points, corruption shards, heat combo,
+  global click multiplier and pending card tickets, each with a larger
+  phosphor icon and a FULL number (`8,338`, never `8.3k`). Values tween over
+  ~300ms with an accent pop, skipped under reduced motion. The stage HUD keeps
+  only the two one-tap cap BUY buttons; it has NO duplicate readout chips.
+  Below STATS sits the restored FEED block: foe tags in one horizontally
+  scrollable row of FULL names with a fading edge, REAL/HENTAI pool toggles,
+  Active Tags count and the one Add Tag control. The six toolbar controls are
+  two labelled clusters (VIEW / RULES), single phosphor set, 44px invisible
+  hit boxes and 36–40px rows. Dry · KOs · Minted are gone. Rarity is a small
+  colored chip on the PICTURE at top-left (also on each grid square), never
+  repeated in the sidebar. A fixed chevron tab at the column's top-right
+  collapses it with an animated width transition and leaves an edge tab to
+  reopen. Unoccupied space below the sections is deliberate breathing room,
+  not a placeholder for invented content; the stage keeps the rest of the window.
+  STATS gives each readout a distinct existing COLOR accent on its icon and
+  value; the clicker stage and sidebar set `user-select: none`, so dragging on
+  the picture never leaves a text-selection cursor (dialogs and inputs still
+  select normally).
 - **Composer & boot (2026-11-28).** The Create Post modal is a wide, spaced
   two-column composer with a 4:5 media stage, a labelled caption field and
   compact Location/Tags inputs; only status, validation and counts are shown as
@@ -632,6 +697,14 @@ product path.
   former side-sheet sibling catcher is gone with the side sheet. Both the feed
   and the profile use the same `ProfileExpandedPost` content, so both
   surfaces now dismiss the same way.
+- **One two-column detail, right side (2026-11-29).** The feed overlay and the
+  profile detail are the SAME `ProfileExpandedPost` with a `columns` flag: full
+  media on the LEFT, author/body/actions/likes/custody/comments on the RIGHT.
+  On the profile the detail column is LAST in source order at every width and
+  `sticky` at `md+`, so it follows the reader instead of sitting on the left;
+  the duplicate left-side `<article>` wrapper is gone. A media row whose bytes
+  are terminally unavailable is taken out of layout but stays mounted so a
+  successful load or a peer coming online promotes it back.
 - **Timeline order: media → author → caption → actions (2026-11-25).** A
   timeline card renders the **media first**, then the author row (avatar, name,
   handle, time), then the written body, then the action row. The old
@@ -830,7 +903,11 @@ same fixtures.
 
 Player excludes (Config tab, 100 max, persisted) extend this
 list at runtime: queries, post tags, and market discovery all respect them,
-using the same token-boundary rule.
+using the same token-boundary rule. Since 2026-11-29 the renderer has ONE gate
+(`anyTagBlocked(tags)` in `game/tagFilter.ts`) folding BOTH the durable blocklist
+and the player's excludes through the canonical `tagHitsAnyTerm` predicate —
+feed posts, market discovery, and the picture-cache viewer all call it, so a
+cached picture can no longer slip past a ban.
 
 `loli, shota, child, kid, infant, baby, toddler, school, student, uniform-ish
 minor terms, ageplay, incest, bestiality, zoo, necro, rape, non-consent, gore,
@@ -1354,6 +1431,13 @@ what it lives in.
 - zustand state → localStorage `gmatch.save.v1`, autosave every 10s + on unload.
 - No offline earnings: the clicker pays on clicks only, so there is nothing to
   collect when the app reopens.
+- **One-time run reset (2026-11-29).** A version-keyed flag
+  (`gmatch.clicker.reset.v1`) zeroes the run on the first load after this build:
+  points, total earned, XP/tier, tags, caps, shards, achievements, click/crit
+  counters, defeats, streak records and prestige history. Keepsakes (gallery +
+  its lifetime count), the 18+ gate, excludes, sources, collections and view
+  preferences survive. The flag is written after the first reset, so later
+  progress is never wiped again.
 
 ## 12. Server topology (per-install node, opt-in client mode)
 
@@ -1664,7 +1748,10 @@ addressed by delivery tokens, finally decrypted by the recipient's X25519 key.
 No node route is involved — `/api/pm` is retired and 404s on every node, so it
 was never a real path. Server-hosted lanes (lobby, queue, group chat, game
 invites) sit behind an explicit capability probe and show the reason when the
-node does not host them.
+node does not host them. **Lobby history is permanent (2026-11-29):** the three
+`GET /api/.../lobby` reads no longer carry a `-12 hours` window; the only bound
+is the 500-row read cap, and `cleanup.ts` never swept `LobbyChat` anyway. The
+chat UI's old "Clears every 12 hours" label is gone.
 
 **Event kinds** — sealed into the mail body, one decoder (`decodeBody`), no
 server change. An older client gets an unopenable body kind and ignores it, so
@@ -1775,6 +1862,15 @@ are exempt — they never touch the node.
 **Last conversation** is restored when chat opens, per identity (`gmatch_last_dm_peer_v1`);
 **search** covers local DMs and rooms only, via a bounded lazy index (5000
 messages / 50 results) that reports `truncated` honestly.
+
+**DM media is bounded and honest (2026-11-29):** attachments, posters, shared
+cards and peer avatars all use the verified byte ladder (content hash first),
+never a raw node path for a descriptor. A failed lookup cannot leave "Waiting
+for poster…" forever or a diamond card-back pretending to be content: each
+surface has an 8s ceiling, then a neutral unavailable state or no row at all,
+and re-arms on `PEER_ONLINE_EVENT` / `MEDIA_RETRY_EVENT`. The lightbox applies
+the same bound. Sealed-body verification and strict card-share parsing are
+unchanged.
 
 **Limitations (documented, not hidden):** sealed group rooms stay **text-only**
 — reply/edit/delete/reactions/typing need a per-room sealed event path that does
@@ -1931,6 +2027,15 @@ idempotency).
 Three things were technically present and practically invisible: the community
 invite, the notification bell, and posts written while the window sat in the
 background. Each is a one-owner fix, not a second system.
+
+- **E2E fixtures do not leak into the timeline (2026-11-29).** A one-time,
+  version-keyed sweep (`apps/api/src/cleanup-e2e-fixtures.ts`, SystemMeta
+  `e2e_fixture_purge_v1`) deletes public posts whose caption EXACTLY equals a
+  known E2E fixture marker — currently only `cross-node-post-seen-by-electron`
+  — together with their grouped media rows and blobs, capped at 20 rows per
+  caption. It runs once on node boot, never touches a lookalike user post, and
+  re-running it is a no-op. Running the E2E suite again recreates its fixture by
+  design; that is the test's own data, not the install's world.
 
 - **Community invite is one shared lookup.** `services/community.ts` reads the
   node's public `GET /api/discord-invite` (`SystemMeta.discord_invite_url`,

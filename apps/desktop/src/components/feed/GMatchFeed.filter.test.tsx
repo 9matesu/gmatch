@@ -24,6 +24,15 @@ vi.mock('../../services/imageCache', () => ({
   resolveImage: vi.fn(async (u: string) => u),
   devFetchable: vi.fn(() => null),
   cachedImageFor: vi.fn(() => undefined),
+  // local-first chain: a cache miss falls through to the probed remote frame.
+  firstValidImage: vi.fn(async (sources: Array<() => Promise<string | null>>) => {
+    for (const source of sources) {
+      const url = await source();
+      if (url) return url;
+    }
+    return null;
+  }),
+  probeImage: vi.fn(async (u: string) => u),
 }));
 
 describe('GMatchFeed timeline filtering and resilience', () => {
@@ -190,6 +199,11 @@ describe('GMatchFeed timeline filtering and resilience', () => {
       />
     );
 
+    // A provider URL is painted only after the cache lookup settles — wait for
+    // that answer instead of asserting the old first-paint hotlink.
+    await waitFor(() => {
+      expect(container.querySelector('img[src="https://example.com/photo.jpg"]')).toBeTruthy();
+    });
     const mediaContainer = container.querySelector('img[src="https://example.com/photo.jpg"]')?.closest('.cursor-pointer');
     expect(mediaContainer).toBeTruthy();
     fireEvent.click(mediaContainer!);

@@ -220,6 +220,15 @@ export function isTagBlocked(tag: string): boolean {
   return matchesAny(tag, BLOCKLIST) || matchesAny(tag, userExcludes)
 }
 
+/**
+ * The one gate for a post's whole tag set: hard blocklist + user excludes,
+ * both through the same canonical token-boundary rule. The feed and the
+ * cache viewer call this instead of growing a second, drifting rule.
+ */
+export function anyTagBlocked(tags: readonly string[]): boolean {
+  return tags.some(isTagBlocked)
+}
+
 /** True when a tag hits the player's own exclude list (not the hard blocklist). */
 export function isUserExcluded(tag: string): boolean {
   return matchesAny(tag, userExcludes)

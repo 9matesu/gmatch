@@ -24,6 +24,7 @@ vi.mock('../../hooks/watchPartyStore', async (importOriginal) => {
 })
 
 vi.mock('../../hooks/useObjectImage', () => ({
+  MEDIA_RETRY_EVENT: 'gmatch-media-retry',
   useObjectImage: (url: string | null) => ({
     url: url ? `blob:${url}` : null,
     failed: false,

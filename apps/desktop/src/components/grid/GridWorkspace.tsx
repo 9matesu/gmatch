@@ -3,33 +3,26 @@ import { createPortal } from 'react-dom'
 import {
   ArrowsIn,
   ArrowsOut,
-  Coin,
-  Diamond,
+  CaretLeft,
+  CaretRight,
   Eye,
   EyeSlash,
   FolderOpen,
   HardDrive,
   Images,
-  Lightning,
   MagnifyingGlass,
   Prohibit,
   SidebarSimple,
-  Sparkle,
   SpeakerHigh,
   SpeakerSlash,
-  Sword,
   X,
 } from '@phosphor-icons/react'
 import GoonPanel from '../../ui/GoonPanel'
 import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
-import { useGame, rarityBaseForPost } from '../../game/store'
-import { imageRarity } from '../../game/rarity'
-import { ALL_CAP_IDS, CAPS, capPrice, capStackMultiplier, capStacks } from '../../game/caps'
-import { HEAT_WINDOW_MS, heatMultiplier } from '../../game/economy'
+import { useGame } from '../../game/store'
 import { nextDryKos, type MintTicket } from '../../game/mint'
-import { formatNum } from '../../ui/format'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
 import { getCurrentIdentity } from '../../hooks/useIdentity'
@@ -38,7 +31,8 @@ import IdleGalleryView from './IdleGalleryView'
 import TagBrowser from './TagBrowser'
 import { ClickerCacheView } from './ClickerCacheView'
 import IdleRail from './IdleRail'
-import { TagsMini, TagsTab } from '../../ui/ShopPanel'
+import { TagsAdd, TagsMini, TagsTab } from '../../ui/ShopPanel'
+import { ClickerStats } from '../../ui/StatsPanel'
 import { playPress } from '../../utils/sounds'
 import {
   CHROME,
@@ -46,8 +40,8 @@ import {
   MONO,
   MOTION,
   PADDING,
-  RARITY,
   RECIPE,
+  TRACKING,
   TYPE,
   WEIGHT,
   classes,
@@ -112,15 +106,38 @@ const MODAL_CLOSE = classes(
 /** Compact visual controls keep a 44px invisible hit box (AGENTS.md). */
 const HIT = 'min-h-11 min-w-11'
 
-/** Invisible 44px tap layer over a 32px visual toolbar control. */
-const TOOL_HIT = 'after:absolute after:-inset-[6px] after:content-[""]'
+/** The one quiet label recipe: a section or cluster name, never helper copy. */
+const SECTION_LABEL = classes(MONO, TYPE.caption, WEIGHT.semibold, COLOR.muted, TRACKING.wide, 'uppercase')
 
-/** A 32px toolbar target — one row of six, no dividers inside the grid. */
+/** ONE section shell reused by the sidebar's STATS and FEED blocks. */
+function SidebarSection({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+  return (
+    <section className="flex flex-col gap-2" data-testid={testId} aria-label={label}>
+      <h3 className={SECTION_LABEL}>{label}</h3>
+      {children}
+    </section>
+  )
+}
+
+/** ONE labelled cluster shell reused by the toolbar's VIEW and RULES groups. */
+function ToolbarCluster({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1" role="group" aria-label={`${label} controls`}>
+      <span className={SECTION_LABEL}>{label}</span>
+      <div className="flex flex-wrap gap-1">{children}</div>
+    </div>
+  )
+}
+
+/** Invisible 44px tap layer over a 36px visual toolbar control. */
+const TOOL_HIT = 'after:absolute after:-inset-[4px] after:content-[""]'
+
+/** A 36px toolbar target — the VIEW / RULES clusters share this one recipe. */
 const TOOL_BTN = classes(
-  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-md border',
-  COLOR.edge,
+  'relative inline-flex size-9 shrink-0 items-center justify-center rounded-md border',
+  COLOR.edgeStrong,
   COLOR.surfaceRaised,
-  COLOR.body,
+  COLOR.fg,
   COLOR.hoverFg,
   COLOR.hoverEdgeStrong,
   MOTION.transition.micro,
@@ -129,24 +146,6 @@ const TOOL_BTN = classes(
   'disabled:cursor-not-allowed disabled:opacity-40',
   TOOL_HIT,
 )
-
-/** One icon-first readout in the single compact stat row. MONO value, one
- *  label in the tooltip only — no repeated caption under the number. */
-function Stat({ icon, value, active, title, testId }: { icon: ReactNode; value: string; active?: boolean; title?: string; testId?: string }) {
-  return (
-    <div
-      data-testid={testId}
-      title={title}
-      aria-label={title}
-      className={classes('flex min-w-0 items-center justify-center gap-1 rounded-md border px-1 py-0.5', COLOR.edge, COLOR.canvasSurface)}
-    >
-      <span aria-hidden="true" className={`shrink-0 ${COLOR.muted}`}>{icon}</span>
-      <span className={classes(MONO, TYPE.caption, WEIGHT.bold, active ? 'text-warning-fg' : COLOR.fg, 'truncate')}>
-        {value}
-      </span>
-    </div>
-  )
-}
 
 /** The ONE fixed-size balloon shell behind the gallery / browser / cache
  *  browse modals. Header is pinned; the body is the only scroll container.
@@ -228,15 +227,17 @@ function NavButton({
       )}
     >
       {icon}
-      <span className={classes(TYPE.caption, WEIGHT.medium, 'truncate')}>{label}</span>
+      <span className={classes(TYPE.body, WEIGHT.medium, 'truncate')}>{label}</span>
     </button>
   )
 }
 
 /**
- * "Babecock · Idle" workspace: one flat grid — the picture alone on the left,
- * six fixed sections on the right. Only `.feed` scrolls; there is no floating
- * card, no nested panel, no duplicated counter or control anywhere.
+ * "Babecock · Idle" workspace: one flat grid — the picture and its one slim HUD
+ * on the left, a 288px chrome column on the right. The column reads as three
+ * labelled STATS and FEED blocks under a nav row and two icon
+ * clusters; the space below FEED is left empty on purpose. The stage HUD keeps
+ * only the cap buys, and rarity lives on the picture, never in the column.
  */
 export default function GridWorkspace({
   idleFullscreen = false,
@@ -284,16 +285,8 @@ export default function GridWorkspace({
   useEscapeClose(cacheOpen, () => setCacheOpen(false))
   useEscapeClose(tagsModalOpen, () => setTagsModalOpen(false))
 
-  // The one stats cluster's inputs. Read-only projections of the store — no
-  // state is written here; every action keeps its original handler.
-  const points = useGame((s) => s.points)
-  const shards = useGame((s) => s.shards)
-  const heatStreak = useGame((s) => s.heatStreak)
-  const lastClickAt = useGame((s) => s.lastClickAt)
-  const defeated = useGame((s) => s.defeated)
-  const foeClicks = useGame((s) => s.foeClicks)
-  const caps = useGame((s) => s.caps)
-  const popCap = useGame((s) => s.popCap)
+  // Read-only projection the ban picker needs. Every readout is owned by the
+  // sidebar's STATS section; the rarity chip lives on the picture itself.
   const current = useGame((s) => s.current)
   const userExcludes = useGame((s) => s.userExcludes)
   const banTag = useGame((s) => s.banTag)
@@ -376,9 +369,6 @@ export default function GridWorkspace({
     setBanPickerOpen(false)
   }, [current?.id])
 
-  const heat = heatMultiplier(heatStreak)
-  const heatLive = heat > 1 && Date.now() - lastClickAt <= HEAT_WINDOW_MS
-
   // Darkroom mint state (docs/CLICKER-REPLAN.md §3): the tray of minted
   // tickets and the honest dry-KO streak. Session-scoped; nothing is silently
   // deleted — a ticket leaves only on a real Accept.
@@ -396,13 +386,6 @@ export default function GridWorkspace({
   const unregisterForgeRef = useRef<(() => void) | null>(null)
   const handleMint = useCallback((ticket: MintTicket) => setTickets((prev) => [...prev, ticket]), [])
   const handleKo = useCallback((minted: boolean) => setDryKos((d) => nextDryKos(d, minted)), [])
-  // A live ticket owns the whole picture: the sidebar stays expanded (and the
-  // collapse control is disabled) so the QTE can only sit in the right chrome,
-  // never over the bottom-right of the press layer.
-  useEffect(() => {
-    if (tickets.length > 0) setSidebarCollapsed(false)
-  }, [tickets.length])
-
   // The shell's AgeGateModal is the single 18+ gate (plan 5.5): mirror it
   // into the clicker store so the feed and the click game unlock together.
   useEffect(() => {
@@ -613,12 +596,6 @@ export default function GridWorkspace({
     setRailOpen(true)
   }
 
-  // The feed head reads the SAME foe data the stage shows — no second fetch,
-  // no fabricated rarity. The store's KO projection is the authority.
-  const currentRarity = current
-    ? imageRarity(rarityBaseForPost(current.id), gallery.length, foeClicks + 1)
-    : null
-
   return (
     <div
       className={classes('clicker bg-surface-canvas p-1.5', CHROME.overlayPanel, sidebarCollapsed && 'sidebar-collapsed')}
@@ -637,29 +614,11 @@ export default function GridWorkspace({
       </div>
 
       <aside className="sidebar" data-testid="sidebar" aria-label="Clicker sidebar">
-        {/* 1 — STATS: one compact icon-first row, no repeated labels. */}
-        <section className="sidebar-stats stats border-b border-edge pb-1" data-testid="sidebar-stats" aria-label="Clicker stats">
-          <div className="grid grid-cols-6 gap-1">
-            <Stat testId="stat-pts" icon={<Coin size={13} weight="bold" />} value={formatNum(points)} title="Idle points — earned by clicking" />
-            <Stat testId="stat-shards" icon={<Diamond size={13} weight="bold" />} value={formatNum(shards)} title="Corruption shards — each adds 10% click power" />
-            <Stat testId="stat-heat" icon={<Lightning size={13} weight="bold" />} value={`x${heat}`} active={heatLive} title={`Heat combo: ${heatStreak} rapid clicks`} />
-            <Stat testId="stat-dry" icon={<Sparkle size={13} weight="bold" />} value={formatNum(dryKos)} title="KOs since the last minted card — a fact" />
-            <Stat testId="stat-kos" icon={<Sword size={13} weight="bold" />} value={formatNum(defeated)} title="Foes drained this run" />
-            <button
-              type="button"
-              data-testid="sidebar-collapse"
-              aria-label="Collapse sidebar"
-              title="Collapse sidebar"
-              disabled={tickets.length > 0}
-              onClick={() => setSidebarCollapsed(true)}
-              className={classes(TOOL_BTN, 'w-full')}
-            >
-              <SidebarSimple size={14} weight="bold" />
-            </button>
-          </div>
-        </section>
+        {/* 0 — STATS: the ONE owner of every stage readout. Full numbers,
+            big Phosphor icons, a ~300ms tween and an accent pop on change. */}
+        <ClickerStats tickets={tickets.length} />
 
-        {/* 2 — NAVIGATION: three equal columns, icon above its label. The
+        {/* 1 — NAVIGATION: three equal columns, icon above its label. The
             Actions rail has exactly one trigger — the toolbar icon below. */}
         <nav className="sidebar-nav border-b border-edge pb-1" data-testid="sidebar-nav" aria-label="Clicker navigation">
           <div className="grid grid-cols-3 gap-1">
@@ -684,11 +643,11 @@ export default function GridWorkspace({
           </div>
         </nav>
 
-        {/* 3 — TOOLBAR: six 32px targets in one row, each with a title and a
-            44px invisible tap layer. No Fit control: the picture is never
-            cropped or expanded on load. */}
-        <div className="sidebar-toolbar border-b border-edge pb-1" data-testid="sidebar-toolbar" role="group" aria-label="Clicker controls">
-          <div className="grid grid-cols-[repeat(6,32px)] gap-1">
+        {/* 2 — TOOLBAR: the same six controls, now two labelled clusters.
+            VIEW owns what the player sees; RULES owns what the feed allows.
+            Every target keeps its title, icon and 44px invisible tap layer. */}
+        <div className="sidebar-toolbar flex gap-3 border-b border-edge pb-2" data-testid="sidebar-toolbar" role="group" aria-label="Clicker controls">
+          <ToolbarCluster label="VIEW">
             <button
               type="button"
               data-testid="clicker-mute"
@@ -713,6 +672,33 @@ export default function GridWorkspace({
             >
               {blurMedia ? <EyeSlash size={14} weight="bold" /> : <Eye size={14} weight="bold" />}
             </button>
+            <button
+              type="button"
+              data-testid="clicker-fullscreen"
+              data-hit="44"
+              aria-label={idleFullscreen ? 'Exit fullscreen' : 'Play fullscreen'}
+              aria-pressed={idleFullscreen}
+              title={idleFullscreen ? 'Exit fullscreen' : 'Play fullscreen'}
+              disabled={!onToggleFullscreen}
+              onClick={() => onToggleFullscreen?.()}
+              className={TOOL_BTN}
+            >
+              {idleFullscreen ? <ArrowsIn size={14} weight="bold" /> : <ArrowsOut size={14} weight="bold" />}
+            </button>
+            <button
+              type="button"
+              data-testid="open-game-actions"
+              data-hit="44"
+              aria-label="Open game actions"
+              aria-expanded={railOpen}
+              title="Open game actions — layout, stats and settings"
+              onClick={() => { playPress(700); openActions() }}
+              className={TOOL_BTN}
+            >
+              <SidebarSimple size={14} weight="bold" />
+            </button>
+          </ToolbarCluster>
+          <ToolbarCluster label="RULES">
             <span className="relative flex items-center">
               <button
                 ref={banButtonRef}
@@ -731,19 +717,6 @@ export default function GridWorkspace({
             </span>
             <button
               type="button"
-              data-testid="clicker-fullscreen"
-              data-hit="44"
-              aria-label={idleFullscreen ? 'Exit fullscreen' : 'Play fullscreen'}
-              aria-pressed={idleFullscreen}
-              title={idleFullscreen ? 'Exit fullscreen' : 'Play fullscreen'}
-              disabled={!onToggleFullscreen}
-              onClick={() => onToggleFullscreen?.()}
-              className={TOOL_BTN}
-            >
-              {idleFullscreen ? <ArrowsIn size={14} weight="bold" /> : <ArrowsOut size={14} weight="bold" />}
-            </button>
-            <button
-              type="button"
               data-testid="clicker-sources"
               data-hit="44"
               aria-label="Custom image sources"
@@ -754,95 +727,62 @@ export default function GridWorkspace({
             >
               <FolderOpen size={14} weight="bold" />
             </button>
-            <button
-              type="button"
-              data-testid="open-game-actions"
-              data-hit="44"
-              aria-label="Open game actions"
-              aria-expanded={railOpen}
-              title="Open game actions — layout, stats and settings"
-              onClick={() => { playPress(700); openActions() }}
-              className={TOOL_BTN}
-            >
-              <SidebarSimple size={14} weight="bold" />
-            </button>
-          </div>
+          </ToolbarCluster>
         </div>
 
-        {/* 4 — SKILLS: the two permanent caps, one instance, keys 1/2. */}
-        <section className="sidebar-skills border-b border-edge pb-1" data-testid="sidebar-skills" aria-label="Buy caps">
-          <div className="grid grid-cols-2 gap-1" data-testid="cap-row">
-            {ALL_CAP_IDS.map((id, idx) => {
-              const def = CAPS[id]
-              const owned = capStacks(caps, id, Date.now()).count
-              const cost = capPrice(id, owned)
-              const next = capStackMultiplier(id, owned + 1)
-              const afford = points >= cost
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={`Buy ${def.name} — x${next} click after this pop`}
-                  title={`${def.name} — x${next} click after this pop, permanent. Costs ${formatNum(cost)} pts. Shortcut ${idx + 1}`}
-                  disabled={!afford}
-                  onClick={() => { playPress(800); popCap(id) }}
-                  className={classes(
-                    MONO,
-                    'relative flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-1 text-2xs font-bold transition-colors',
-                    COLOR.edge,
-                    afford ? COLOR.interactive : COLOR.canvasSurface,
-                    afford ? COLOR.fg : COLOR.muted,
-                    COLOR.hoverFg,
-                    'cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
-                    TOOL_HIT,
-                  )}
-                >
-                  <span className={COLOR.faint}>{idx + 1}</span>
-                  <span className="truncate">{def.name}</span>
-                  <span className={afford ? 'text-warning-fg' : COLOR.faint}>{formatNum(cost)}</span>
-                </button>
-              )
-            })}
-          </div>
-        </section>
-
-        {/* 5 — FEED: the ONLY scroll area. Foe tags and the ONE tag panel;
-             minted cards are a one-shot popup, never a sidebar rack. */}
-        <div className="feed styled-scrollbar overflow-y-auto border-b border-edge" data-testid="feed" aria-label="Feed and tags">
-          <header className="flex items-center justify-between gap-1 border-b border-edge pb-1">
-            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-              {current?.tags.slice(0, 4).map((tag) => (
-                <span
-                  key={tag}
-                  className={classes(MONO, TYPE.caption, COLOR.muted, 'truncate rounded-md border px-1', COLOR.edge)}
-                >
-                  {tag}
-                </span>
-              ))}
-              {!current && <span className={classes(MONO, TYPE.caption, COLOR.muted)}>No foe</span>}
-            </div>
-            {currentRarity && (
+        {/* 3 — FEED: the foe's full tags, the pool toggles, the active count
+            and Add Tag — together again in ONE owner. Rarity is ON the art. */}
+        <SidebarSection label="FEED" testId="feed">
+          <div
+            className="tag-scroll flex items-center gap-1 overflow-x-auto pb-1"
+            role="group"
+            tabIndex={0}
+            aria-label="Foe tags — scroll for more"
+          >
+            {current?.tags.map((tag, i) => (
               <span
-                data-testid="feed-rarity"
-                className={classes(MONO, TYPE.caption, WEIGHT.bold, 'uppercase shrink-0', RARITY[currentRarity.toLowerCase() as keyof typeof RARITY] ?? COLOR.muted)}
+                // Booru tags can repeat on one post; the index keeps keys unique.
+                key={`${tag}-${i}`}
+                className={classes(MONO, TYPE.body, COLOR.fg, 'shrink-0 whitespace-nowrap rounded-md border px-1.5 py-1', COLOR.edgeStrong, COLOR.surfaceRaised)}
               >
-                {currentRarity}
+                {tag}
               </span>
-            )}
-          </header>
-          <TagsMini onAdd={() => setTagsModalOpen(true)} />
-        </div>
+            ))}
+            {!current && <span className={classes(MONO, TYPE.body, COLOR.muted)}>No foe</span>}
+          </div>
+          <TagsMini />
+          <TagsAdd onAdd={() => setTagsModalOpen(true)} />
+        </SidebarSection>
+      </aside>
 
-        {/* 6 — FOOTER: a short MONO counter, nothing else. */}
-        <footer className="sidebar-footer" data-testid="sidebar-footer">
-          <span className={classes(MONO, TYPE.caption, COLOR.body)}>
-            Minted <span className={WEIGHT.bold}>{tickets.length}</span>
-          </span>
-        </footer>
-    </aside>
+      {/* Fixed chevron tabs at the column's top-right: collapse, and the slim
+          edge tab that brings it back. Same UI-only boolean, CSS owns motion. */}
+      {!sidebarCollapsed ? (
+        <button
+          type="button"
+          data-testid="sidebar-collapse"
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+          onClick={() => setSidebarCollapsed(true)}
+          className="sidebar-tab"
+        >
+          <CaretRight size={18} weight="bold" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="sidebar-expand"
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+          onClick={() => setSidebarCollapsed(false)}
+          className="sidebar-tab"
+        >
+          <CaretLeft size={18} weight="bold" />
+        </button>
+      )}
 
-      {/* The one-shot mint popup: fixed, non-blocking, driven by the ticket
-          queue. It is NOT in the sidebar and never covers the stage. */}
+      {/* The one-shot mint is a centered modal: it owns the screen for its
+          5s window, then closes. It is NOT a sidebar row. */}
       <CardQte
         tickets={tickets}
         onAccept={handleAccept}
@@ -868,12 +808,13 @@ export default function GridWorkspace({
         >
           <div className={`${TYPE.sub} ${WEIGHT.bold} mb-1.5 ${COLOR.fg}`}>Ban tags from this image</div>
           <div className="flex max-h-40 flex-wrap gap-1 overflow-y-auto styled-scrollbar">
-            {banTags.map((tag) => {
+            {banTags.map((tag, i) => {
               const already = userExcludes.includes(tag)
               const on = banPick.includes(tag)
               return (
                 <button
-                  key={tag}
+                  // Tags can repeat on one foe; the index keeps keys unique.
+                  key={`${tag}-${i}`}
                   type="button"
                   disabled={already}
                   onClick={() => toggleBanPick(tag)}
@@ -937,20 +878,6 @@ export default function GridWorkspace({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Re-entry after the column collapses — the same one UI-only boolean. */}
-      {sidebarCollapsed && (
-        <button
-          type="button"
-          data-testid="sidebar-expand"
-          aria-label="Expand sidebar"
-          title="Expand sidebar"
-          onClick={() => setSidebarCollapsed(false)}
-          className={classes(TOOL_BTN, 'absolute right-1 top-1 z-20')}
-        >
-          <SidebarSimple size={14} weight="bold" />
-        </button>
       )}
 
       {/* The only right-side slide-out: game actions (layout/stats/settings). */}

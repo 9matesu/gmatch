@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { ClickerCacheView } from './ClickerCacheView'
 import { clearImageCache, isCacheAvailable, listCachedPictures, onCacheUpdated } from '../../services/imageCache'
 import { useGame } from '../../game/store'
+import { __resetUserExcludes, setUserExcludes } from '../../game/tagFilter'
 import type { CachedPicture } from '../../types/gmatch-bridge'
 
 vi.mock('../../services/imageCache', async (importOriginal) => {
@@ -24,8 +25,8 @@ const mockedSubscribe = vi.mocked(onCacheUpdated)
 const mockedClear = vi.mocked(clearImageCache)
 const mockedAvailable = vi.mocked(isCacheAvailable)
 
-function pic(url: string, mime = 'image/jpeg'): CachedPicture {
-  return { url, local: `gmcache://f/${url.slice(-8)}`, mime, bytes: 1024, ts: Date.now() }
+function pic(url: string, mime = 'image/jpeg', tags?: string[]): CachedPicture {
+  return { url, local: `gmcache://f/${url.slice(-8)}`, mime, bytes: 1024, ts: Date.now(), tags: tags ?? ['safe_tag'] }
 }
 
 describe('ClickerCacheView', () => {
@@ -39,7 +40,8 @@ describe('ClickerCacheView', () => {
     mockedClear.mockResolvedValue({ files: 0, bytes: 0, backend: 'disk' })
     mockedAvailable.mockReset()
     mockedAvailable.mockReturnValue(true)
-    useGame.setState({ gallery: [] })
+    __resetUserExcludes()
+    useGame.setState({ gallery: [], past: [], queue: [], grid: [], current: null } as never)
   })
 
   it('shows one honest empty line with a Refresh action', async () => {
@@ -97,6 +99,50 @@ describe('ClickerCacheView', () => {
     await waitFor(() => expect(screen.getByLabelText('Save to gallery: https://x/a.jpg')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('Save to gallery: https://x/a.jpg'))
     expect(addGalleryImage).toHaveBeenCalledWith('https://x/a.jpg')
+  })
+
+  it('hides cached pictures whose tags hit the hard blocklist or user excludes', async () => {
+    setUserExcludes(['feet'])
+    mockedList.mockResolvedValue([
+      pic('https://x/a.jpg'),
+      pic('https://x/b.jpg'),
+      pic('https://x/c.jpg'),
+    ])
+    useGame.setState({ past: [
+      { id: 'a', url: 'https://x/a.jpg', tags: ['gangbang'] },
+      { id: 'b', url: 'https://x/b.jpg', tags: ['lolicon'] },
+      { id: 'c', url: 'https://x/c.jpg', tags: ['bare_feet'] },
+    ] } as never)
+    render(<ClickerCacheView />)
+    await waitFor(() => expect(screen.getByLabelText('Save to gallery: https://x/a.jpg')).toBeTruthy())
+    expect(screen.queryByLabelText('Save to gallery: https://x/b.jpg')).toBeNull()
+    expect(screen.queryByLabelText('Save to gallery: https://x/c.jpg')).toBeNull()
+  })
+
+  it('hides a cached row by its PERSISTED tags after a restart', async () => {
+    mockedList.mockResolvedValue([
+      pic('https://x/safe.jpg', 'image/jpeg', ['blonde']),
+      pic('https://x/banned.jpg', 'image/jpeg', ['lolicon']),
+    ])
+    render(<ClickerCacheView />)
+    await waitFor(() => expect(screen.getByLabelText('Save to gallery: https://x/safe.jpg')).toBeTruthy())
+    expect(screen.queryByLabelText('Save to gallery: https://x/banned.jpg')).toBeNull()
+  })
+
+  it('hides a cached row whose tags cannot be proven safe', async () => {
+    mockedList.mockResolvedValue([{ ...pic('https://x/unknown.jpg'), tags: [] }])
+    render(<ClickerCacheView />)
+    await waitFor(() => expect(screen.getByText('Temporary picture cache (0)')).toBeTruthy())
+    expect(screen.queryByLabelText('Save to gallery: https://x/unknown.jpg')).toBeNull()
+  })
+
+  it('keeps a legal cached tag that merely contains a banned substring', async () => {
+    mockedList.mockResolvedValue([pic('https://x/f.jpg')])
+    useGame.setState({ past: [
+      { id: 'f', url: 'https://x/f.jpg', tags: ['fifteen', 'scrape'] },
+    ] } as never)
+    render(<ClickerCacheView />)
+    expect(await screen.findByLabelText('Save to gallery: https://x/f.jpg')).toBeTruthy()
   })
 
   it('renders a video as a video tile', async () => {

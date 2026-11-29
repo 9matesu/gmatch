@@ -309,11 +309,10 @@ export function useProfilePostLightbox(deps: ProfileLightboxDeps) {
 
   const userNames = Object.fromEntries(users.map((u) => [u.id, u.display_name || '']));
 
-  // The open post renders INLINE inside the grid as a full-row card (col-span-3),
-  // not a side sheet: image + caption + actions + comments, like an expanded
-  // post. Share/options/likers stay true overlays (`modals`).
+  // The post itself is the one article surface. No second card wrapper: the
+  // owning profile decides WHERE it sits (its right column), this hook owns
+  // only the wires. Share/options/likers stay true overlays (`modals`).
   const expandedNode = activePost ? (
-    <article className="col-span-3 w-full bg-retro-panel border border-edge rounded-xl overflow-hidden animate-orbit-pop">
       <ProfileExpandedPost
         post={activePost}
         onClose={closePost}
@@ -349,7 +348,6 @@ export function useProfilePostLightbox(deps: ProfileLightboxDeps) {
           : undefined
       }
       />
-    </article>
   ) : null;
 
   const modals = (

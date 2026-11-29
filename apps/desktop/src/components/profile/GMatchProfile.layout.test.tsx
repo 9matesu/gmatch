@@ -78,6 +78,11 @@ describe('GMatchProfile detail makes room instead of overlaying', () => {
     expect(columns.className).not.toContain(CLOSED);
     const pane = screen.getByTestId('profile-detail-pane');
     expect(pane).toContainElement(screen.getByTestId('expanded-post'));
+    // The detail is the SECOND grid item at every width — no left-side detail
+    // variant — and sticks to the scroll port while column 1 is long.
+    expect(columns.lastElementChild).toBe(pane);
+    expect(pane.className).toContain('md:sticky');
+    expect(pane.className).toContain('md:top-0');
     expect(screen.getByTestId('profile-post-grid')).toBeInTheDocument();
     // Header is still in column 1 while the detail column is open.
     expect(within(columns.firstElementChild as HTMLElement).getByRole('button', { name: 'Change profile photo' })).toBeInTheDocument();

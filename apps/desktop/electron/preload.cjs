@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('gmatch', {
     ipcRenderer.on('mediaq:progress', handler)
     return () => ipcRenderer.removeListener('mediaq:progress', handler)
   },
-  cacheImage: (url) => ipcRenderer.invoke('cache:image', url),
+  cacheImage: (url, tags) => ipcRenderer.invoke('cache:image', url, tags),
   cacheStats: () => ipcRenderer.invoke('cache:stats'),
   // What the device holds, newest first (the cache viewer reads this).
   cacheList: () => ipcRenderer.invoke('cache:list'),

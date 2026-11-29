@@ -3,6 +3,13 @@ import type { ActiveCap, CapId, CustomSource, GalleryImage, OwnedTag, ViewMode }
 export const SAVE_KEY = 'gmatch.save.v1'
 export const SAVE_VERSION = 3
 /**
+ * Version-keyed one-time full-run reset (SPEC §11). The flag lives INSIDE the
+ * save, not in a bare localStorage key, so it always travels with the state it
+ * reset — a separate key could be set before the zeroed save reached disk and
+ * old progress would come straight back after a close before autosave.
+ */
+export const CLICKER_RESET_FLAG = 'gmatch.clicker.reset.v1'
+/**
  * Saves written by v1/v2 of the clicker are still real player runs — they just
  * predate the points rename and a few optional fields. They must be migrated,
  * not read as corrupt (which used to wipe the entire run on upgrade).
@@ -54,6 +61,8 @@ export interface SaveData {
   customSources: CustomSource[]
   /** One-shot LOCAL collection bonus claims (set ids). No g$, no version bump. */
   collections?: { claimedIds: string[] }
+  /** Set once the one-time full-run reset has been applied (SPEC §11). */
+  [CLICKER_RESET_FLAG]?: boolean
   allowReal?: boolean
   allowHentai?: boolean
   lastSeenAt: number
@@ -90,6 +99,8 @@ export function defaultSave(now = Date.now()): SaveData {
     coRules: [],
     customSources: [],
     collections: { claimedIds: [] },
+    // A fresh install is already at zero — never reset its first real run.
+    [CLICKER_RESET_FLAG]: true,
     allowReal: true,
     allowHentai: true,
     lastSeenAt: now,
@@ -97,7 +108,9 @@ export function defaultSave(now = Date.now()): SaveData {
 }
 
 export function serialize(data: SaveData): string {
-  return JSON.stringify({ ...data, version: SAVE_VERSION })
+  // The store rebuilds SaveData from live state on every save, so a flag set
+  // only by deserialize would be dropped here. Stamp it on every write.
+  return JSON.stringify({ ...data, version: SAVE_VERSION, [CLICKER_RESET_FLAG]: true })
 }
 
 /** Returns null for missing/corrupt/wrong-version saves — caller falls back to defaults. */
@@ -137,8 +150,9 @@ export function deserialize(raw: string | null | undefined): SaveData | null {
     typeof d.totalGallerySaved === 'number' && Number.isFinite(d.totalGallerySaved)
       ? d.totalGallerySaved
       : gallery.length
-  return {
+  const migrated: SaveData = {
     version: SAVE_VERSION,
+    [CLICKER_RESET_FLAG]: true,
     // Legacy saves carry gp/gc/totalEarnedGP/totalEarnedGc — same value, renamed.
     points: num(d.points, num(d.gc, num(d.gp, 0))),
     totalEarned: num(d.totalEarned, num(d.totalEarnedGc, num(d.totalEarnedGP, 0))),
@@ -173,6 +187,39 @@ export function deserialize(raw: string | null | undefined): SaveData | null {
     allowReal: d.allowReal !== false,
     allowHentai: d.allowHentai !== false,
     lastSeenAt: num(d.lastSeenAt, 0),
+  }
+  // A save with no flag is a run from an earlier build: zero it once. The flag
+  // is stamped above and persisted by serialize, so later loads keep progress.
+  return d[CLICKER_RESET_FLAG] === true ? migrated : zeroRunState(migrated)
+}
+
+/**
+ * One-time full-run reset (player decision, SPEC §2/§11). Zero everything a
+ * run earns; keep the keepsakes, the 18+ gate, preferences and lifetime
+ * keepsake count. `heatStreak`/`lastClickAt` are session-only (freshSession),
+ * so they are already 0 on every load and need no handling here.
+ */
+function zeroRunState(d: SaveData): SaveData {
+  return {
+    ...d,
+    points: 0,
+    totalEarned: 0,
+    xp: 0,
+    clickCount: 0,
+    critCount: 0,
+    shards: 0,
+    totalShardsEarned: 0,
+    idleShardsEarned: 0,
+    idleCarryMs: 0,
+    freePicksUsed: 0,
+    purchases: 0,
+    prestigeCount: 0,
+    tags: [],
+    caps: [],
+    capsUsed: [],
+    achievements: [],
+    defeated: 0,
+    maxHeatStreak: 0,
   }
 }
 

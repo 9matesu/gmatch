@@ -55,6 +55,53 @@ function read(orbitId: string): FeedSnapshot | null {
   }
 }
 
+/**
+ * Session-only last-known-good list. The durable snapshot is parsed on mount,
+ * but a controller that remounts in the same session (a world navigation that
+ * comes back, a StrictMode double mount) should not even pay that parse — and
+ * a fresh read that has not been persisted yet must still paint instantly.
+ * Bounded to a handful of world/identity keys; bytes are the post rows the
+ * caller already holds, not a second copy of media.
+ */
+const sessionGood = new Map<string, FeedPost[]>()
+const SESSION_KEY_CAP = 8
+
+/** The last timeline this identity/world actually read, if any. */
+export function lastGoodFeed(orbitId: string | null | undefined): FeedPost[] | null {
+  if (!orbitId) return null
+  const key = scopedKey(orbitId)
+  const hit = sessionGood.get(key)
+  if (hit) return hit
+  const snap = read(orbitId)
+  if (snap && snap.posts.length > 0) {
+    sessionGood.set(key, snap.posts)
+    return snap.posts
+  }
+  return null
+}
+
+/** Remember a successfully read timeline for instant paint on next mount. */
+export function rememberGoodFeed(orbitId: string | null | undefined, posts: readonly FeedPost[]): void {
+  if (!orbitId || posts.length === 0) return
+  const key = scopedKey(orbitId)
+  sessionGood.set(key, posts.slice(0, MAX_ROWS))
+  if (sessionGood.size > SESSION_KEY_CAP) {
+    const oldest = sessionGood.keys().next().value as string | undefined
+    if (oldest) sessionGood.delete(oldest)
+  }
+}
+
+/** Forget one identity's session rows (sign-out / snapshot clear). */
+export function clearGoodFeed(orbitId: string | null | undefined): void {
+  if (!orbitId) return
+  sessionGood.delete(scopedKey(orbitId))
+}
+
+/** Forget every identity's session rows (sign-out with no id left to key by). */
+export function clearAllGoodFeeds(): void {
+  sessionGood.clear()
+}
+
 /** Read the cached timeline for this identity. Null when nothing is cached. */
 export function readCachedFeed(orbitId: string | null | undefined): FeedSnapshot | null {
   if (!orbitId) return null

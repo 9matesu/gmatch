@@ -14,9 +14,9 @@ import { useState, useEffect } from 'react'
 import { resolveMediaUrl } from '../utils/media'
 import { resolveImage, devFetchable } from '../services/imageCache'
 import { useIdentity } from '../hooks/useIdentity'
-import { useObjectImage } from '../hooks/useObjectImage'
-import { isContentAddress } from '../utils/contentAddressedMedia'
-import { resolveObjectRefId } from '../utils/objectRef'
+import { useObjectImage, MEDIA_RETRY_EVENT } from '../hooks/useObjectImage'
+import { PEER_ONLINE_EVENT } from '../utils/p2pSwarm'
+import { contentHashFromRef } from '../utils/contentAddressedMedia'
 
 /**
  * An avatar that names its bytes by content (`urn:sha256:<hex>`, a 64-hex id,
@@ -26,17 +26,37 @@ import { resolveObjectRefId } from '../utils/objectRef'
  * fallback, not a fabricated picture.
  */
 function avatarContentRef(imageUrl: string | null | undefined): string | null {
-  if (!imageUrl) return null
-  const ref = resolveObjectRefId(imageUrl)
-  return ref && isContentAddress(ref) ? ref : null
+  // The signed pfp hash from presence rides as `urn:sha256:`. One helper also
+  // accepts the legacy 40-hex btih and a `/api/objects/<hex>` alias, so a peer
+  // whose hash is advertised in any of those shapes reaches the same ladder.
+  return contentHashFromRef(imageUrl)
 }
 
 export function Avatar({ id, size = 40, imageUrl, fill = false }: { id: string; size?: number; imageUrl?: string | null; fill?: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [cachedUrl, setCachedUrl] = useState<string | null>(null)
+  const [, setRetry] = useState(0)
   const { identity } = useIdentity()
   const contentRef = avatarContentRef(imageUrl)
   const verified = useObjectImage(contentRef, identity ?? null, contentRef ? { contentHash: contentRef } : undefined)
+
+  // A peer coming online (or a resumed node relay) is the only honest reason to
+  // believe missing avatar bytes now exist. The ladder re-resolves its own
+  // terminal miss; a re-render here lets the result land, and a legacy direct
+  // URL gets its one attempt back instead of staying on the geometric fallback.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const retry = () => {
+      setFailedUrl(null)
+      setRetry((n) => n + 1)
+    }
+    window.addEventListener(PEER_ONLINE_EVENT, retry)
+    window.addEventListener(MEDIA_RETRY_EVENT, retry)
+    return () => {
+      window.removeEventListener(PEER_ONLINE_EVENT, retry)
+      window.removeEventListener(MEDIA_RETRY_EVENT, retry)
+    }
+  }, [])
 
   // Track the URL that failed to load. When the profile pic changes (e.g. just
   const failed = imageUrl ? failedUrl === imageUrl : false

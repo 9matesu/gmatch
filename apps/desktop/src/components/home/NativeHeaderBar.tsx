@@ -27,6 +27,17 @@ export function NativeHeaderBar({
     setIsMuted(isAudioMuted());
   }, []);
 
+  // Settings and the header toggle are ONE flag: a change in Preferences must
+  // not leave the speaker glyph stale.
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const d = (e as CustomEvent<{ key?: string; value?: unknown }>).detail;
+      if (d?.key === 'soundEffects') setIsMuted(d.value !== true);
+    };
+    window.addEventListener('orbit-settings-updated', sync);
+    return () => window.removeEventListener('orbit-settings-updated', sync);
+  }, []);
+
   const toggleSound = () => {
     const next = !isMuted;
     setAudioMuted(next);

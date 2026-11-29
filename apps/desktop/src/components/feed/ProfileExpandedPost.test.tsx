@@ -18,7 +18,15 @@ vi.mock('../../utils/p2pSwarm', () => ({
   DURABLE_REPLICATION_EVENT: 'orbit-durable-replication',
   durableCustodyHolders: (id: string) => state.holders.get(id) ?? 1,
 }))
-vi.mock('../ObjectImage', () => ({ ObjectImage: () => <div data-testid="object-image" /> }))
+vi.mock('../ObjectImage', () => ({
+  ObjectImage: (props: any) => (
+    <>
+      <div data-testid="object-image" />
+      <button type="button" data-testid="media-miss" onClick={() => props.onMediaUnavailable?.()} />
+      <button type="button" data-testid="media-hit" onClick={() => props.onLoad?.()} />
+    </>
+  ),
+}))
 vi.mock('../media/NativeVideoPlayer', () => ({ NativeVideoPlayer: () => <div data-testid="video" /> }))
 vi.mock('./PostComments', () => ({ PostComments: () => <div data-testid="comments" /> }))
 vi.mock('../../utils/sounds', () => ({ playPress: vi.fn() }))
@@ -89,6 +97,32 @@ describe('ProfileExpandedPost post model', () => {
     renderPost(post())
     expect(screen.getByTestId('object-image')).toBeTruthy()
     expect(screen.getByText('hello')).toBeTruthy()
+  })
+})
+
+describe('ProfileExpandedPost · feed overlay two columns', () => {
+  it('puts the media on the left and the words, actions and comments on the right', () => {
+    const { container } = render(<ProfileExpandedPost post={post()} columns onClose={() => {}} identity={null} />)
+    const article = container.querySelector('article') as HTMLElement
+    expect(article.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')
+    const media = article.querySelector('[data-expanded-media]') as HTMLElement
+    const right = media?.nextElementSibling as HTMLElement
+    expect(media).toContainElement(screen.getByTestId('object-image'))
+    expect(right).toContainElement(screen.getByTestId('comments'))
+    expect(right).toContainElement(screen.getByLabelText('Like'))
+    expect(right).toContainElement(screen.getByRole('button', { name: 'View who liked this post' }))
+  })
+
+  it('hides a terminal media miss without unmounting the resolver, and restores on load', () => {
+    const { container } = render(<ProfileExpandedPost post={post()} columns onClose={() => {}} identity={null} />)
+    fireEvent.click(screen.getByTestId('media-miss'))
+    const media = container.querySelector('[data-expanded-media]') as HTMLElement
+    expect(media.firstElementChild?.className).toContain(' hidden')
+    // Text is still content; no empty frame is painted for the dead bytes.
+    expect(screen.getByText('hello')).toBeTruthy()
+    expect(screen.queryByText(/No preview|Loading media/i)).toBeNull()
+    fireEvent.click(screen.getByTestId('media-hit'))
+    expect(media.firstElementChild?.className).not.toContain(' hidden')
   })
 })
 

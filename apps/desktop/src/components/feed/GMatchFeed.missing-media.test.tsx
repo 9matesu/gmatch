@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { GMatchFeed } from './GMatchFeed';
 import { MEDIA_RETRY_EVENT } from '../../hooks/useObjectImage';
+import { PEER_ONLINE_EVENT } from '../../utils/p2pSwarm';
 
 vi.mock('../../utils/sounds', () => ({
   playPress: vi.fn(),
@@ -137,6 +138,20 @@ describe('GMatchFeed media without bytes', () => {
     const article = container.querySelector('article') as HTMLElement;
     expect(article.className).not.toContain('h-0');
     expect(article.className).toContain('mb-3');
+  });
+
+  it('re-checks hidden rows when a peer comes online', () => {
+    const { container } = renderFeed();
+    fireEvent.click(screen.getByTestId('media-waiting'));
+    expect((container.querySelector('article') as HTMLElement).className).toContain('h-0');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(PEER_ONLINE_EVENT, { detail: { peerId: 'peer-1' } }));
+    });
+
+    // The row re-enters the projection; the resolver gets its own retry signal.
+    expect((container.querySelector('article') as HTMLElement).className).not.toContain('h-0');
+    expect(screen.getByRole('button', { name: 'Like post' })).toBeTruthy();
   });
 
   it('a profile→feed remount clears deadPosts and the retry wave fills the new tile', () => {

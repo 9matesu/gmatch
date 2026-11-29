@@ -39,6 +39,7 @@ async function modules() {
     getLocalObject: vi.mocked(swarm.getLocalObject),
     requestSwarmObject: vi.mocked(swarm.requestSwarmObject),
     registerLocalObject: vi.mocked(swarm.registerLocalObject),
+    sha256HexBlob: vi.mocked(swarm.sha256HexBlob),
     orbitFetch: vi.mocked(api.orbitFetch),
     useObjectImage: hook.useObjectImage,
     reset: hook.__resetObjectImageCacheForTests,
@@ -54,6 +55,7 @@ describe('useObjectImage content-addressed rows (L4)', () => {
     ;(URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = vi.fn()
     m.getLocalObject.mockResolvedValue(null)
     m.requestSwarmObject.mockResolvedValue(new Blob(['png'], { type: 'image/png' }))
+    m.sha256HexBlob.mockResolvedValue(CONTENT_HASH)
   })
 
   afterEach(() => {
@@ -116,6 +118,46 @@ describe('useObjectImage content-addressed rows (L4)', () => {
 
     expect(m.orbitFetch).not.toHaveBeenCalled()
     expect(m.registerLocalObject).not.toHaveBeenCalled()
+    h.unmount()
+  })
+
+  it('DM-style: resolves the object alias with the SAME content expectation, never the node', async () => {
+    // A DM attachment / card / poster is registered on the SENDER's node, so
+    // /api/objects/<id> 404s on the reader's node. The hash is the address;
+    // the id is only an alias a peer may advertise under. Both swarm asks
+    // carry expectedHash so unverified bytes can never be rendered.
+    const m = await modules()
+    m.requestSwarmObject.mockImplementation(async (id: string) => {
+      if (id === CONTENT_HASH) throw new Error('no direct seeder')
+      return new Blob(['png'], { type: 'image/png' })
+    })
+
+    const h = renderHook(() => m.useObjectImage('dm-attachment-id', identity, { contentHash: CONTENT_HASH }))
+    await waitFor(() => expect(h.result.current.url).toBe('blob:peer-picture'))
+
+    expect(m.requestSwarmObject).toHaveBeenCalledWith(CONTENT_HASH, 5000, { expectedHash: CONTENT_HASH })
+    expect(m.requestSwarmObject).toHaveBeenCalledWith('dm-attachment-id', 5000, { expectedHash: CONTENT_HASH })
+    expect(m.orbitFetch).not.toHaveBeenCalled()
+    expect(h.result.current.failed).toBe(false)
+    h.unmount()
+  })
+
+  it('DM-style: refuses bytes whose digest disagrees with the content hash', async () => {
+    const m = await modules()
+    // Local bytes exist but hash to something else: a peer replaying an old
+    // card/poster under the DM's address. They must never be rendered or
+    // registered as the addressed object.
+    m.getLocalObject.mockResolvedValue(new Blob(['not-the-picture'], { type: 'image/png' }))
+    m.sha256HexBlob.mockResolvedValue('b'.repeat(64))
+    m.requestSwarmObject.mockRejectedValue(new Error('no honest seeder'))
+
+    const h = renderHook(() => m.useObjectImage('dm-wrong-bytes', identity, { contentHash: CONTENT_HASH }))
+    await waitFor(() => expect(h.result.current.failed).toBe(true))
+
+    expect(m.getLocalObject).toHaveBeenCalledWith(CONTENT_HASH)
+    expect(h.result.current.url).toBeNull()
+    expect(m.registerLocalObject).not.toHaveBeenCalled()
+    expect(m.orbitFetch).not.toHaveBeenCalled()
     h.unmount()
   })
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  SNAPSHOT_STALE_MS, clearCachedFeed, isStaleSnapshot, readCachedFeed, writeCachedFeed,
+  SNAPSHOT_STALE_MS, clearAllGoodFeeds, clearCachedFeed, isStaleSnapshot,
+  lastGoodFeed, readCachedFeed, rememberGoodFeed, writeCachedFeed,
 } from './feedSnapshotCache'
 import type { FeedPost } from '../../components/feed/GMatchFeed'
 
@@ -29,7 +30,7 @@ function post(id: string): FeedPost {
   }
 }
 
-beforeEach(() => { localStorage.clear() })
+beforeEach(() => { localStorage.clear(); clearAllGoodFeeds() })
 
 describe('feed snapshot cache', () => {
   it('round-trips a timeline', () => {
@@ -66,6 +67,20 @@ describe('feed snapshot cache', () => {
     writeCachedFeed('alice', [post('1')])
     clearCachedFeed('alice')
     expect(readCachedFeed('alice')).toBeNull()
+  })
+
+  it('serves the last-known-good list from the session before a durable write', () => {
+    expect(lastGoodFeed('alice')).toBeNull()
+    rememberGoodFeed('alice', [post('session-1')])
+    expect(readCachedFeed('alice')).toBeNull()
+    expect(lastGoodFeed('alice')?.map((p) => p.id)).toEqual(['session-1'])
+  })
+
+  it('keeps session rows scoped per identity and clears them on sign-out', () => {
+    rememberGoodFeed('alice', [post('1')])
+    expect(lastGoodFeed('bob')).toBeNull()
+    clearAllGoodFeeds()
+    expect(lastGoodFeed('alice')).toBeNull()
   })
 
   it('reports staleness by age, not by guess', () => {

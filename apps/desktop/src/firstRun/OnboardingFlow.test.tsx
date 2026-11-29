@@ -114,5 +114,9 @@ describe('OnboardingFlow', () => {
     const mark = container.querySelector('img');
     expect(mark, 'the brand mark must render').not.toBeNull();
     expect(mark?.getAttribute('src')).toBe(LOGO.markSrc);
+    expect(mark?.className).toContain('w-(--logo-mark-size-hero)');
+    expect(mark?.className).toContain('object-contain');
+    expect(mark?.className).toContain('invert');
+    expect(screen.getByText('gMatch')).toBeInTheDocument();
   });
 });

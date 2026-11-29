@@ -81,12 +81,6 @@ export interface ObjectImageProps {
 
 /** Default strict-availability budget for unbounded surfaces. */
 const DEFAULT_UNAVAILABLE_TIMEOUT_MS = 6000
-/** Absolute ceiling for a signed fetch still in flight: after this the tile
- *  gives up (hidden, reversibly) instead of loading forever behind the 3-slot
- *  pool. Snappy on purpose: a row with no local bytes and no seeder must not
- *  sit in the feed waiting; a peer-online / HAVE re-promotes it. */
-const HARD_UNAVAILABLE_CAP_MS = 8_000
-
 const OBJECT_PATH = '/api/objects/'
 
 // A bare object id (uuid) is never a URL. resolveMediaUrl maps it to
@@ -119,8 +113,12 @@ function needsSignedFetch(contentUrl: string | null | undefined, objectId: strin
     if (/^(vault|gmcache|idle-file):/i.test(trimmed)) return false
     // Zero-media register rows: bytes live on the swarm. Resolve them through
     // the signed fetch path (which handles the p2p JSON descriptor) instead
-    // of handing a magnet:/urn: URL to <img>.
+    // of handing a magnet:/urn: URL to <img>. A BARE sha256 (or legacy 40-hex
+    // btih) is a DM attachment / card / poster address, not a node path —
+    // mounting it as /api/objects/<hash> 404s on the reader's node and shows
+    // a broken image. The content-addressed ladder verifies it first.
     if (trimmed.startsWith('magnet:') || trimmed.startsWith('urn:sha256:')) return true
+    if (isContentAddress(trimmed)) return true
     if (contentUrl.startsWith(OBJECT_PATH) || contentUrl.includes(OBJECT_PATH)) {
       const id = extractObjectId(contentUrl, objectId)
       return Boolean(id && !id.startsWith('p2p-'))
@@ -340,36 +338,38 @@ export function ObjectImage({
   }, [src])
 
   useEffect(() => {
-    if ((signed && img.failed) || hasError) {
-      onMediaUnavailable?.()
-      onLoadingChange?.(false)
-    }
-  }, [signed, img.failed, hasError, onMediaUnavailable, onLoadingChange])
+    if ((signed && img.failed) || hasError) onLoadingChange?.(false)
+  }, [signed, img.failed, hasError, onLoadingChange])
 
-  // Strict availability timeout: if media cannot be resolved or fails to load,
-  // treat as unavailable so broken/loading containers collapse to 0 space.
-  // A signed fetch that is still RUNNING is not "unavailable": the bytes can
-  // still arrive, and the hook owns that deadline. But it must not spin
-  // forever: a stuck/queued fetch (the 3-slot pool behind dozens of rows) gets a
-  // HARD CAP, after which the tile says "No preview" instead of "Loading…" for
-  // the life of the session. An explicit budget (a 5s story) still wins.
+  // A terminal miss is reported in the SAME commit that learns it, so timeline
+  // rows never vanish one-by-one on an 8s timer cascade. Only surfaces that pass
+  // a NON-default budget (the viewer's 8s ceiling, the story's) need a clock —
+  // their signed fetch may otherwise stay in flight for the whole session.
   const waitingForBytes = signed && !img.failed && !unresolvable
-  const explicitBudget = unavailableTimeoutMs !== DEFAULT_UNAVAILABLE_TIMEOUT_MS
-  const budgetMs = explicitBudget
-    ? unavailableTimeoutMs
-    : waitingForBytes
-      ? Math.max(unavailableTimeoutMs, HARD_UNAVAILABLE_CAP_MS)
-      : unavailableTimeoutMs
+  const missKey = `${contentUrl || ''}|${objectId || ''}`
+  const customBudget = unavailableTimeoutMs !== DEFAULT_UNAVAILABLE_TIMEOUT_MS
+  const [budgetExpired, setBudgetExpired] = useState(false)
   useEffect(() => {
-    if (src || hasError) return
-    onLoadingChange?.(true)
-    const timer = setTimeout(() => {
-      setHasError(true)
-      onMediaUnavailable?.()
-      onLoadingChange?.(false)
-    }, budgetMs)
+    setBudgetExpired(false)
+    if (!customBudget || src || !waitingForBytes || !inView) return
+    const timer = setTimeout(() => setBudgetExpired(true), unavailableTimeoutMs)
     return () => clearTimeout(timer)
-  }, [src, hasError, budgetMs, onMediaUnavailable, onLoadingChange])
+  }, [customBudget, unavailableTimeoutMs, src, waitingForBytes, inView, missKey])
+
+  // One report per source: callers hand us fresh inline callbacks on every
+  // render, so a plain effect dependency would re-fire the miss three times.
+  const reportedMiss = useRef<string | null>(null)
+  useEffect(() => {
+    if (src || hasError || reportedMiss.current === missKey) return
+    if (waitingForBytes && !budgetExpired) {
+      onLoadingChange?.(true)
+      return
+    }
+    reportedMiss.current = missKey
+    setHasError(true)
+    onLoadingChange?.(false)
+    onMediaUnavailable?.()
+  }, [src, hasError, waitingForBytes, budgetExpired, missKey, onMediaUnavailable, onLoadingChange])
 
   if (!src) {
     if (hideUnavailable && (signed ? img.failed || unresolvable : hasError)) return null
@@ -378,7 +378,11 @@ export function ObjectImage({
     // fetch's IntersectionObserver still fires and the row promotes on load.
     if (hideUnavailable) return <div ref={placeholderRef} className="h-0 w-full" />
     const waiting = waitingForBytes
-    const seeding = signed && img.awaitingSeeder
+    // A seeder wait is bounded by the strict availability clock above: once
+    // it fires, "Waiting for poster…" becomes the honest "No preview". It is
+    // reversible — PEER_ONLINE / a resumed transfer changes `src`, clearing
+    // hasError and promoting the tile to real bytes.
+    const seeding = signed && img.awaitingSeeder && !hasError
     // One shared strip recipe for all three honest outcomes: a fetch still in
     // flight, a seeder that has not answered, and a terminal miss. The row with
     // no bytes is hidden (above) when the caller asks for hideUnavailable —

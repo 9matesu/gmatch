@@ -9,23 +9,16 @@
  *
  * This component is the missing half: a colour wash that deepens as the foe's
  * HP falls, so the stage reads as "how close is this to dying" at a glance.
- * `dmg` is 0 at full health and 1 at the killing blow, and `flashKey` bumps per
- * hit so the spike above it restarts.
+ * `dmg` is 0 at full health and 1 at the killing blow. The per-hit flash is
+ * owned by GoonPanel's `flashEl()` — this component is the wash only.
  */
-import { MONO } from './styles';
-
 export function DamageTint({
   dmg,
-  flashKey,
   crit,
-  reducedMotion,
 }: {
   /** 0 = untouched, 1 = dead. */
   dmg: number;
-  /** Bumps per hit; only its parity is read, to alternate the animation name. */
-  flashKey: number;
   crit?: boolean;
-  reducedMotion?: boolean;
 }) {
   const clamped = Math.max(0, Math.min(1, dmg));
   if (clamped <= 0) return null;
@@ -37,25 +30,10 @@ export function DamageTint({
     : 'radial-gradient(circle at 50% 50%, rgba(244,63,94,0.8), rgba(190,18,60,0.45) 70%, transparent 100%)';
 
   return (
-    <>
-      {/* The progressive part: opacity tracks damage, so it is already 0 at
-          full health and only becomes visible as the foe is worn down. */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-[3] transition-opacity duration-150 ease-out"
-        style={{ background: wash, opacity: clamped * 0.75 }}
-      />
-      {/* The per-hit part. gg-hit-flash-a / -b are identical keyframes, so
-          alternating the NAME restarts the animation in place — no `key`, so
-          nothing underneath is remounted. */}
-      {!reducedMotion && (
-        <span
-          aria-hidden="true"
-          data-testid="goon-hit-flash"
-          className={`${MONO} pointer-events-none absolute inset-0 z-[4] ${flashKey % 2 ? 'animate-[gg-hit-flash-b_0.22s_ease-out]' : 'animate-[gg-hit-flash-a_0.22s_ease-out]'}`}
-          style={{ background: wash }}
-        />
-      )}
-    </>
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-[3] transition-opacity duration-150 ease-out"
+      style={{ background: wash, opacity: clamped * 0.75 }}
+    />
   );
 }

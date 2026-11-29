@@ -4,8 +4,6 @@ import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from 'rea
 import { playPress } from '../../utils/sounds';
 import { useObjectImage } from '../../hooks/useObjectImage';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
-import { resolveMediaUrl } from '../../utils/media';
-import { contentHashFromRef } from '../../utils/contentAddressedMedia';
 import { isDmRetrying, subscribeDmRetryChanges } from '../../utils/mail-dm';
 import { GroupMembersPopover, type GroupMember } from './GroupMembersPopover';
 import {
@@ -38,7 +36,8 @@ import type { User } from '@orbit/shared';
 import type { ChatMessage } from '../../hooks/useP2P';
 import { orbitFetch } from '../../utils/api';
 import { formatDate, formatTime } from '../../utils/formatDate';
-import { ObjectImage } from '../ObjectImage';
+import { Avatar } from '../Avatar';
+import { ChatAttachment, ChatCardShare } from './ChatMedia';
 import { DropZone, readClipboard } from '../DropZone';
 import { ChatPlayerList } from './ChatPlayerList';
 import type { PeerRoster } from '../../utils/peerRoster';
@@ -52,7 +51,6 @@ import { Button, Checkbox, FeedbackState, Input, Textarea } from '../../ui/kit';
 import { BUTTON_FEEDBACK, CHAT, CHROME, classes, COLOR, FEEDBACK, FIELD, ICON, STATUS } from '../../ui/tokens';
 
 import { logger } from '../../utils/logger'
-import { GameCard } from '../cards/GameCard';
 import { SendCardModal } from '../cards/SendCardModal';
 import { useMediaPicker } from '../media/MediaPickerModal';
 import { selectionToFile } from '../media/picker';
@@ -61,7 +59,7 @@ import { EmojiReaction } from '../ui/EmojiReaction';
 import {
   cardShareFromCanonical, encodeCardToken, parseCardText, type CardShare,
 } from '../../utils/cardChat';
-import { isClickerCard, type CanonicalCard } from '../../utils/cardCollection';
+import { type CanonicalCard } from '../../utils/cardCollection';
 import {
   EMOTE_MAX_BYTES, emoteCode, hashEmoteBytes, loadEmotes, normaliseEmoteKey,
   saveEmote, validateEmoteBlob, type CustomEmote,
@@ -1203,7 +1201,7 @@ export function GMatchDMs({
                       className={classes(BUTTON_FEEDBACK, 'w-full p-2.5 flex items-center gap-3 text-left', COLOR.hoverW5)}
                     >
                       <div className="w-9 h-9 rounded-full bg-surface-raised border border-edge text-retro-muted font-medium text-xs flex items-center justify-center overflow-hidden shrink-0">
-                        {pfp ? <img src={resolveMediaUrl(pfp)} alt="" className="w-full h-full object-cover" /> : name.charAt(0).toUpperCase()}
+                        <Avatar id={p.orbitId} imageUrl={pfp} size={36} />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-medium text-retro-body truncate">{name}</div>
@@ -1256,7 +1254,7 @@ export function GMatchDMs({
                     className={classes(BUTTON_FEEDBACK, 'w-full p-3 flex items-center gap-3 border-b text-left', COLOR.edge, COLOR.hoverW5, isSelected && COLOR.glassW8)}
                   >
                     <div className="relative w-10 h-10 rounded-full bg-surface-raised border border-edge text-retro-muted shrink-0 overflow-hidden flex items-center justify-center font-medium text-xs">
-                      {pfp ? <img src={resolveMediaUrl(pfp)} alt="" className="w-full h-full object-cover" /> : name.charAt(0).toUpperCase()}
+                      <Avatar id={peerId} imageUrl={pfp} size={40} />
                       {isUnread && <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-retro-accent" />}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -1333,8 +1331,8 @@ export function GMatchDMs({
                     <Globe className="w-4 h-4" />
                   ) : isQueueGroup ? (
                     <Gamepad2 className="w-4 h-4" />
-                  ) : activePmPeer && profilePics[activePmPeer.orbitId] ? (
-                    <img src={resolveMediaUrl(profilePics[activePmPeer.orbitId])} alt="" className="w-full h-full object-cover" />
+                  ) : activePmPeer ? (
+                    <Avatar id={activePmPeer.orbitId} imageUrl={profilePics[activePmPeer.orbitId]} size={32} />
                   ) : (
                     headerTitle.charAt(0).toUpperCase()
                   )}
@@ -1424,7 +1422,7 @@ export function GMatchDMs({
              </div>
 
              {searchOpen && openTarget === 'peer' && (
-               <div className={classes(FIELD.compactShell, 'shrink-0 space-y-1')}>
+               <div className={classes(FIELD.compactShell, 'shrink-0 space-y-1 flex-col items-stretch')}>
                  <Input
                    autoFocus
                    bare
@@ -1493,7 +1491,6 @@ export function GMatchDMs({
                   title={headerTitle}
                   size="md"
                   description="No messages yet."
-                  meta={isLobbyGroup ? 'Clears every 12 hours' : undefined}
                 />
               ) : (
                 <>
@@ -1551,7 +1548,7 @@ export function GMatchDMs({
                           onClick={() => onOpenProfile?.(first.senderId)}
                           title={senderName}
                         >
-                          {pfp ? <img src={resolveMediaUrl(pfp)} alt="" className="w-full h-full object-cover" /> : senderName.charAt(0).toUpperCase()}
+                          <Avatar id={first.senderId} imageUrl={pfp} size={28} />
                         </div>
                       )}
                       <div className={`flex flex-col max-w-[86%] sm:max-w-[76%] ${isOwn ? 'items-end' : 'items-start'}`}>
@@ -1653,26 +1650,7 @@ export function GMatchDMs({
                                   <span>Message deleted</span>
                                 ) : (
                                 <>
-                                {sharedCard && (
-                                  <div className="w-32 sm:w-40 mb-1.5" onClick={(e) => e.stopPropagation()}>
-                                    <GameCard
-                                      objectId={sharedCard.mediaId || null}
-                                      identity={identity}
-                                      width={160}
-                                      height={220}
-                                      name={sharedCard.name}
-                                      value={sharedCard.value}
-                                      interactive={false}
-                                      clicker={isClickerCard({ tags: sharedCard.tags })}
-                                      footerExtra={
-                                        <span className="text-2xs leading-tight">
-                                          {sharedCard.tags.length > 0 && <span className="block truncate">{sharedCard.tags.join(' · ')}</span>}
-                                          {sharedCard.description && <span className="block truncate">{sharedCard.description}</span>}
-                                        </span>
-                                      }
-                                    />
-                                  </div>
-                                )}
+                                {sharedCard && <ChatCardShare share={sharedCard} identity={identity} />}
                                 {msg.attachmentUrl && (
                                   <button
                                     type="button"
@@ -1683,18 +1661,12 @@ export function GMatchDMs({
                                     title="Open image viewer"
                                     className={classes(BUTTON_FEEDBACK, '-mx-1 -mt-1 mb-1.5 rounded-md overflow-hidden block', COLOR.canvas, msg.text ? '' : 'mb-0')}
                                   >
-                                    <ObjectImage
-                                      contentUrl={msg.attachmentUrl}
-                                      objectId={msg.attachmentId || undefined}
-                                      contentHash={(msg as any).contentHash || contentHashFromRef(msg.attachmentUrl)}
+                                    <ChatAttachment
+                                      url={msg.attachmentUrl}
+                                      objectId={msg.attachmentId}
+                                      contentHash={(msg as any).contentHash}
                                       mimeType={msg.attachmentMime}
                                       identity={identity}
-                                      alt="Attached image"
-                                      className="max-w-64 sm:max-w-72 max-h-64 rounded-lg object-contain hover:opacity-90 transition-opacity"
-                                      videoClassName="max-w-64 sm:max-w-72 max-h-64 rounded-lg object-contain hover:opacity-90 transition-opacity"
-                                      // Attachments are shown at ≤256px: a bounded
-                                      // thumbnail, not the original.
-                                      thumb
                                     />
                                   </button>
                                 )}

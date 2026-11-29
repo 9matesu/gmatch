@@ -108,6 +108,24 @@ existing `island-recessed` rule. No document scroll.
 - 1×1 scoring is on `pointerdown` via a press layer above the art; a real click
   was verified to increment points (0 → 1) in Chromium.
 
+### Rev 4 correction (final UI wave, same day)
+
+Two earlier rev-4 lines above are superseded by the shipped markup:
+
+- The mint is a **centered modal**, not a non-blocking popup. `CardQte` owns the
+  screen for its 5s window and blocks stage input; Accept / Edit / Decline and
+  the disclosed `Drop 20%` rate are unchanged. Escape and the scrim close it.
+- The sidebar no longer owns a stats row or a skills/caps section. Points,
+  shards, heat combo and the two one-tap cap buys live in **one slim HUD on the
+  stage picture** (`clicker-hud`, `cap-row`); only the cap buttons take input.
+  The sidebar is nav → toolbar → feed/tags → footer counters.
+
+A drained foe now also HOLDS its picture until the replacement decodes: the
+store parks the visual swap in `pendingNext` and the stage commits atomically
+once its byte lookup + `Image.decode()` settle (8s ceiling; a failed decode
+advances instead of stranding the player). Grid squares follow the same rule
+per cell.
+
 ## Acceptance (1440×740, measured in a real browser)
 
 - Media >=600px with pinned dock and >=670px with loose dock.

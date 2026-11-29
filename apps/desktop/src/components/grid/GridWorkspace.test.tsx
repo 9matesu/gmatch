@@ -138,6 +138,10 @@ vi.mock('./CardQte', async () => {
   }
 })
 vi.mock('../../utils/sounds', () => ({ playPress: vi.fn() }))
+// The real QTE path mounts GameCard; keep the shell test about wiring, not art.
+vi.mock('../cards/GameCard', () => ({
+  GameCard: (p: { frame?: string }) => <div data-testid="shared-game-card" data-frame={p.frame ?? ''} />,
+}))
 vi.mock('../../services/booru', () => ({
   fetchPosts: vi.fn(async () => ({ posts: [], source: null, ok: false, offline: true })),
 }))
@@ -147,7 +151,13 @@ vi.mock('../../services/imageCache', () => ({
   cachedImageFor: vi.fn(() => undefined),
   resolveImage: vi.fn(async () => undefined),
 }))
-vi.mock('../../ui/StatsPanel', () => ({ default: () => <div data-testid="full-stats-body" /> }))
+vi.mock('../../ui/StatsPanel', async () => {
+  const actual = await vi.importActual<typeof import('../../ui/StatsPanel')>('../../ui/StatsPanel')
+  return {
+    default: () => <div data-testid="full-stats-body" />,
+    ClickerStats: actual.ClickerStats,
+  }
+})
 
 const mocks = vi.hoisted(() => ({
   mediaUrlToCachedFile: vi.fn(),
@@ -174,13 +184,18 @@ const keep = (id: string) =>
 
 /** Ticket assertions stay inside the one-shot popup. */
 const qte = () => within(screen.getByTestId('card-qte'))
-/** The six pinned sidebar sections, in their contractual order. */
+/** The pinned sidebar children: STATS, nav, toolbar, FEED. */
 const sections = () => Array.from(screen.getByTestId('sidebar').children) as HTMLElement[]
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.mintSeq.n = 0
   mocks.useRealQte = false
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })))
   vi.stubGlobal('localStorage', {
     getItem: () => null,
     setItem: () => {},
@@ -253,45 +268,83 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(document.body.innerHTML).not.toMatch(/bg-glass-|backdrop-blur/)
   })
 
-  it('is two columns: the stage holds only the picture, the sidebar holds six ordered sections', () => {
+  it('is two columns: STATS leads the sidebar, then nav, toolbar and FEED', () => {
     render(<GridWorkspace />)
     const root = screen.getByTestId('clicker-root')
-    // Direct children: stage + sidebar only (the rail/modals/QTE mount on demand).
-    expect(root.children).toHaveLength(2)
-    const [stage, sidebar] = Array.from(root.children) as HTMLElement[]
+    // The chevron tab is a fixed sibling of the stage + sidebar columns.
+    expect(root.children).toHaveLength(3)
+    const [stage, sidebar, tab] = Array.from(root.children) as HTMLElement[]
     expect(stage).toBe(screen.getByTestId('stage'))
     expect(stage).toHaveClass('stage')
     expect(stage.querySelector('[data-testid="stage-card"]')).not.toBeNull()
     expect(stage.textContent).not.toMatch(/pts|shards|dry|heat|Gallery|Browse|Cache|Actions/i)
     expect(sidebar).toBe(screen.getByTestId('sidebar'))
     expect(sidebar).toHaveClass('sidebar')
+    expect(tab).toBe(screen.getByTestId('sidebar-collapse'))
 
-    const [stats, nav, toolbar, skills, feed, footer] = sections()
+    const [stats, nav, toolbar, feed] = sections()
     expect(stats).toBe(screen.getByTestId('sidebar-stats'))
+    expect(stats.getAttribute('aria-label')).toBe('Clicker stats')
     expect(nav).toBe(screen.getByTestId('sidebar-nav'))
     expect(toolbar).toBe(screen.getByTestId('sidebar-toolbar'))
-    expect(skills).toBe(screen.getByTestId('sidebar-skills'))
     expect(feed).toBe(screen.getByTestId('feed'))
-    expect(footer).toBe(screen.getByTestId('sidebar-footer'))
+    expect(feed.getAttribute('aria-label')).toBe('FEED')
+    expect(sections()).toHaveLength(4)
   })
 
-  it('shows five icon-first MONO readouts in ONE compact row, labels only in tooltips', () => {
+  it('renders foe tags in full in FEED — the rarity label lives on the picture, not here', () => {
+    useGame.setState({
+      current: { id: 'foe-tags', tags: ['big_abs', 'bodily_fluids', 'breasts', 'brown_hair', 'curvy'] },
+    } as never)
+    render(<GridWorkspace />)
+    const feed = screen.getByTestId('feed')
+    const row = feed.children[1] as HTMLElement
+    expect(row.className).toContain('tag-scroll')
+    expect(row.className).toContain('overflow-x-auto')
+    // A keyboard-only player can focus the row and scroll to hidden tags.
+    expect(row.getAttribute('role')).toBe('group')
+    expect(row.tabIndex).toBe(0)
+    for (const tag of ['big_abs', 'bodily_fluids', 'breasts', 'brown_hair', 'curvy']) {
+      const chip = within(row).getByText(tag)
+      expect(chip.textContent).toBe(tag)
+      expect(chip.className).toContain('whitespace-nowrap')
+      expect(chip.className).not.toContain('truncate')
+    }
+    expect(screen.queryByTestId('feed-rarity')).toBeNull()
+    expect(feed.textContent).not.toMatch(/common|copper|silver|gold|diamond/i)
+  })
+
+  it('gives duplicate tags unique keys in the FEED row and the ban picker', () => {
+    // Real booru posts repeat tags (blush / small_breasts twice). key={tag}
+    // made React log a collision and remount pills on every render.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      useGame.setState({
+        current: { id: 'foe-dup', tags: ['blush', 'small_breasts', 'blush', 'small_breasts'] },
+      } as never)
+      render(<GridWorkspace />)
+      const row = screen.getByTestId('feed').children[1] as HTMLElement
+      expect(within(row).getAllByText('blush')).toHaveLength(2)
+
+      fireEvent.click(screen.getByTestId('clicker-ban'))
+      const picker = screen.getByTestId('ban-picker')
+      expect(within(picker).getAllByRole('button', { name: 'blush' })).toHaveLength(2)
+      expect(error.mock.calls.some(([msg]) => String(msg).includes('same key'))).toBe(false)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('owns the readouts once in STATS and keeps cap buys on the stage', () => {
+    useGame.setState({ points: 8338, shards: 42 } as never)
     render(<GridWorkspace />)
     const stats = screen.getByTestId('sidebar-stats')
-    const grid = stats.firstElementChild as HTMLElement
-    expect(grid.className).toContain('grid-cols-6')
-    const ids = ['stat-pts', 'stat-shards', 'stat-heat', 'stat-dry', 'stat-kos']
-    for (const id of ids) {
-      const cell = screen.getByTestId(id)
-      expect(stats).toContainElement(cell)
-      expect(cell.getAttribute('title')).toBeTruthy()
-      expect(cell.querySelector('svg')).toBeTruthy()
-      expect(cell.querySelectorAll('span')[1].className).toContain('font-mono')
-      // No visible caption repeating the icon's meaning.
-      expect(cell.textContent).not.toMatch(/pts|shards|heat|dry|KOs/i)
-    }
-    expect(screen.getByTestId('stat-pts').textContent).toContain('0')
-    expect(screen.getByTestId('stat-dry').textContent).toContain('0')
+    expect(screen.queryByTestId('sidebar-skills')).toBeNull()
+    expect(screen.queryByTestId('cap-row')).toBeNull()
+    expect(screen.queryByTestId('footer-counters')).toBeNull()
+    expect(within(stats).getByTestId('hud-pts').textContent).toBe('8,338')
+    expect(within(stats).getByTestId('hud-shards').textContent).toBe('42')
+    expect(screen.queryByText(/Dry|KOs|Minted/)).toBeNull()
   })
 
   it('renders three equal navigation columns — no duplicate Actions nav', () => {
@@ -311,65 +364,52 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.getAllByTestId('open-game-actions')).toHaveLength(1)
   })
 
-  it('renders exactly six titled 32px toolbar targets with 44px hit layers in one row — no Fit', () => {
+  it('renders the six toolbar targets in two labelled clusters with 44px hit layers — no Fit', () => {
     render(<GridWorkspace />)
     const toolbar = screen.getByTestId('sidebar-toolbar')
-    const grid = toolbar.firstElementChild as HTMLElement
-    expect(grid.className).toContain('grid-cols-[repeat(6,32px)]')
+    const clusters = within(toolbar).getAllByRole('group')
+    expect(clusters).toHaveLength(2)
+    expect(clusters.map((c) => c.getAttribute('aria-label'))).toEqual(['VIEW controls', 'RULES controls'])
+    expect(clusters[0].textContent).toContain('VIEW')
+    expect(clusters[1].textContent).toContain('RULES')
     const buttons = within(toolbar).getAllByRole('button')
     expect(buttons).toHaveLength(6)
     for (const id of ['clicker-mute', 'clicker-blur', 'clicker-ban', 'clicker-fullscreen', 'clicker-sources', 'open-game-actions']) {
       const button = screen.getByTestId(id)
       expect(button).toHaveAttribute('title')
-      expect(button.className).toContain('size-8')
+      expect(button.className).toContain('size-9')
       expect(button).toHaveAttribute('data-hit', '44')
-      expect(button.className).toContain('after:-inset-[6px]')
+      expect(button.className).toContain('after:-inset-[4px]')
     }
     expect(screen.queryByTestId('clicker-fit')).toBeNull()
     expect(document.body.textContent).not.toMatch(/Fit full image|Fill frame/)
   })
 
-  it('renders the two cap skills once with the escalated NEXT price, not the flat first price', () => {
+  it('does not duplicate the stage cap buys in the shell', () => {
     useGame.setState({
       points: 1_000,
       caps: [{ capId: 'blue', expiresAt: Number.POSITIVE_INFINITY }],
     } as never)
     render(<GridWorkspace />)
-    const skills = screen.getByTestId('sidebar-skills')
-    const grid = skills.firstElementChild as HTMLElement
-    expect(grid.className).toContain('grid-cols-2')
-    const caps = within(skills).getAllByRole('button')
-    expect(caps).toHaveLength(2)
-    expect(caps[0].textContent).toContain('1')
-    expect(caps[1].textContent).toContain('2')
-    // One E-Girl Spit pop is live: the button shows the SECOND pop (150 × 1.6
-    // = 240) and discloses the x3 it grants, never the flat first price.
-    expect(caps[0].textContent).toContain('240')
-    expect(caps[0].textContent).not.toContain('150')
-    expect(caps[0].getAttribute('aria-label')).toContain('x3 click after this pop')
-    expect(caps[0].getAttribute('title')).toContain('Costs 240 pts')
-    expect(screen.getAllByRole('button', { name: /^Buy / })).toHaveLength(2)
-    for (const cap of caps) {
-      expect(cap.className).toContain('relative')
-      expect(cap.className).toContain('after:-inset-[6px]')
-    }
+    expect(screen.queryByTestId('sidebar-skills')).toBeNull()
+    expect(screen.queryByTestId('cap-row')).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /^Buy / })).toHaveLength(0)
   })
 
-  it('keeps the feed as the only scroll area, with tags only and a short minted counter', () => {
+  it('keeps only the tag row scrollable, with pools, count and Add Tag together in FEED', () => {
     render(<GridWorkspace />)
-    const feed = screen.getByTestId('feed')
-    expect(feed.className).toContain('overflow-y-auto')
-    for (const section of ['sidebar-stats', 'sidebar-nav', 'sidebar-toolbar', 'sidebar-skills', 'sidebar-footer']) {
+    for (const section of ['feed', 'sidebar-nav', 'sidebar-toolbar', 'sidebar-footer', 'sidebar-stats']) {
       expect(screen.getByTestId(section).className).not.toContain('overflow-y-auto')
     }
+    const feed = screen.getByTestId('feed')
     expect(within(feed).getByRole('button', { name: /Add Tag/i })).toBeInTheDocument()
-    expect(within(feed).queryByTestId('card-rack')).toBeNull()
-    expect(within(feed).queryByTestId('card-qte')).toBeNull()
+    expect(within(feed).getByRole('button', { name: /^REAL$/ })).toBeInTheDocument()
+    expect(within(feed).getByRole('button', { name: /^HENTAI$/ })).toBeInTheDocument()
+    expect(within(feed).getByTestId('active-tags-count')).toBeInTheDocument()
+    expect(within(feed).getAllByRole('button')).toHaveLength(3)
+    expect(screen.queryByTestId('card-rack')).toBeNull()
+    expect(screen.queryByTestId('card-qte')).toBeNull()
     expect(screen.getAllByRole('button', { name: /Add Tag/i })).toHaveLength(1)
-    const footer = screen.getByTestId('sidebar-footer')
-    expect(footer.textContent).toContain('Minted')
-    expect(within(footer).queryByRole('button')).toBeNull()
-    expect(screen.getByTestId('clicker-root').textContent?.match(/Minted/g)).toHaveLength(1)
   })
 
   it('Tags owns the Real/Hentai selector and active tags exactly once', () => {
@@ -383,23 +423,23 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.queryByRole('tablist')).toBeNull()
   })
 
-  it('a bottom-right stage press still scores while a live ticket is on screen', () => {
+  it('mounts the mint as a centered modal that closes on scrim or Escape', () => {
     mocks.useRealQte = true
     render(<GridWorkspace />)
     fireEvent.click(screen.getByTestId('mock-mint'))
 
-    // The collapse control stands down while a ticket is live, so the popup
-    // can only live in the sidebar chrome — never over the picture.
-    const collapse = screen.getByTestId('sidebar-collapse')
-    expect(collapse).toBeDisabled()
-    fireEvent.click(collapse)
-    expect(screen.getByTestId('clicker-root')).not.toHaveClass('sidebar-collapsed')
+    const dialog = screen.getByRole('dialog', { name: 'Card found' })
+    expect(document.body).toContainElement(dialog)
+    expect(screen.getByTestId('stage')).not.toContainElement(dialog)
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(screen.getByTestId('shared-game-card')).toBeTruthy()
 
-    const panel = screen.getByTestId('card-qte-panel')
-    expect(screen.getByTestId('stage')).not.toContainElement(panel)
-    expect(panel.className).toContain('pointer-events-auto')
-    fireEvent.pointerDown(screen.getByTestId('stage-press-br'))
-    expect(mocks.stagePress).toHaveBeenCalledTimes(1)
+    fireEvent.click(dialog)
+    expect(screen.queryByTestId('card-qte')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('mock-mint'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('card-qte')).toBeNull()
   })
 
   it('opens the full Tags panel from the compact sidebar line', () => {
@@ -476,20 +516,28 @@ describe('GridWorkspace shell and sidebar', () => {
     await waitFor(() => expect(trigger).toHaveFocus())
   })
 
-  it('collapses the sidebar column with a UI-only class and restores it', () => {
+  it('collapses from a fixed chevron tab and reopens from the slim edge tab', () => {
     render(<GridWorkspace />)
     const root = screen.getByTestId('clicker-root')
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    const collapse = screen.getByTestId('sidebar-collapse')
+    expect(collapse.className).toContain('sidebar-tab')
+    expect(collapse.querySelector('svg')).toBeTruthy()
+    expect(collapse.textContent).toBe('')
+    fireEvent.click(collapse)
     expect(root).toHaveClass('sidebar-collapsed')
-    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(screen.queryByTestId('sidebar-collapse')).toBeNull()
+    const expand = screen.getByTestId('sidebar-expand')
+    expect(expand.className).toContain('sidebar-tab')
+    fireEvent.click(expand)
     expect(root).not.toHaveClass('sidebar-collapsed')
+    expect(screen.getByTestId('sidebar-collapse')).toBeTruthy()
   })
 
   it('does not duplicate tags, caps or navigation while the Actions rail is open', () => {
     render(<GridWorkspace />)
     fireEvent.click(screen.getByTestId('open-game-actions'))
     expect(screen.getAllByRole('button', { name: /Add Tag/i })).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: /^Buy / })).toHaveLength(2)
+    expect(screen.queryAllByRole('button', { name: /^Buy / })).toHaveLength(0)
     expect(screen.getAllByRole('navigation', { name: 'Clicker navigation' })).toHaveLength(1)
     expect(screen.queryByRole('tab', { name: /Caps/i })).toBeNull()
   })
@@ -618,15 +666,16 @@ describe('GridWorkspace shell and sidebar', () => {
 })
 
 describe('GridWorkspace darkroom mint', () => {
-  it('appends a minted ticket and shows the dry-KO streak in the stats grid', () => {
+  it('appends a minted ticket and feeds the STATS card count', () => {
     render(<GridWorkspace />)
-    expect(screen.getByTestId('stat-dry').getAttribute('title')).toMatch(/minted card/i)
+    expect(screen.getByLabelText('0 card tickets waiting')).toBeTruthy()
     fireEvent.click(screen.getByTestId('mock-mint'))
     expect(qte().getByText('Gold')).toBeInTheDocument()
-    // A non-minting KO increments the dry streak in the one stats cluster.
+    expect(screen.getByLabelText('1 card ticket waiting')).toBeTruthy()
+    // A non-minting KO changes no readout; the streak stays a stage-only prop.
     fireEvent.click(screen.getByTestId('mock-ko'))
-    expect(screen.getByTestId('stat-dry').textContent).toContain('1')
     expect(screen.getByTestId('stage-card')).toHaveAttribute('data-dry', '1')
+    expect(screen.getByLabelText('1 card ticket waiting')).toBeTruthy()
   })
 
   it('Accept forges the source bytes and mints a clicker card, removing only that ticket', async () => {
@@ -713,11 +762,16 @@ describe('GridWorkspace darkroom mint', () => {
     expect(mocks.createCardFromMedia).toHaveBeenCalledTimes(1)
   })
 
-  it('the footer is a counter only — there is no Accept all control', () => {
+  it('the STATS grid is read-only — only the shard-redeem control is a button', () => {
     render(<GridWorkspace />)
     fireEvent.click(screen.getByTestId('mock-mint'))
-    const footer = screen.getByTestId('sidebar-footer')
-    expect(footer.textContent).toMatch(/Minted\s*1/)
+    const stats = screen.getByTestId('sidebar-footer')
+    expect(stats.textContent).not.toMatch(/Dry|KOs|Minted/)
+    // The shards readout is deliberately a redeem button; it is the ONE
+    // interactive control in this block. No "Accept all" mint bulk action.
+    const buttons = within(stats).queryAllByRole('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].getAttribute('aria-label') || buttons[0].textContent || '').toMatch(/redemption|shards/i)
     expect(screen.queryByRole('button', { name: 'Accept all minted cards' })).toBeNull()
   })
 

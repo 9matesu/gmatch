@@ -7,6 +7,7 @@ import { encodeCommitToken } from '../../utils/duelSeed'
 import type { ChatMessage } from '../../hooks/useP2P'
 
 vi.mock('../../hooks/useObjectImage', () => ({
+  MEDIA_RETRY_EVENT: 'gmatch-media-retry',
   useObjectImage: vi.fn(() => ({ url: null, failed: false, isVideo: false, isLink: false, linkUrl: null, awaitingSeeder: false })),
 }))
 

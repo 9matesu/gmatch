@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Pencil, X } from '@phosphor-icons/react'
+import { createPortal } from 'react-dom'
+import { RARITY_TIERS, type CardRarity } from '@orbit/shared'
+import { useReducedMotion } from '../../ui/useReducedMotion'
 import type { MintTicket } from '../../game/mint'
-import { CARD_DROP_RATE } from '../../game/cardDrop'
+import { CARD_DROP_RATE, type CardFrame } from '../../game/cardDrop'
 import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
+import { GameCard } from '../cards/GameCard'
+import { cachedImageFor } from '../../services/imageCache'
 import {
+  buttonClass,
+  CHROME,
+  classes,
   COLOR,
-  ICON,
   MONO,
   MOTION,
-  RARITY,
-  SHADOW,
+  RECIPE,
   TYPE,
   WEIGHT,
-  classes,
 } from '../../ui/tokens'
 
-/** One five-second window per ticket. Not a modal: it never blocks the stage. */
+/** One five-second window per ticket. */
 const QTE_DEFAULT_MS = 5000
 /** Poll cadence. The deadline is read from the injected clock, not wall time. */
 const QTE_TICK_MS = 100
@@ -23,23 +27,8 @@ const QTE_TICK_MS = 100
 /** The printed odds — never a hidden roll (docs/CLICKER-REPLAN.md rev 3). */
 const DROP_RATE_LABEL = `Drop ${Math.round(CARD_DROP_RATE * 100)}%`
 
-/** Visual 32px control; ::after is an invisible 44px hit box (AGENTS.md). */
-const QTE_CONTROL = classes(
-  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-md border',
-  COLOR.edge,
-  COLOR.canvasSurface,
-  COLOR.fg,
-  COLOR.hoverFg,
-  COLOR.hoverEdgeStrong,
-  MOTION.transition.micro,
-  COLOR.focusRing,
-  'focus-visible:outline-none focus-visible:ring-2 cursor-pointer',
-  'disabled:cursor-not-allowed disabled:opacity-40',
-  'after:absolute after:-inset-[6px] after:content-[""]',
-)
-
 export interface CardQteProps {
-  /** The queue. Only `tickets[0]` is ever on screen; the rest are a MONO `+N`. */
+  /** The queue. Only `tickets[0]` is on screen; the rest are a MONO `+N`. */
   tickets: MintTicket[]
   onAccept: (t: MintTicket) => void
   onEdit: (t: MintTicket) => void
@@ -113,10 +102,10 @@ function useTicketDeadline(
 }
 
 /**
- * The one-shot card popup. A fixed, `pointer-events-none` layer sits over the
- * viewport; only the small solid panel re-enables pointer events, so pressing
- * the picture still scores. Escape declines the current ticket like Decline —
- * this is deliberately NOT a modal and never traps focus.
+ * The one-shot card reveal is a REAL centered modal for its 5s window: one
+ * scrim, the same `GameCard` the Cards tab uses, and the three actions. Escape
+ * and a scrim click both decline; focus returns to whatever opened it. A modal
+ * above this one (the Create Card forge) owns the first Escape.
  */
 export default function CardQte({
   tickets,
@@ -138,53 +127,110 @@ export default function CardQte({
     onDecline(ticket)
     onExpire?.(ticket)
   }, isPending)
+  const reduceMotion = useReducedMotion()
+
+  const panelRef = useRef<HTMLElement>(null)
+  const ticketRef = useRef(ticket)
+  const declineRef = useRef(onDecline)
+  ticketRef.current = ticket
+  declineRef.current = onDecline
 
   useEffect(() => {
-    if (!ticket) return
+    const current = ticketRef.current
+    if (!current) return
+    const trigger = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // A real modal above this popup owns the first Escape. Use the same
-      // marker the three clicker browse shells and the nested viewer use.
-      if (document.querySelector('[role="dialog"]') || document.querySelector(NESTED_VIEWER_SELECTOR)) return
-      e.preventDefault()
-      onDecline(ticket)
+      if (e.key === 'Escape') {
+        // One Escape closes ONE layer: a real dialog above ours (the forge) or
+        // the nested keepsake viewer stands down first.
+        if (
+          document.querySelector('[role="dialog"]:not([data-card-qte-modal])') ||
+          document.querySelector(NESTED_VIEWER_SELECTOR)
+        ) {
+          return
+        }
+        e.preventDefault()
+        if (ticketRef.current) declineRef.current(ticketRef.current)
+        return
+      }
+      if (e.key !== 'Tab') return
+      const focusables = Array.from(
+        panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [],
+      )
+      if (focusables.length === 0) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [ticket, onDecline])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      if (trigger?.isConnected) requestAnimationFrame(() => trigger.focus())
+    }
+  }, [ticket?.id])
 
   if (!ticket) return null
 
-  const drop = (ticket as MintTicket & { drop?: { rarity?: string } }).drop
-  const rarity = String(drop?.rarity ?? ticket.rarity)
-  const tier = RARITY[rarity.toLowerCase() as keyof typeof RARITY] ?? COLOR.fg
+  const drop = (ticket as MintTicket & { drop?: { rarity?: string; frame?: string; name?: string } }).drop
+  const rarityKey = String(drop?.rarity ?? ticket.rarity).toLowerCase() as CardRarity
+  const tier = RARITY_TIERS[rarityKey] ?? RARITY_TIERS.common
+  const frame = (drop?.frame ?? 'chrome') as CardFrame
+  const src = ticket.source ? cachedImageFor(ticket.source) ?? ticket.source : undefined
+  const rarity = tier.label
 
-  return (
+  return createPortal(
     <div
       data-testid="card-qte"
-      className="pointer-events-none fixed bottom-[calc(var(--dock-h)+0.5rem)] right-3 z-[var(--z-picker)]"
+      data-card-qte-modal=""
+      role="dialog"
+      aria-modal="true"
+      aria-label="Card found"
+      className={classes(RECIPE.modalOverlay, 'items-center justify-center')}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) declineRef.current(ticket)
+      }}
     >
       <section
+        ref={panelRef}
+        tabIndex={-1}
         data-testid="card-qte-panel"
-        role="group"
-        aria-label="Minted card"
         className={classes(
-          // Opaque canvas fill, never `solid-panel` (that resolves to
-          // --color-glass / --panel-alpha) and never a glass/blur tier.
-          'pointer-events-auto flex w-40 flex-col gap-1 rounded-lg border bg-surface-canvas p-2',
-          COLOR.edge,
-          SHADOW.panel,
+          CHROME.overlayPanel,
+          'flex max-h-[calc(100dvh-2rem)] w-[min(22rem,calc(100vw-2rem))] flex-col items-center gap-3 overflow-y-auto overscroll-contain styled-scrollbar p-4 outline-none',
+          !reduceMotion && MOTION.keyframe.pop,
         )}
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className={classes(MONO, TYPE.caption, WEIGHT.bold, 'uppercase truncate', tier)}>
-            {rarity}
-          </span>
+        <header className="flex w-full items-center justify-between gap-2">
+          <h2 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>Card found</h2>
           <span data-testid="qte-countdown" className={classes(MONO, TYPE.caption, COLOR.muted)}>
             {secondsLeft}s
           </span>
-        </div>
-        <div className="flex items-center justify-between gap-2">
+        </header>
+
+        {/* The SAME premium card as the Cards tab: frame finish, rarity accent
+            and 3D tilt come from GameCard, never a second card skin here. */}
+        <GameCard
+          objectId={null}
+          src={src}
+          width={180}
+          height={240}
+          name={drop?.name ?? `${tier.label} find`}
+          rarity={tier}
+          frame={frame}
+          clicker
+          interactive={!reduceMotion}
+          className="max-w-full"
+        />
+
+        <div className="flex w-full items-center justify-between gap-2">
           <span data-testid="qte-drop-rate" className={classes(MONO, TYPE.caption, COLOR.muted)}>
             {DROP_RATE_LABEL}
           </span>
@@ -194,42 +240,44 @@ export default function CardQte({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-3 gap-1">
+
+        <div className="grid w-full grid-cols-3 gap-1.5">
           <button
             type="button"
             data-testid="qte-accept"
             aria-label={`Accept minted card: ${rarity}`}
-            title="Accept"
+            title="Forge this card now"
             disabled={isPending}
             onClick={() => onAccept(ticket)}
-            className={QTE_CONTROL}
+            className={buttonClass('primary', 'sm', 'w-full')}
           >
-            <Check className={ICON.sm} aria-hidden="true" />
+            Accept
           </button>
           <button
             type="button"
             data-testid="qte-edit"
             aria-label={`Edit minted card: ${rarity}`}
-            title="Edit"
+            title="Open the card creator"
             disabled={isPending}
             onClick={() => onEdit(ticket)}
-            className={QTE_CONTROL}
+            className={buttonClass('secondary', 'sm', 'w-full')}
           >
-            <Pencil className={ICON.sm} aria-hidden="true" />
+            Edit
           </button>
           <button
             type="button"
             data-testid="qte-decline"
             aria-label={`Decline minted card: ${rarity}`}
-            title="Decline"
+            title="Discard this card for free"
             disabled={isPending}
             onClick={() => onDecline(ticket)}
-            className={QTE_CONTROL}
+            className={buttonClass('ghost', 'sm', 'w-full')}
           >
-            <X className={ICON.sm} aria-hidden="true" />
+            Decline
           </button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

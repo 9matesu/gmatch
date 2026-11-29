@@ -122,7 +122,7 @@ function saveIndex() {
   if (!indexPath) return
   try {
     const rows = Object.entries(meta)
-      .map(([url, m]) => ({ url, key: m.key, hash: m.hash || '', mime: m.mime, bytes: m.bytes, ts: m.ts || 0 }))
+      .map(([url, m]) => ({ url, key: m.key, hash: m.hash || '', mime: m.mime, bytes: m.bytes, ts: m.ts || 0, tags: m.tags || [] }))
       .sort((a, b) => (b.ts || 0) - (a.ts || 0))
       .slice(0, INDEX_MAX_ENTRIES)
     fs.writeFileSync(indexPath, JSON.stringify(rows), 'utf8')
@@ -159,6 +159,7 @@ function loadIndex() {
         mime: typeof r.mime === 'string' ? r.mime : 'application/octet-stream',
         bytes: Number(r.bytes) || 0,
         ts: Number(r.ts) || 0,
+        tags: Array.isArray(r.tags) ? r.tags.filter((t) => typeof t === 'string').slice(0, 40) : [],
       }
     }
   } catch {
@@ -232,12 +233,19 @@ function list() {
       mime: m.mime,
       bytes: m.bytes,
       ts: m.ts || 0,
+      tags: m.tags || [],
     }
     // One picture, one tile: mirrors serving identical bytes share a content
     // hash AND a single .enc file. Keep the newest sighting so a viewer that
     // clicks a row still lands on a url that resolves from disk.
     const id = row.hash || row.local
     const prev = byContent.get(id)
+    if (prev) {
+      // Identical bytes may arrive under mirrors with DIFFERENT tag sets. The
+      // gate must see every term the picture was ever cached under, or banning
+      // one mirror's tag would let the same bytes back in via another url.
+      row.tags = [...new Set([...(prev.tags || []), ...row.tags])].slice(0, 40)
+    }
     if (!prev || row.ts > prev.ts) byContent.set(id, row)
   }
   if (pruned) saveIndex()
@@ -293,10 +301,16 @@ async function fetchBinary(url, redirects = 3) {
   }
 
   if (electronNet && typeof electronNet.fetch === 'function') {
+    // electronNet.fetch has no built-in timeout: a hung host left the IPC
+    // promise pending forever and stalled the cache lane.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), IMG_TIMEOUT_MS)
+    timer.unref?.()
     try {
       const res = await electronNet.fetch(url, {
         headers: reqHeaders,
         redirect: 'follow',
+        signal: controller.signal,
       })
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`)
@@ -320,6 +334,8 @@ async function fetchBinary(url, redirects = 3) {
       if (err && /HTTP \d+/.test(err.message)) throw err
       if (err && /file too large/.test(err.message)) throw err
       /* fallback to node http/https */
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -373,7 +389,7 @@ async function fetchBinary(url, redirects = 3) {
  * Hit → touch (LRU) + return. Miss → download into RAM, return.
  * Returns null on any failure (renderer falls back to the remote URL).
  */
-async function cacheImage(url) {
+async function cacheImage(url, tags) {
   try {
     if (!url) return null
     const hit = meta[url]
@@ -427,6 +443,9 @@ async function cacheImage(url) {
       mime: mime || 'application/octet-stream',
       bytes: buf.length,
       ts: Date.now(),
+      // Persist the foe's tags with the bytes so the cache viewer can apply
+      // the SAME blocklist/exclude gate after a restart.
+      tags: Array.isArray(tags) ? tags.filter((t) => typeof t === 'string').slice(0, 40) : [],
     }
     saveIndex()
     emitCacheUpdated()
@@ -649,7 +668,7 @@ async function serveImage(request) {
 /** Test seam: plant a url -> file entry (no network, no bytes). */
 function setMeta(url, entry) {
   if (!url || !entry?.key) return false
-  meta[url] = { key: entry.key, hash: entry.hash || '', mime: entry.mime || 'application/octet-stream', bytes: Number(entry.bytes) || 0, ts: Number(entry.ts) || Date.now() }
+  meta[url] = { key: entry.key, hash: entry.hash || '', mime: entry.mime || 'application/octet-stream', bytes: Number(entry.bytes) || 0, ts: Number(entry.ts) || Date.now(), tags: Array.isArray(entry.tags) ? entry.tags.slice(0, 40) : [] }
   return true
 }
 

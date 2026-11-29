@@ -1,5 +1,7 @@
 import type { FeedPost } from '../../components/feed/GMatchFeed'
 import { readPostContent, type PostLike } from '../../components/feed/postModel'
+import { resolveObjectRefId } from '../../utils/objectRef'
+import { isContentAddress } from '../../utils/contentAddressedMedia'
 import { findUserById } from '../../utils/userLookup'
 import { signedNameFor } from '../../game/nameDirectory'
 import { isDefaultPeerName, type User } from '@orbit/shared'
@@ -56,6 +58,75 @@ export interface FeedProjectionInput {
   myProfile: { displayName: string }
   /** Server media arrays -> `mediaUrls` for the carousel. */
   normalizePost?: (post: FeedPost) => FeedPost
+  /**
+   * Keys whose bytes THIS device actually holds (object id + content hash,
+   * plus the encrypted disk-cache index and the vault refs). A media row that
+   * needs local bytes is excluded unless one of its keys is here — decided in
+   * the projection, so no empty card is ever painted and no per-tile timer has
+   * to remove it later. Text-only rows ignore this.
+   * Undefined means "no gate" (pure callers without a local store, or a feed
+   * whose local store has not hydrated yet).
+   */
+  availableMedia?: ReadonlySet<string>
+  /**
+   * True once the caller's local object store has finished hydrating. Until
+   * then `availableMedia` is knowingly incomplete (it starts empty), so the
+   * gate MUST NOT run — an empty first paint is worse than a row that briefly
+   * resolves through ObjectImage's reversible hide. The caller passes this
+   * only after its async gallery/indexedDB read settles.
+   */
+  itemsHydrated?: boolean
+}
+
+/**
+ * Rows whose media cannot come from the network: a bare object id, an
+ * `/api/objects` path, a `urn:`/`magnet:` descriptor or a content hash. A
+ * text-only row is content and always renders; an http(s)/blob/data/gmcache
+ * row paints directly and needs no local proof.
+ */
+export function requiresLocalBytes(post: FeedPost): boolean {
+  const media = readPostContent(post as PostLike).media ?? []
+  if (media.length === 0) return false
+  return media.some((item) => {
+    const url = (item.url || '').trim()
+    if (!url) return true
+    return !/^(https?:|data:|blob:|gmcache:|vault:|idle-file:)/i.test(url)
+  })
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * A row the NODE can serve from its own object route: an `/api/objects/<id>`
+ * path, a bare UUID (which `resolveMediaUrl` maps to that route) or a urn whose
+ * inner id is a UUID. These are NOT local-swarm-only rows — the node streams
+ * the bytes it holds, and `ObjectImage`'s `hideUnavailable` collapses the tile
+ * honestly when it holds none. The synchronous gate must therefore never drop
+ * them just because this device's gallery has not hydrated yet.
+ */
+export function isNodeServablePost(post: FeedPost): boolean {
+  const media = readPostContent(post as PostLike).media ?? []
+  return media.some((item) => {
+    const url = (item.url || '').trim()
+    if (/^\/api\/objects\//i.test(url)) return true
+    const id = resolveObjectRefId(url) || (item as { id?: string }).id
+    return Boolean(id && UUID_RE.test(id))
+  })
+}
+
+/** Every local key a row can be proved by: id, content hash and ref id. */
+export function mediaKeysFor(post: FeedPost): string[] {
+  const keys = new Set<string>()
+  if (post.id) keys.add(post.id)
+  const declared = (post as FeedPost & { content_hash?: string | null }).content_hash
+  if (declared) keys.add(declared)
+  const media = readPostContent(post as PostLike).media ?? []
+  for (const item of media) {
+    const id = resolveObjectRefId(item.url) || item.id
+    if (id) keys.add(id)
+    if (isContentAddress(id)) keys.add(id.toLowerCase())
+  }
+  return [...keys]
 }
 
 /** The subset of an `OrbitObject` the feed reads. Kept structural so tests can
@@ -145,7 +216,7 @@ export function projectFeed(input: FeedProjectionInput): FeedPost[] {
   const {
     items, optimisticPosts, localPending, pinnedPosts, peerFeedPosts,
     serverPosts, repostedPosts, myProfilePosts, deletedPostIds, archivedPostIds,
-    users, profilePics, identity, myProfile, normalizePost,
+    users, profilePics, identity, myProfile, normalizePost, availableMedia, itemsHydrated,
   } = input
 
   const selfId = identity?.orbitId ?? null
@@ -274,6 +345,16 @@ export function projectFeed(input: FeedProjectionInput): FeedPost[] {
   const out: FeedPost[] = []
   for (const p of merged) {
     if (seen.has(p.id)) continue
+    // Deterministic, synchronous availability gate: a row that needs local
+    // bytes and has none is NOT in the timeline at all. No empty card, no
+    // "No preview" strip, no timer that deletes it a second later. Another
+    // source of the same id may still carry a provable key, so do not mark it
+    // seen when this one is skipped. The gate ONLY runs after the caller's
+    // local store has hydrated; before that the set is knowingly incomplete
+    // and would empty a real feed. A node-served object row always survives —
+    // the node answers it, and ObjectImage owns the reversible hide.
+    if (itemsHydrated && availableMedia && requiresLocalBytes(p) && !isNodeServablePost(p)
+        && !mediaKeysFor(p).some((k) => availableMedia.has(k))) continue
     seen.add(p.id)
     if (selfId && p.author_id === selfId) {
       out.push({

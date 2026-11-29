@@ -335,9 +335,45 @@ describe('feed battle', () => {
     expect(s.gallery).toHaveLength(1)
     expect(s.defeated).toBe(1)
     expect(s.points).toBeGreaterThan(0) // click pts + kill bonus
-    expect(s.current?.id).toBe('b2') // next foe steps up at full scaled HP
-    expect(s.foeMaxHp).toBeGreaterThan(3)
-    expect(s.foeHp).toBe(s.foeMaxHp)
+    // The drained picture is HELD until the renderer confirms decode.
+    expect(s.current?.id).toBe('b1')
+    expect(s.foeHp).toBe(0)
+    expect(s.imageReady).toBe(false)
+    expect(s.pendingNext?.current?.id).toBe('b2')
+    useGame.getState().commitNextFoe()
+    const committed = useGame.getState()
+    expect(committed.current?.id).toBe('b2') // next foe steps up at full scaled HP
+    expect(committed.pendingNext).toBeNull()
+    expect(committed.foeMaxHp).toBeGreaterThan(3)
+    expect(committed.foeHp).toBe(committed.foeMaxHp)
+  })
+
+  it('holds the drained foe until commit and never strands the player on decode failure', () => {
+    useGame.setState({
+      current: foe('hold-1'),
+      imageReady: true,
+      queue: [foe('hold-2')],
+      foeHp: 1,
+      foeMaxHp: 1,
+      foeClicks: 0,
+      defeated: 0,
+      points: 0,
+      gallery: [],
+      tags: [setupTag('aaa')], // a live feed tag keeps the deterministic refetch honest
+    })
+    expect(useGame.getState().clickImage().killed).toBe(true)
+    const held = useGame.getState()
+    expect(held.current?.id).toBe('hold-1') // old picture still mounted
+    expect(held.pendingNext?.current?.id).toBe('hold-2')
+    expect(held.imageReady).toBe(false)
+    // No pts while the swap is pending (the picture is not the new foe yet).
+    expect(useGame.getState().clickImage().gain).toBe(0)
+    // A decode that never succeeds must not trap the stage: navigation flushes
+    // the held swap and the next foe is live again.
+    useGame.getState().advanceFeed()
+    const moved = useGame.getState()
+    expect(moved.pendingNext).toBeNull()
+    expect(moved.current?.id).toBe('hold-2')
   })
 
   it('KO auto-discovers the foe tags as buyable market offers', () => {
@@ -416,6 +452,7 @@ describe('feed battle', () => {
     let killed = false
     for (let i = 0; i < 20 && !killed; i++) killed = useGame.getState().clickImage().killed
     expect(killed).toBe(true)
+    useGame.getState().commitNextFoe()
     expect(useGame.getState().current?.id).toBe('b2')
     expect(useGame.getState().goBack()).toBe(true)
     const s = useGame.getState()
@@ -875,6 +912,27 @@ describe('3x3 grid mode', () => {
     expect(s.gallery).toHaveLength(1)
     expect(s.defeated).toBe(1)
     expect(s.grid).toHaveLength(GRID_SIZE)
+  })
+
+  it('a drained square holds its picture at cleared HP until commit, then swaps', () => {
+    useGame.setState({ queue: dozen(), grid: [] })
+    useGame.getState().setViewMode('grid')
+    const beforeId = useGame.getState().grid[0].post.id
+    let killed = false
+    for (let i = 0; i < 50 && !killed; i++) killed = useGame.getState().clickCell(0).killed
+    expect(killed).toBe(true)
+    const held = useGame.getState()
+    // Cleared HP but the SAME picture is still on the board.
+    expect(held.grid[0].post.id).toBe(beforeId)
+    expect(held.grid[0].hp).toBe(0)
+    expect(held.pendingNext?.grid[0].post.id).not.toBe(beforeId)
+    // A held square cannot be scored twice.
+    expect(useGame.getState().clickCell(0).gain).toBe(0)
+    useGame.getState().commitNextFoe()
+    const committed = useGame.getState()
+    expect(committed.grid[0].post.id).not.toBe(beforeId)
+    expect(committed.grid[0].hp).toBe(committed.grid[0].maxHp)
+    expect(committed.pendingNext).toBeNull()
   })
 
   it('skipGrid swaps the board for a fresh one and stacks history; undoGrid restores it', () => {

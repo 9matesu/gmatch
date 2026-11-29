@@ -37,6 +37,7 @@ import type { OrbitObject as StoryItem } from '@orbit/shared';
 import { generateFallbackName, isDefaultPeerName } from '@orbit/shared';
 import { signedNameFor } from '../../game/nameDirectory';
 import { MEDIA_RETRY_EVENT } from '../../hooks/useObjectImage';
+import { PEER_ONLINE_EVENT } from '../../utils/p2pSwarm';
 import { countHidden, isRenderable } from './isRenderable';
 import { displayMedia, readPostContent } from './postModel';
 import { PostBody } from './PostBody';
@@ -50,6 +51,7 @@ import { Avatar } from '../Avatar';
 import CachedImg from '../../ui/CachedImg';
 import { NativeVideoPlayer } from '../media/NativeVideoPlayer';
 import { isVideoPost } from '../../utils/media';
+import { isContentAddress } from '../../utils/contentAddressedMedia';
 import { vaultBridge } from '../../services/vault';
 import {
   classes, CHROME, COLOR, DIALOG_WIDTH, GAP, ICON, LAYOUT, MOTION, PADDING_X,
@@ -66,6 +68,16 @@ function siblingMimesFor(post: FeedPost): string[] {
  * One regex instead of eight startsWith calls per row per render.
  */
 const OBJECT_URL_RE = /^(?:\/api\/objects\/|vault:|magnet:|urn:sha256:|p2p-)/;
+
+/**
+ * A bare sha256 (or legacy 40-hex btih) is a CONTENT address, not a node path.
+ * `resolveMediaUrl` would turn it into `<base>/<hash>` — a doomed URL that no
+ * signed route answers. It must take the ObjectImage/content-addressed ladder,
+ * like every other descriptor, with the hash passed through as `contentHash`.
+ */
+function isBareContentRef(url?: string | null): boolean {
+  return isContentAddress((url || '').trim());
+}
 
 /**
  * Video detection is pure per (mime, url, media), so it is computed once per
@@ -642,12 +654,10 @@ function GMatchFeedImpl({
   // "for you" order — the "latest" order does not depend on the clock at all.
   //
   // A row is shown as soon as it EXISTS (text is content). A row whose MEDIA
-  // bytes are terminally missing is NOT unmounted and NOT turned into a text
-  // card: ObjectImage's `hideUnavailable` keeps the media slot at zero height,
-  // and the article stays mounted so the App's reconcile (60s / focus / peer
-  // online) can dispatch MEDIA_RETRY_EVENT and fill the SAME tile. While dead,
-  // only the byline/words/actions are hidden — no new label is invented.
-  // The mark is display-only and is cleared on retry and on the first load.
+  // bytes are terminally missing is HIDDEN REVERSIBLY, never shown as an empty
+  // card: it leaves the visible projection but stays mounted at zero size so
+  // its own `onLoad` can promote it straight back. A retry wave or PEER_ONLINE
+  // re-checks every hidden row. No label, spinner or bordered shell is invented.
   const hiddenCount = useMemo(() => countHidden(posts), [posts]);
   const [deadPosts, setDeadPosts] = useState<Set<string>>(() => new Set());
   const markMediaDead = useCallback((id: string) => {
@@ -662,18 +672,22 @@ function GMatchFeedImpl({
     });
   }, []);
   useEffect(() => {
-    // A retry wave means bytes may have arrived: give every marked row another
-    // chance. ObjectImage re-resolves on the same event; a still-dead row marks
-    // itself again after its own bounded probe.
+    // A retry wave OR a peer coming online means bytes may have arrived: every
+    // marked row gets another chance. ObjectImage re-resolves on the same
+    // signal; a still-dead row marks itself again after its own bounded probe.
     const onRetry = () => setDeadPosts((prev) => (prev.size ? new Set() : prev));
     window.addEventListener(MEDIA_RETRY_EVENT, onRetry);
-    return () => window.removeEventListener(MEDIA_RETRY_EVENT, onRetry);
+    window.addEventListener(PEER_ONLINE_EVENT, onRetry);
+    return () => {
+      window.removeEventListener(MEDIA_RETRY_EVENT, onRetry);
+      window.removeEventListener(PEER_ONLINE_EVENT, onRetry);
+    };
   }, []);
   /** How many rows the projection actually produced — the count the empty copy
    *  needs, computed once instead of re-deriving it inside the memo. */
   const visiblePostCount = useMemo(
-    () => posts.filter((p) => !p.is_archived).length,
-    [posts],
+    () => posts.filter((p) => !p.is_archived && !deadPosts.has(p.id)).length,
+    [posts, deadPosts],
   );
   const visiblePosts = useMemo(
     // Text-only posts have no media to miss; text is content and never hides.
@@ -1230,7 +1244,7 @@ function GMatchFeedImpl({
             const media = displayMedia(post, content);
             const textOnly = !media;
             const mediaUrl = media?.url || '';
-            const isObjectMedia = OBJECT_URL_RE.test(mediaUrl) || !mediaUrl;
+            const isObjectMedia = OBJECT_URL_RE.test(mediaUrl) || !mediaUrl || isBareContentRef(mediaUrl);
             const isVideo = videoCache(post);
            const isNewPost = animatedPostIds.has(post.id);
             // A single-media post whose bytes are gone is a zero-height mount,
@@ -1303,12 +1317,14 @@ function GMatchFeedImpl({
                 onContextMenu={(e) => { e.preventDefault(); openPostMenu(post, { x: e.clientX, y: e.clientY }) }}
                 className={classes(
                   'cv-row relative flex flex-col break-inside-avoid overflow-hidden',
-                  // A single-media row whose bytes are gone collapses entirely
-                  // — no empty bordered bar. The article and ObjectImage stay
-                  // mounted so a retry can fill the very same tile again.
-                  collapseDead || expanded
-                    ? 'h-0 mb-0 p-0 border-0 bg-transparent'
-                    : classes('mb-3', COLOR.surfaceRaised, 'border', COLOR.edge, RADIUS.control),
+                  // A single-media row whose bytes are gone leaves the layout
+                  // entirely — no empty bordered bar. It stays mounted so its
+                  // own onLoad (or a retry wave) can fill the very same tile.
+                  collapseDead
+                    ? 'absolute invisible w-0 h-0 mb-0 p-0 border-0 bg-transparent overflow-hidden pointer-events-none'
+                    : expanded
+                      ? 'h-0 mb-0 p-0 border-0 bg-transparent'
+                      : classes('mb-3', COLOR.surfaceRaised, 'border', COLOR.edge, RADIUS.control),
                   isNewPost ? 'animate-orbit-feed-in' : '',
                 )}
               >
@@ -1354,7 +1370,7 @@ function GMatchFeedImpl({
                         const item = multiMedia[currentIdx];
                         const url = item.url;
                         const mime = item.mimeType;
-                        const isObj = url.includes('/api/objects/') || url.startsWith('vault://') || !url || url.startsWith('magnet:') || url.startsWith('urn:sha256:') || url.startsWith('p2p-');
+                        const isObj = url.includes('/api/objects/') || url.startsWith('vault://') || !url || url.startsWith('magnet:') || url.startsWith('urn:sha256:') || url.startsWith('p2p-') || isBareContentRef(url);
                         const isVid = isVideoPost(mime, url, siblingMimesFor(post));
                         return (
                           <>
@@ -1362,7 +1378,7 @@ function GMatchFeedImpl({
                               <ObjectImage
                                 objectId={item.id}
                                 contentUrl={url}
-                                contentHash={post.content_hash}
+                                contentHash={isBareContentRef(url) ? url.toLowerCase() : post.content_hash}
                                 identity={identity}
                                 mimeType={mime}
                                 className="w-full h-auto max-h-(--max-h-dialog-fit) object-contain rounded-none"
@@ -1429,7 +1445,7 @@ function GMatchFeedImpl({
                         <ObjectImage
                           objectId={media?.id || post.id}
                           contentUrl={mediaUrl}
-                          contentHash={post.content_hash}
+                          contentHash={isBareContentRef(mediaUrl) ? mediaUrl.toLowerCase() : post.content_hash}
                           identity={identity}
                           mimeType={media?.mimeType}
                           className="w-full h-auto max-h-(--max-h-dialog-fit) object-contain rounded-none"
@@ -1866,12 +1882,16 @@ function GMatchFeedImpl({
             className={classes(
               CHROME.overlayPanel, MOTION.keyframe.pop,
               LAYOUT.center, DIALOG_WIDTH.lg, 'w-full',
-              'max-h-full overflow-y-auto styled-scrollbar',
+              // Two columns need room; keep the token at small widths so the
+              // existing contract and tests hold, widen only from md up.
+              'md:max-w-[min(1120px,calc(100vw-2rem))]',
+              'max-h-full overflow-y-auto overscroll-contain styled-scrollbar',
             )}
             onClick={(e) => e.stopPropagation()}
           >
             <ProfileExpandedPost
               post={expandedPost}
+              columns
               onClose={closeExpanded}
               identity={identity}
               profilePics={profilePics}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 // Signed objects render from a fetched blob; the placeholder must not claim
@@ -62,12 +62,14 @@ describe('ObjectImage placeholder (T-W3)', () => {
     expect(screen.getByText('No preview')).toBeInTheDocument()
   })
 
-  it('says "Waiting for poster…" (not "No preview") when no seeder answered', () => {
+  it('replaces "Waiting for poster…" with an honest miss on first paint', () => {
+    // A bounded ladder reports the terminal miss in the same commit — no
+    // waiting strip that persists for 8s and then disappears tile by tile.
     hookState.failed = true
     hookState.awaitingSeeder = true
     render(<ObjectImage contentUrl="/api/objects/abc" identity={identity} />)
-    expect(screen.getByText('Waiting for poster…')).toBeInTheDocument()
-    expect(screen.queryByText('No preview')).toBeNull()
+    expect(screen.queryByText('Waiting for poster…')).toBeNull()
+    expect(screen.getByText('No preview')).toBeInTheDocument()
   })
 
   it('renders the fetched blob once the signed image resolves', () => {
@@ -138,6 +140,18 @@ describe('ObjectImage placeholder (T-W3)', () => {
     expect(rec.cardId).toBe(uuid)
   })
 
+  it('treats a bare content hash as signed media, never a raw /api/objects img', () => {
+    // A DM card / poster may arrive as the sha256 itself. resolveMediaUrl
+    // would turn it into /api/objects/<hash> — a doomed request on a node
+    // that does not hold the row, and a broken <img>. The signed ladder owns it.
+    rec.cardId = null
+    const { container } = render(
+      <ObjectImage contentUrl={'a'.repeat(64)} identity={identity} alt="card" />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(rec.cardId).toBe('a'.repeat(64))
+  })
+
   it('addresses a sha256-hex urn by its hex object id', () => {
     const hex = 'a'.repeat(64)
     rec.cardId = null
@@ -146,19 +160,74 @@ describe('ObjectImage placeholder (T-W3)', () => {
   })
 })
 
-describe('ObjectImage strict availability (2026-11-24)', () => {
-  it('hides a loading tile (no strip) while the signed fetch is in flight, without unmounting it', () => {
-    // Hide-until-available: no bytes yet -> no space and no "Loading media..."
-    // strip, but the element stays mounted (0-height, ref kept) so the deferred
-    // signed fetch's IntersectionObserver still fires and the row promotes.
-    vi.useFakeTimers()
-    try {
-      const { container } = render(<ObjectImage contentUrl="/api/objects/pending" identity={identity} hideUnavailable />)
-      act(() => { vi.advanceTimersByTime(30_000) })
-      expect(screen.queryByText('Loading media...')).toBeNull()
-      expect(container.querySelector('.h-0')).not.toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
+describe('ObjectImage availability is immediate, never staged', () => {
+  it('keeps a zero-height mounted ref while a signed fetch is in flight', () => {
+    // ChatMedia relies on this branch: no empty strip, but the element stays
+    // mounted so a late peer / resumed transfer can promote it in place.
+    const gone = vi.fn()
+    const { container } = render(
+      <ObjectImage contentUrl="/api/objects/pending" identity={identity} hideUnavailable onMediaUnavailable={gone} />,
+    )
+    expect(screen.queryByText('Loading media...')).toBeNull()
+    expect(container.querySelector('.h-0')).not.toBeNull()
+    expect(gone).not.toHaveBeenCalled()
+  })
+
+  it('reports a terminal miss on FIRST paint — no waiting strip, no 8s timer', () => {
+    // The user sees rows vanish one-by-one when every tile starts its own
+    // availability clock. The decision must be deterministic and immediate.
+    hookState.failed = true
+    hookState.awaitingSeeder = true
+    const unavailable = vi.fn()
+    render(
+      <ObjectImage contentUrl="urn:sha256:poster-hash" identity={identity} onMediaUnavailable={unavailable} />,
+    )
+    expect(screen.queryByText('Waiting for poster…')).toBeNull()
+    expect(screen.getByText('No preview')).toBeInTheDocument()
+    expect(unavailable).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides a dead DM attachment immediately — no broken img, no empty strip', () => {
+    hookState.failed = true
+    const { container } = render(
+      <ObjectImage contentUrl="magnet:?xt=urn:btih:abc" identity={identity} hideUnavailable alt="dm" />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.queryByText('No preview')).toBeNull()
+    // Pending tiles keep the zero-height mounted ref (asserted above) — a
+    // terminally failed descriptor is simply absent, never a visible stub.
+  })
+})
+
+describe('ObjectImage non-default availability budget', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('reports the miss once when a non-default budget expires with no bytes', () => {
+    const unavailable = vi.fn()
+    render(
+      <ObjectImage
+        contentUrl="/api/objects/pending"
+        identity={identity}
+        unavailableTimeoutMs={8000}
+        onMediaUnavailable={unavailable}
+      />,
+    )
+    expect(unavailable).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(7999) })
+    expect(unavailable).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(unavailable).toHaveBeenCalledTimes(1)
+    act(() => { vi.advanceTimersByTime(20000) })
+    expect(unavailable).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the default path immediate — no budget clock to wait on', () => {
+    hookState.failed = true
+    const unavailable = vi.fn()
+    render(<ObjectImage contentUrl="/api/objects/dead" identity={identity} onMediaUnavailable={unavailable} />)
+    expect(unavailable).toHaveBeenCalledTimes(1)
+    act(() => { vi.advanceTimersByTime(20000) })
+    expect(unavailable).toHaveBeenCalledTimes(1)
   })
 })

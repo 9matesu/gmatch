@@ -236,6 +236,13 @@ const FAILED = (cardId: string, terminal = false, terminalKey = '', seedWait = f
  * background job: give it a small budget and let the rest of the app breathe.
  */
 const MAX_CONCURRENT_OBJECT_FETCHES = 3
+/**
+ * A queued tile must not wait behind other media for the life of the session.
+ * Three long signed streams can fill every slot; without this cap a card or
+ * poster behind them stayed "Loading" forever. A timed-out fetch fails
+ * transiently (never poisoned into the LRU) and a peer-online retry re-arms it.
+ */
+const OBJECT_QUEUE_WAIT_CAP_MS = 4_000
 let activeObjectFetches = 0
 const objectFetchQueue: Array<() => void> = []
 
@@ -256,8 +263,18 @@ function withObjectFetchSlot<T>(run: (release: () => void) => Promise<T>): Promi
         (err) => { release(); reject(err) },
       )
     }
-    if (activeObjectFetches < MAX_CONCURRENT_OBJECT_FETCHES) start()
-    else objectFetchQueue.push(start)
+    if (activeObjectFetches < MAX_CONCURRENT_OBJECT_FETCHES) {
+      start()
+      return
+    }
+    // Queue wait is bounded: drop ourselves from the lane and fail honestly
+    // instead of starving. release() was never called, so no slot is leaked.
+    const waitTimer = setTimeout(() => {
+      const idx = objectFetchQueue.indexOf(start)
+      if (idx >= 0) objectFetchQueue.splice(idx, 1)
+      reject(new Error('object fetch queue wait exceeded'))
+    }, OBJECT_QUEUE_WAIT_CAP_MS)
+    objectFetchQueue.push(() => { clearTimeout(waitTimer); start() })
   })
 }
 

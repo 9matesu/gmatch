@@ -44,6 +44,9 @@ export interface CachedPicture {
   bytes: number
   /** When it was cached (ms). Newest first. */
   ts: number
+  /** Tags of the foe that brought these bytes in; persisted so the cache
+   *  viewer can apply the same blocklist/exclude gate after a restart. */
+  tags?: string[]
 }
 
 /** The single source of truth for the preload bridge surface. */
@@ -61,7 +64,7 @@ export interface GmatchBridge {
   mediaqStop?: () => Promise<{ ok: boolean; running: boolean; stopped?: boolean; error?: string }>
   mediaqRestart?: () => Promise<{ ok: boolean; base?: string; error?: string }>
   onMediaqProgress?: (cb: (p: { phase: string; message: string; percent?: number }) => void) => () => void
-  cacheImage?: (url: string) => Promise<{ local: string | null }>
+  cacheImage?: (url: string, tags?: string[]) => Promise<{ local: string | null }>
   cacheStats?: () => Promise<{ files: number; bytes: number }>
   /** What the device holds, newest first: the clicker's picture cache. */
   cacheList?: () => Promise<{ items: CachedPicture[] }>

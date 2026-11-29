@@ -183,9 +183,15 @@ describe('ServersView', () => {
     expect(screen.getAllByTestId('verified-chip')).toHaveLength(2) // own + proven peer
     // the nameless legacy gmatch row is gone
     expect(screen.queryByText(/^gmatch$/)).toBeNull()
-    // own row shows the game logo, not a letter glyph
+    // own row shows the game logo through the ONE shared Brand lockup,
+    // not the bespoke object-cover tile or a letter glyph
     const ownRow = screen.getByText(OFFICIAL_NODE_NAME).closest('li')!
-    expect(ownRow.querySelector('img[src="/icon.png"]')).not.toBeNull()
+    const ownMark = ownRow.querySelector('img[src="/icon.png"]')
+    expect(ownMark).not.toBeNull()
+    expect(ownMark?.className).toContain('w-(--logo-mark-size)')
+    expect(ownMark?.className).toContain('object-contain')
+    expect(ownMark?.className).toContain('invert')
+    expect(ownMark?.className).not.toContain('object-cover')
     // the proven peer is verified; the unproven one is not
     const provenRow = rowOf('Proven Node')
     expect(within(provenRow).getByTestId('verified-chip')).toBeInTheDocument()

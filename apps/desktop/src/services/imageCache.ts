@@ -27,7 +27,7 @@ export interface ImageCacheStats {
 }
 
 interface Bridge {
-  cacheImage?: (url: string) => Promise<{ local: string | null }>
+  cacheImage?: (url: string, tags?: string[]) => Promise<{ local: string | null }>
   cacheStats?: () => Promise<{ files: number; bytes: number }>
   cacheList?: () => Promise<{ items: CachedPicture[] }>
   clearCache?: () => Promise<{ files: number; bytes: number }>
@@ -143,7 +143,7 @@ function queueBgFetch(url: string, task: () => Promise<void>): void {
  * Browser dev mode → no caching, return URL directly.
  * ponytail: dev mode skips cache entirely; acceptable since dev reloads often.
  */
-export async function resolveImage(url: string): Promise<string> {
+export async function resolveImage(url: string, tags?: readonly string[]): Promise<string> {
   if (!url) return url
   destroyLegacyIdb()
   const known = resolvedCache.get(url)
@@ -151,7 +151,7 @@ export async function resolveImage(url: string): Promise<string> {
   const b = bridge()
   if (b?.cacheImage) {
     try {
-      const res = await b.cacheImage(url)
+      const res = tags ? await b.cacheImage(url, [...tags]) : await b.cacheImage(url)
       if (res?.local) {
         rememberResolved(url, res.local)
         return res.local
@@ -161,6 +161,129 @@ export async function resolveImage(url: string): Promise<string> {
     }
   }
   return url
+}
+
+/**
+ * Resolve to the url ONLY when the browser actually decoded it. A bare
+ * hotlink a host rejects settles `null`, so a race can never paint a broken
+ * frame. `Image` is the browser's own decoder — no fetch, no new dependency.
+ */
+export function probeImage(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!url || typeof Image === 'undefined') {
+      resolve(null)
+      return
+    }
+    const img = new Image()
+    let done = false
+    const settle = (ok: boolean) => {
+      if (done) return
+      done = true
+      img.onload = null
+      img.onerror = null
+      resolve(ok ? url : null)
+    }
+    img.onload = () => settle(true)
+    img.onerror = () => settle(false)
+    img.src = url
+  })
+}
+
+/**
+ * Ask LOCAL storage FIRST (one fast IPC) and only probe the remote when no
+ * local bytes exist, under ONE cap covering the whole chain. Racing the two
+ * lanes let a fast hotlink beat a warm local copy — the local bytes arrived a
+ * moment later and swapped the frame under the player's eyes. Here a later
+ * source is not even started until every earlier one has reported a miss.
+ * A source settles `null` when it has no bytes / failed; only when every source
+ * has settled `null` (or the cap lands) does the chain resolve `null` — the
+ * honest no-image state. It never rejects, so a caller cannot strand a tile on
+ * an infinite spinner or a broken <img>.
+ */
+export function firstValidImage(
+  sources: Array<() => Promise<string | null>>,
+  opts: { capMs?: number } = {},
+): Promise<string | null> {
+  return new Promise<string | null>((resolve) => {
+    let settled = false
+    const finish = (url: string | null) => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      resolve(url)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (opts.capMs && opts.capMs > 0) {
+      timer = setTimeout(() => finish(null), opts.capMs)
+      const unref = (timer as unknown as { unref?: () => void }).unref
+      if (typeof unref === 'function') unref.call(timer)
+    }
+    const tryNext = (index: number) => {
+      if (settled) return
+      if (index >= sources.length) {
+        finish(null)
+        return
+      }
+      // One lane at a time: local (index 0) settles before the remote starts.
+      let lane: Promise<string | null>
+      try {
+        lane = Promise.resolve(sources[index]())
+      } catch {
+        lane = Promise.resolve(null)
+      }
+      lane.then(
+        (url) => {
+          if (settled) return
+          if (url) finish(url)
+          else tryNext(index + 1)
+        },
+        () => { if (!settled) tryNext(index + 1) },
+      )
+    }
+    tryNext(0)
+  })
+}
+
+/** Byte-prefetch window: ~10 foes ahead, ~5 back, deduped and bounded. */
+export const PREFETCH_AHEAD = 10
+export const PREFETCH_BACK = 5
+export const PREFETCH_MAX_URLS = 24
+
+/**
+ * Pure window builder for the clicker's speculative byte fetches. The current
+ * picture and the on-screen grid go first, then ~10 ahead and ~5 back. One
+ * dedup pass keeps a url out of the queue twice; the cap keeps a long feed
+ * from flooding the bounded background lane. Network work still goes through
+ * `prefetchImages` — this only decides WHICH urls to hand it.
+ */
+export function prefetchWindow(opts: {
+  current?: { url?: string; preview?: string } | null
+  grid?: Array<{ post: { url?: string; preview?: string } }>
+  queue?: Array<{ url?: string; preview?: string }>
+  past?: Array<{ url?: string; preview?: string }>
+}): string[] {
+  const seen = new Set<string>()
+  const ordered: string[] = []
+  const add = (u?: string) => {
+    if (!u || seen.has(u)) return
+    seen.add(u)
+    ordered.push(u)
+  }
+  add(opts.current?.url)
+  add(opts.current?.preview)
+  for (const c of opts.grid ?? []) {
+    add(c.post.url)
+    add(c.post.preview)
+  }
+  for (const p of (opts.queue ?? []).slice(0, PREFETCH_AHEAD)) {
+    add(p.url)
+    add(p.preview)
+  }
+  for (const p of (opts.past ?? []).slice(-PREFETCH_BACK)) {
+    add(p.url)
+    add(p.preview)
+  }
+  return ordered.slice(0, PREFETCH_MAX_URLS)
 }
 
 export function prefetchImages(urls: string[], limit = 11): void {

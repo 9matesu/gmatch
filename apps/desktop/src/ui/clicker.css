@@ -10,14 +10,52 @@
    SOLID canvas token — never the alpha-driven raised tier — so a desktop
    wallpaper can never bleed through the clicker. */
 .clicker {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  /* The picture owns the tab; the chrome column owns STATS, the nav/toolbar
+     and FEED. The column animates between its full and collapsed width — one
+     transition on the track, never a reflow driven by JS. */
+  grid-template-columns: minmax(0, 1fr) 288px;
+  transition: grid-template-columns 240ms ease-out;
   margin: 12px;
   height: calc(100dvh - var(--header-h, 36px) - var(--dock-h, 0px) - 24px);
   overflow: hidden;
   background: var(--color-surface-canvas);
 }
 .clicker.sidebar-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
+/* A collapsed column is gone visually and to the pointer, but stays mounted so
+   expanding does not remount its state. */
+.clicker.sidebar-collapsed > aside {
+  opacity: 0;
+  pointer-events: none;
+  border-left-color: transparent;
+}
+/* The fixed chevron tab at the column's top-right. 24px of chrome with a 44px
+   invisible hit box, solid canvas so a wallpaper never bleeds through it. */
+.sidebar-tab {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  z-index: 40;
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--color-surface-canvas);
+  color: var(--color-retro-fg);
+  cursor: pointer;
+  transition: color var(--motion-duration-micro) var(--motion-ease-fade);
+}
+.sidebar-tab::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+.sidebar-tab:hover,
+.sidebar-tab:focus-visible { color: var(--color-retro-accent); }
 /* The shell wraps GoonPanel in ONE .stage cell, and the panel's stage is ONE
    full-height media row: no second track, no gap, no padding. The HP hairline
    is painted INSIDE .stage-media, over the picture, so it costs no layout. */
@@ -32,6 +70,16 @@
   grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
+  /* Dragging on the picture never leaves a text-selection cursor. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* The redeem dialog is portaled to document.body and fields opt back in, so
+   neither a dialog nor an input loses normal text selection. */
+.clicker .stage :is(input, textarea, [role='dialog']),
+.clicker .sidebar :is(input, textarea, [role='dialog']) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 /* A contained picture leaves side bands; they are the STAGE surface, not a
    hole a desktop wallpaper can show through. One SOLID theme token — the
@@ -57,11 +105,25 @@
   gap: 8px;
   padding: 8px;
   min-height: 0;
-  overflow: hidden;
+  /* Short windows must still reach FEED and the collapse control; the tag row
+     keeps its own horizontal scroll inside this vertical one. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-left: 1px solid var(--border);
   background: var(--color-surface-canvas);
+  transition: opacity 160ms ease-out;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.sidebar .feed { flex: 1; min-height: 0; overflow-y: auto; }
+/* Foe tags are ONE horizontally scrollable row. The track stays invisible; a
+   soft right edge hints that the row continues instead of truncating a chip.
+   The mask fades only the last 18px, so a short list is barely affected. */
+.sidebar .tag-scroll {
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+}
+.sidebar .tag-scroll::-webkit-scrollbar { display: none; }
 
 /* 32px edge controls: hidden until the media or the button is engaged. */
 .stage-nav {
@@ -103,10 +165,6 @@
 .stage-media:focus-visible .stage-nav,
 .stage-media:focus-within .stage-nav { opacity: 1; }
 
-/* Stats read as aligned numerals, never a drifting column. The HP readout is
-   MONO (tabular-nums) in the JSX chip, so no extra rule is needed here. */
-.clicker .stats { font-variant-numeric: tabular-nums; }
-
 /* HP hairline: the fill GROWS via a composited scaleX, never by animating
    `width` (which relayouts the overlay on every hit). The inline style carries
    `scaleX(pct/100)`; origin-left makes a drain read as a bar shrinking toward
@@ -130,8 +188,24 @@
 .hp-pulse-a { animation: gg-hp-pulse-a 160ms ease-out; }
 .hp-pulse-b { animation: gg-hp-pulse-b 160ms ease-out; }
 
+/* STATS readouts: a brief accent tint on change. Two identical keyframes
+   alternate by change parity so the animation restarts without remounting the
+   tweened text node. Colour only — no translate, no scale, no glow. */
+@keyframes gg-stat-pop-a {
+  0% { color: var(--color-retro-accent); }
+  100% { color: inherit; }
+}
+@keyframes gg-stat-pop-b {
+  0% { color: var(--color-retro-accent); }
+  100% { color: inherit; }
+}
+.stat-pop-a { animation: gg-stat-pop-a 300ms ease-out; }
+.stat-pop-b { animation: gg-stat-pop-b 300ms ease-out; }
+
 @media (prefers-reduced-motion: reduce) {
   .stage-nav { transition: none; }
   .hp-hairline-fill { transition: none; }
   .hp-pulse-a, .hp-pulse-b { animation: none; }
+  .clicker, .sidebar, .sidebar-tab { transition: none; }
+  .stat-pop-a, .stat-pop-b { animation: none; }
 }

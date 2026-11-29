@@ -51,8 +51,11 @@ const CAROUSEL_ARROW = classes(
  * caller owns the shell: an <article> here, portaled into a centred overlay by
  * the feed. It never supplies its own modal chrome or a second header.
  */
-export function ProfileExpandedPost({ post, onClose, identity, profilePics = {}, isLiked = false, isSaved = false, likeCount = 0, comments = [], commentsLoading = false, focusCommentId = null, onToggleLike, onToggleSave, onAddComment, onToggleCommentLike, onReportComment, onOpenShare, onOptionsClick, onOpenLikers, onSelectUser, onAvatarClick, onOpenNetwork, onSaveToVault }: {
+export function ProfileExpandedPost({ post, columns = false, onClose, identity, profilePics = {}, isLiked = false, isSaved = false, likeCount = 0, comments = [], commentsLoading = false, focusCommentId = null, onToggleLike, onToggleSave, onAddComment, onToggleCommentLike, onReportComment, onOpenShare, onOptionsClick, onOpenLikers, onSelectUser, onAvatarClick, onOpenNetwork, onSaveToVault }: {
   post: FeedPost;
+  /** Feed overlay: media on the left, words/actions/comments on the right.
+   *  Profile surfaces keep the single-column article inside their right pane. */
+  columns?: boolean;
   onClose: () => void;
   identity: OrbitIdentity | null;
   profilePics?: Record<string, string>;
@@ -85,6 +88,9 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
 }) {
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
   const [doubleTapAnimation, setDoubleTapAnimation] = useState(false);
+  // A detail whose bytes never arrived keeps its words but drops the empty
+  // media frame. `onLoad` promotes it straight back — no remount needed.
+  const [mediaDead, setMediaDead] = useState(false);
 
   // Never name myself in my own likes summary.
   const likedByLabel = formatLikedBy(
@@ -102,6 +108,7 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
   useEffect(() => {
     setActiveMediaIndex(0);
     setDoubleTapAnimation(false);
+    setMediaDead(false);
   }, [post?.id]);
 
   // One model for both kinds of post: the words are always there; media is
@@ -147,19 +154,8 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
   // sheet never invents an "offline" state for an author nobody has seen.
   const authorOnline = usePresence((s) => s.isOnline(post.author_id));
 
-  return (
-    <article
-      ref={articleRef}
-      data-expanded-post={post.id}
-      onContextMenu={(e) => {
-        // The context menu REPLACED the three-dots button: right-click the
-        // post (here or in the timeline) for every action it has.
-        e.preventDefault();
-        onOptionsClick?.(post, { x: e.clientX, y: e.clientY });
-      }}
-      className={ARTICLE}
-    >
-      {/* Header: author + collapse. No separator — one surface, not a nested card. */}
+  // Header: author + collapse. No separator — one surface, not a nested card.
+  const headerNode = (
       <div className={classes(PADDING[4], 'flex items-center justify-between')}>
         <button
           type="button"
@@ -214,12 +210,18 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
           </button>
         </div>
       </div>
+  );
 
-      {/* Media — only when the post HAS media. A text-only post has no image
-          panel at all: no empty frame, no "No preview" placeholder. */}
-      {mediaItems.length > 0 && (
+  // Media: only when the post HAS bytes. A text-only post has no image panel,
+  // and a terminal miss no longer leaves an empty frame behind.
+  const mediaNode = mediaItems.length > 0 ? (
       <div
-        className={classes('relative flex items-center justify-center overflow-hidden min-h-[280px] cursor-pointer', COLOR.canvas)}
+        className={classes(
+          'relative flex items-center justify-center overflow-hidden cursor-pointer',
+          // Keep ObjectImage MOUNTED: its own onLoad and retry listener are the
+          // only ways a terminal miss can be promoted back without a remount.
+          mediaDead ? 'hidden' : classes('min-h-[280px]', COLOR.canvas),
+        )}
         onClick={() => { if (post.id) window.dispatchEvent(new CustomEvent('gmatch-open-image', { detail: { id: post.id, authorName: post.author_name || 'You', url: primaryMedia?.url || post.url, contentHash: post.content_hash } })); }}
         onDoubleClick={handleDoubleTap}
       >
@@ -242,6 +244,8 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
             alwaysShowControls={true}
             loop={true}
             muted={true}
+            onMediaUnavailable={() => setMediaDead(true)}
+            onLoad={() => setMediaDead(false)}
             onDoubleTapLike={handleDoubleTap}
           />
         ) : (
@@ -260,6 +264,8 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
             controls={false}
             loop
             playsInline
+            onMediaUnavailable={() => setMediaDead(true)}
+            onLoad={() => setMediaDead(false)}
           />
         )}
 
@@ -321,17 +327,18 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
         )}
 
       </div>
-      )}
+  ) : null;
 
-      {/* The written body. Text is content on every post; on a text-only post
-          it is the whole card, set at reading size instead of caption size. */}
+  // Text is content on every post; a text-only post is the whole card.
+  const bodyNode = (
       <PostBody
         text={content.text}
         typeClassName={mediaItems.length ? TYPE.body : TYPE.sub}
         className={classes(PADDING_X[4], PADDING_Y[3])}
       />
+  );
 
-      {/* Action Bar — same icons and order as the standard card. */}
+  const actionsNode = (
       <div className={classes(PADDING_X[4], PADDING_Y[3])}>
         <div className="flex items-center justify-between">
           <div className={classes('flex items-center', GAP[1])}>
@@ -391,9 +398,10 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
           </div>
         </div>
       </div>
+  );
 
-      {/* Likes Summary — "Liked by Ana, Bo and 12 others" when the
-          payload carries liker names, bare count otherwise. */}
+  // Likes Summary: names when the payload carries them, a bare count otherwise.
+  const likesNode = (
       <button
         type="button"
         onClick={() => onOpenLikers?.(post.id)}
@@ -406,10 +414,10 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
       >
         {likedByLabel || `${formatCount(likeCount)} ${likeCount === 1 ? 'like' : 'likes'}`}
       </button>
+  );
 
-      {/* Peer-confirmed durability: a peer's signed receipt proved it stored
-          these bytes. Absent until that proof exists — never inferred. */}
-      {mediaItems.length > 0 && custody.label && (
+  // Peer-confirmed durability: only a signed receipt earns this line.
+  const custodyNode = mediaItems.length > 0 && custody.label ? (
         <div
           className={classes(
             'flex items-center', GAP[1], PADDING_X[4], PADDING_Y[2],
@@ -420,9 +428,9 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
           <ShieldCheck className={classes(ICON.sm, STATUS.success)} />
           <span>{custody.label}</span>
         </div>
-      )}
+  ) : null;
 
-      {/* Comments thread + composer, shared with the feed inline expansion. */}
+  const commentsNode = (
       <PostComments
         post={post}
         comments={comments}
@@ -432,6 +440,49 @@ export function ProfileExpandedPost({ post, onClose, identity, profilePics = {},
         onToggleCommentLike={onToggleCommentLike}
         onReportComment={onReportComment}
       />
+  );
+
+  // One owner for the two-column contract: this component, not the caller.
+  // The caller only decides whether the overlay wants it (`columns`).
+  const twoColumns = columns && mediaItems.length > 0;
+
+  return (
+    <article
+      ref={articleRef}
+      data-expanded-post={post.id}
+      onContextMenu={(e) => {
+        // Right-click the post (here or in the timeline) for every action it
+        // has; the three-dots button is the same menu, not a second one.
+        e.preventDefault();
+        onOptionsClick?.(post, { x: e.clientX, y: e.clientY });
+      }}
+      className={classes(ARTICLE, twoColumns && 'md:grid md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')}
+    >
+      {twoColumns ? (
+        <>
+          <div className="min-w-0 flex items-center justify-center overflow-hidden" data-expanded-media="true">
+            {mediaNode}
+          </div>
+          <div className="min-w-0 flex flex-col md:border-l md:border-edge md:max-h-(--max-h-sheet) md:overflow-y-auto overscroll-contain styled-scrollbar">
+            {headerNode}
+            {bodyNode}
+            {actionsNode}
+            {likesNode}
+            {custodyNode}
+            {commentsNode}
+          </div>
+        </>
+      ) : (
+        <>
+          {headerNode}
+          {mediaNode}
+          {bodyNode}
+          {actionsNode}
+          {likesNode}
+          {custodyNode}
+          {commentsNode}
+        </>
+      )}
     </article>
   );
 }

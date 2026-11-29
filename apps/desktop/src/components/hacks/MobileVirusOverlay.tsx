@@ -3,19 +3,7 @@
 import { useState, useEffect } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import type { OrbitObject as CardItem } from '@orbit/shared';
-
-function useReducedMotion(): boolean {
-  const [reduce, setReduce] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const on = () => setReduce(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return reduce
-}
+import { useReducedMotion } from '../../ui/useReducedMotion';
 
 /**
  * The "virus" hack: the victim's app locks behind a takeover screen for up

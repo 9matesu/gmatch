@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { projectFeed } from './feedProjection'
+import { mediaKeysFor, projectFeed, requiresLocalBytes } from './feedProjection'
 import type { FeedPost } from '../../components/feed/GMatchFeed'
 import type { OrbitObject } from '@orbit/shared'
 import { __resetNameDirectoryForTests, rememberName, rememberSignedName } from '../../game/nameDirectory'
@@ -63,6 +63,78 @@ describe('projectFeed', () => {
       optimisticPosts: [post('a')],
     })
     expect(rows.map((r) => r.id)).toEqual(['a'])
+  })
+
+  it('paints a locally-held row on FIRST paint, with no empty frame', () => {
+    const hash = 'a'.repeat(64)
+    const own = post('own-media', {
+      author_id: 'self',
+      url: `urn:sha256:${hash}`,
+      mime_type: 'image/jpeg',
+      content_hash: hash,
+    } as Partial<FeedPost>)
+    // availableMedia is built synchronously from this device's local object
+    // store, so the row is in the projection on the very first render.
+    const rows = projectFeed({
+      ...base, serverPosts: [own], availableMedia: new Set(['own-media', hash]), itemsHydrated: true,
+    })
+    expect(rows.map((r) => r.id)).toEqual(['own-media'])
+    expect(mediaKeysFor(own)).toContain(hash)
+    expect(requiresLocalBytes(own)).toBe(true)
+  })
+
+  it('keeps a node-served /api/objects row while the local store is still loading', () => {
+    // The synchronous gate used to run on `items` alone, which starts [] and
+    // hydrates async — so a node with REAL posts painted an empty timeline on
+    // first render. Before hydration the gate must not run at all, and a
+    // /api/objects row must survive even once it does: the node answers it.
+    const nodeRow = post('node-post', {
+      url: '/api/objects/2f2a1e7c-6c5f-4f0a-9c2f-9f2b0f1c8a44',
+      mime_type: 'image/jpeg',
+    })
+    expect(projectFeed({
+      ...base,
+      serverPosts: [nodeRow],
+      availableMedia: new Set<string>(),
+      itemsHydrated: false,
+    }).map((r) => r.id)).toEqual(['node-post'])
+    // Once hydrated with an empty set the node row still survives (the node
+    // can stream the bytes); only a content-addressed row is excluded.
+    expect(projectFeed({
+      ...base,
+      serverPosts: [nodeRow],
+      availableMedia: new Set<string>(),
+      itemsHydrated: true,
+    }).map((r) => r.id)).toEqual(['node-post'])
+  })
+
+  it('still drops a bare content address with no local bytes after hydration', () => {
+    const cid = 'd'.repeat(64)
+    const row = post('cid-post', { url: cid, content_hash: cid } as Partial<FeedPost>)
+    // Gate off (not hydrated) → the row is present, ObjectImage owns the
+    // reversible hide. Gate on with no key → the row is simply not rendered.
+    expect(projectFeed({ ...base, serverPosts: [row], availableMedia: new Set<string>() }).map((r) => r.id))
+      .toEqual(['cid-post'])
+    expect(projectFeed({
+      ...base, serverPosts: [row], availableMedia: new Set<string>(), itemsHydrated: true,
+    })).toEqual([])
+    // A cache-index hash is a valid local key: the row survives the gate.
+    expect(projectFeed({
+      ...base, serverPosts: [row], availableMedia: new Set([cid]), itemsHydrated: true,
+    }).map((r) => r.id)).toEqual(['cid-post'])
+  })
+
+  it('never renders a descriptor/cid row whose bytes this device does not hold', () => {
+    const hash = 'b'.repeat(64)
+    const peer = post('peer-media', { url: `magnet:?xt=urn:btih:${'c'.repeat(40)}`, content_hash: hash } as Partial<FeedPost>)
+    // No local key: the row is excluded by the projection itself, not by a
+    // per-tile timer that removes an empty card seconds later.
+    expect(projectFeed({ ...base, peerFeedPosts: [peer], availableMedia: new Set<string>(), itemsHydrated: true })).toEqual([])
+    // A text-only post is content and always renders, even with no bytes.
+    const text = post('words', { caption: 'just words', url: '', mime_type: 'text/plain' })
+    expect(projectFeed({ ...base, serverPosts: [text], availableMedia: new Set<string>(), itemsHydrated: true }).map((r) => r.id)).toEqual(['words'])
+    // An http(s) row paints from the network and needs no local proof.
+    expect(projectFeed({ ...base, serverPosts: [post('remote')], availableMedia: new Set<string>(), itemsHydrated: true }).map((r) => r.id)).toEqual(['remote'])
   })
 
   it('shows the current profile name on my own server rows (live rename)', () => {

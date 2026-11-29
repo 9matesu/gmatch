@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearImageCache, devFetchable, imageCacheStats, isCacheAvailable, prefetchImages, resolveImage, resolveImageNow, _test } from './imageCache'
+import {
+  PREFETCH_AHEAD, PREFETCH_BACK, PREFETCH_MAX_URLS, clearImageCache, devFetchable,
+  firstValidImage, imageCacheStats, isCacheAvailable, prefetchImages, prefetchWindow,
+  resolveImage, resolveImageNow, _test,
+} from './imageCache'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -143,6 +147,101 @@ describe('imageCache (no backends)', () => {
     vi.stubGlobal('window', { gmatch: { cacheImage, cacheStats } })
     await expect(resolveImage('https://x/1.png')).resolves.toBe('https://x/1.png')
     await expect(imageCacheStats()).resolves.toEqual({ files: 3, bytes: 42, backend: 'disk' })
+  })
+})
+
+describe('firstValidImage (local bytes first, remote only on a miss)', () => {
+  it('a warm local copy always wins over a fast remote', async () => {
+    await expect(firstValidImage([
+      async () => 'gmcache://warm.jpg',
+      async () => 'https://cdn.test/remote.jpg',
+    ])).resolves.toBe('gmcache://warm.jpg')
+  })
+
+  it('does not even start the remote lane until a slow local IPC reports a miss', async () => {
+    let releaseLocal!: (url: string | null) => void
+    const localLane = new Promise<string | null>((r) => { releaseLocal = r })
+    const remote = vi.fn(async () => 'https://cdn.test/remote.jpg')
+    const chain = firstValidImage([() => localLane, remote])
+    await Promise.resolve()
+    // The remote hotlink is NOT racing here: a slow local lookup must get the
+    // chance to win before any network work is started.
+    expect(remote).not.toHaveBeenCalled()
+    releaseLocal('gmcache://warm.jpg')
+    await expect(chain).resolves.toBe('gmcache://warm.jpg')
+    expect(remote).not.toHaveBeenCalled()
+  })
+
+  it('does not let a fast empty answer beat a slower valid one', async () => {
+    let slow!: (url: string | null) => void
+    const slowP = new Promise<string | null>((r) => { slow = r })
+    const race = firstValidImage([async () => null, () => slowP])
+    slow('gmcache://bytes.jpg')
+    await expect(race).resolves.toBe('gmcache://bytes.jpg')
+  })
+
+  it('only reports no-image when BOTH lanes failed', async () => {
+    await expect(firstValidImage([
+      async () => null,
+      async () => { throw new Error('host rejected hotlink') },
+    ])).resolves.toBeNull()
+  })
+
+  it('a hard cap ends a hung lane instead of spinning forever', async () => {
+    vi.useFakeTimers()
+    try {
+      let finished: string | null | undefined
+      void firstValidImage([() => new Promise<string | null>(() => {})], { capMs: 8_000 })
+        .then((url) => { finished = url })
+      vi.advanceTimersByTime(8_000)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(finished).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('prefetchWindow (deduped, ~10 ahead / ~5 back, bounded)', () => {
+  it('keeps the current picture and grid first, then 10 ahead and 5 back', () => {
+    const post = (id: string) => ({ url: `https://x/${id}.jpg`, preview: `https://x/${id}-p.jpg` })
+    const urls = prefetchWindow({
+      current: post('now'),
+      grid: [{ post: post('cell') }],
+      queue: Array.from({ length: 3 }, (_, i) => post(`ahead-${i}`)),
+      past: Array.from({ length: 8 }, (_, i) => post(`back-${i}`)),
+    })
+    expect(urls[0]).toBe('https://x/now.jpg')
+    expect(urls[1]).toBe('https://x/now-p.jpg')
+    expect(urls).toContain('https://x/ahead-2.jpg')
+    expect(urls).not.toContain('https://x/ahead-3.jpg')
+    // Only ~5 back foes are considered (url+preview each), before the cap.
+    expect(urls).toContain('https://x/back-7.jpg')
+    expect(urls).not.toContain('https://x/back-2.jpg')
+    expect(new Set(urls).size).toBe(urls.length)
+
+    // A huge queue is capped so one prefetch sweep cannot flood the lane.
+    const capped = prefetchWindow({
+      queue: Array.from({ length: 30 }, (_, i) => post(`many-${i}`)),
+    })
+    // Ten foes ahead (url+preview each) is already bounded below the cap.
+    expect(capped.length).toBe(PREFETCH_AHEAD * 2)
+    expect(capped.length).toBeLessThanOrEqual(PREFETCH_MAX_URLS)
+  })
+
+  it('dedupes a url shared by the head, a grid square and the queue', () => {
+    const urls = prefetchWindow({
+      current: { url: 'https://x/same.jpg' },
+      grid: [{ post: { url: 'https://x/same.jpg' } }],
+      queue: [{ url: 'https://x/same.jpg' }],
+    })
+    expect(urls).toEqual(['https://x/same.jpg'])
+  })
+
+  it('exposes the window bounds', () => {
+    expect(PREFETCH_AHEAD).toBe(10)
+    expect(PREFETCH_BACK).toBe(5)
   })
 })
 

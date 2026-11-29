@@ -71,6 +71,10 @@ describe('GMatchFeed · one body, one card', () => {
     const panel = expanded.parentElement as HTMLElement
     expect(panel.className).toContain('max-w-lg')
     expect(panel.className).toContain('animate-orbit-pop')
+    // The feed overlay asks for the shared two-column contract: media left,
+    // words/actions/comments right. The component owns the split.
+    expect(expanded.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')
+    expect(expanded.querySelector('[data-expanded-media]')).toBeTruthy()
     expect(card.className).not.toContain('max-w-lg')
     expect(expanded.className).not.toMatch(/solid-panel|bg-surface-raised|border-edge/)
 

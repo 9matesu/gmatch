@@ -57,9 +57,10 @@ const TAB_BTN = classes(
 );
 const EMPTY_CELL = classes('py-16 text-center', TYPE.body, COLOR.muted);
 /** The opened post lives in this one dynamic column; it is mounted only while
- *  a post is open, so no empty bordered shell is left behind on close. Only
- *  transform/opacity are animated (orbit-slide-up), and only with motion safe. */
-const DETAIL_PANE = classes('h-full min-w-0 overflow-hidden motion-safe:animate-orbit-slide-up');
+ *  a post is open, so no empty bordered shell is left behind on close. The
+ *  wrapper scrolls, so the article is never clipped. Only transform/opacity are
+ *  animated (orbit-slide-up), and only with motion safe. */
+const DETAIL_PANE = classes('min-w-0 motion-safe:animate-orbit-slide-up');
 /** Column 1 owns the header, tabs and browsing grids. It is the WHOLE profile
  *  until a post is opened; the second column then takes half the row and pushes
  *  it narrower instead of overlaying it. Spacing follows the shell tokens. */
@@ -416,7 +417,7 @@ export function GMatchProfile({
       >
         {/* Column 1 — header, tabs and browsing grids. It IS the whole page
             until a post opens and the detail column makes room beside it. */}
-        <div className={activePost ? 'min-w-0 order-2 md:order-1' : 'min-w-0'}>
+        <div className="min-w-0">
           {/* Profile Header */}
           <div className={PROFILE_HEADER}>
             {/* Avatar & Stats */}
@@ -607,11 +608,16 @@ export function GMatchProfile({
           </div>
         </div>
 
-        {/* Column 2 mounts ONLY while a post is open. It takes half the row,
-            pushing column 1 narrower; no empty column and no overlay. */}
+        {/* Column 2 mounts ONLY while a post is open. It comes AFTER column 1
+            in source order at every width — the old `order` classes put it on
+            the LEFT at md+ — and sticks to the scroll port so the opened post
+            follows the reader instead of scrolling out of sight. */}
         {activePost && (
-          <div data-testid="profile-detail-pane" className="min-w-0 motion-safe:animate-orbit-fade-in">
-            <aside className={classes(DETAIL_PANE, 'order-1 md:order-2')}>{expandedNode}</aside>
+          <div
+            data-testid="profile-detail-pane"
+            className="min-w-0 md:sticky md:top-0 md:self-start md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto styled-scrollbar motion-safe:animate-orbit-fade-in"
+          >
+            <aside className={DETAIL_PANE}>{expandedNode}</aside>
           </div>
         )}
       </div>

@@ -43,6 +43,31 @@ describe('useNotificationCenter — the unread bubble', () => {
     expect(result.current.items).toHaveLength(ALL_TYPES.length)
   })
 
+  it('counts every lane from the one merged list: server, DM, room and peer rows', () => {
+    const input = {
+      rows: [pushed('like', 0)],
+      threads: { 'peer-1': [{ id: 'm1', ts: 1_700_000_000_000, text: 'hi', senderName: 'Kenny' }] },
+      dmSeen: {} as Record<string, number>,
+      rooms: [{ id: 'r1', name: 'Room' }],
+      roomMessages: () => [{ id: 'rm1', ts: 1_700_000_000_000, text: 'hey', displayName: 'Kenny' }],
+      roomSeen: {} as Record<string, number>,
+      peerEvents: [{
+        operationId: 'op-1', kind: 'report' as const, targetType: 'post' as const,
+        targetId: 'post-9', actorId: 'peer-2', createdAt: 1_700_000_000_000,
+      }],
+      peerReadIds: new Set<string>(),
+    }
+    const { result, rerender } = renderHook(() => useNotificationCenter(input))
+    expect(result.current.items).toHaveLength(4)
+    expect(result.current.unreadCount).toBe(4)
+    expect(result.current.unreadByType).toMatchObject({ like: 1, dm: 1, room: 1, report: 1 })
+
+    // Reading one peer row lowers the SAME count; the other lanes stay.
+    input.peerReadIds = new Set(['op-1'])
+    rerender()
+    expect(result.current.unreadCount).toBe(3)
+  })
+
   it('keeps the dot until the row is explicitly read — never fabricates one', () => {
     const rows = [pushed('comment', 0)]
     const { result, rerender } = renderHook(() => useNotificationCenter({ rows }))

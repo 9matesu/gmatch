@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   BLOCKLIST,
   __resetUserExcludes,
+  anyTagBlocked,
   filterTags,
   getUserExcludes,
   isNoise,
@@ -250,6 +251,22 @@ describe('isQueryBlocked', () => {
   it('rejects whole queries containing a blocked term', () => {
     expect(isQueryBlocked('gangbang loli')).toBe(true)
     expect(isQueryBlocked('gangbang wet')).toBe(false)
+  })
+})
+
+describe('anyTagBlocked (the feed + cache-viewer gate)', () => {
+  it('uses the same canonical rule for the hard list and user excludes', () => {
+    expect(anyTagBlocked(['gangbang', 'wet'])).toBe(false)
+    expect(anyTagBlocked(['gangbang', 'lolicon'])).toBe(true)
+    expect(anyTagBlocked(['sweet_sixteen'])).toBe(false)
+    expect(anyTagBlocked(['fifteen', 'necrophilia'])).toBe(true)
+  })
+
+  it('respects a player exclude on a token boundary only', () => {
+    setUserExcludes(['feet'])
+    expect(anyTagBlocked(['wet', 'bare_feet'])).toBe(true)
+    expect(anyTagBlocked(['wet', 'foot_fetish'])).toBe(false)
+    __resetUserExcludes()
   })
 })
 

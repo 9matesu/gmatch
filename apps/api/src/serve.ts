@@ -146,6 +146,17 @@ dbReadyPromise.then(() => {
     ),
   ).catch((err) => console.warn('[DB] video MIME repair skipped:', (err as Error)?.message || err))
 })
+// E2E fixture purge: exact captions only, bounded, idempotent. Runs on EVERY
+// boot (no SystemMeta gate) — an E2E run can recreate the fixture at any time.
+// A real post with a similar caption is never touched.
+dbReadyPromise.then(() => {
+  import('./cleanup-e2e-fixtures').then(({ purgeE2eFixturePosts }) =>
+    purgeE2eFixturePosts(db, bucket).then(
+      (s) => { if (s.posts || s.media) console.log(`[DB] E2E fixture purge: ${s.posts} post(s), ${s.media} media row(s)`) },
+      (err) => console.warn('[DB] E2E fixture purge skipped:', (err as Error)?.message || err),
+    ),
+  ).catch((err) => console.warn('[DB] E2E fixture purge skipped:', (err as Error)?.message || err))
+})
 // ADMIN_PIN / ADMIN_PIN_HASH must reach routes via c.env — pre-B.4 neither was
 // wired here, so verify-pin silently ran on the hardcoded fallback forever.
 // Like the storage key, the node key is resolved only after the bind: it writes

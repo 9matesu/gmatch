@@ -747,9 +747,9 @@ wsTicket.post('/', orbitAuth, async (c) => {
   return c.json({ ticket, expires_at: new Date(Date.now() + 2 * 60 * 1000).toISOString() })
 })
 
-// Server-persisted lobby chat stream: recent history replay + WS push of new
-// messages. The P2P swarm relay still fans messages out in real-time, but the
-// DB row is the source of truth for a page reload or a late joiner.
+// Server-persisted lobby chat stream: bounded history replay (500 rows) + WS
+// push of new messages. The P2P swarm relay still fans messages out in
+// real-time, but the DB row is the source of truth for a reload or late joiner.
 lobby.get('/chat', orbitAuth, async (c) => {
   const channel = c.req.query('channel')
   try {
@@ -760,7 +760,7 @@ const rows = await c.env.DB.prepare(
                 lc.attachment_id,
                 o.content_url as attachment_url, o.mime_type as attachment_mime
          FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
-         WHERE COALESCE(lc.channel, 'global_lobby') = ? AND lc.hidden_at IS NULL AND datetime(lc.created_at) >= datetime('now', '-12 hours')
+         WHERE COALESCE(lc.channel, 'global_lobby') = ? AND lc.hidden_at IS NULL
          ORDER BY lc.created_at ASC
          LIMIT 500`
       ).bind(channel).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; channel: string; attachment_id: string | null; attachment_url: string | null; attachment_mime: string | null }>()
@@ -773,7 +773,7 @@ const rows = await c.env.DB.prepare(
                lc.attachment_id,
                o.content_url as attachment_url, o.mime_type as attachment_mime
         FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
-        WHERE lc.hidden_at IS NULL AND datetime(lc.created_at) >= datetime('now', '-12 hours')
+        WHERE lc.hidden_at IS NULL
         ORDER BY lc.created_at ASC
         LIMIT 500`
     ).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; channel: string; attachment_id: string | null; attachment_url: string | null; attachment_mime: string | null }>()
@@ -781,7 +781,7 @@ const rows = await c.env.DB.prepare(
   } catch {
     const rows = await c.env.DB.prepare(
       `SELECT id, sender_id, sender_name, body, created_at, attachment_id FROM LobbyChat
-       WHERE hidden_at IS NULL AND datetime(created_at) >= datetime('now', '-12 hours')
+       WHERE hidden_at IS NULL
        ORDER BY created_at ASC
        LIMIT 500`
     ).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; attachment_id: string | null }>()

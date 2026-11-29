@@ -4,22 +4,25 @@ import { gridSizeForMode, isGridMode, rarityBaseForPost } from '../game/store'
 import { type MintTicket } from '../game/mint'
 import { rollCardDrop } from '../game/cardDrop'
 import { imageRarity } from '../game/rarity'
-import { ALL_CAP_IDS } from '../game/caps'
+import { ALL_CAP_IDS, CAPS, capPrice, capStackMultiplier, capStacks } from '../game/caps'
 import type { CapId, Rarity } from '../game/types'
-import { playHit } from '../utils/sounds'
-import { cachedImageFor, prefetchImages, resolveImage } from '../services/imageCache'
+import { playHit, playPress } from '../utils/sounds'
+import { cachedImageFor, firstValidImage, prefetchImages, prefetchWindow, probeImage, resolveImage } from '../services/imageCache'
 import { isVideoUrl } from '../services/postFilter'
 import { redgifsPlayable } from '../services/redgifs'
 import { formatNum } from './format'
-import { COLOR, FLOAT_GC, FLOAT_GC_CRIT, MONO, RARITY } from './styles'
+import { COLOR, FLOAT_GC, FLOAT_GC_CRIT, MONO, TYPE, WEIGHT, classes } from './styles'
+import { RARITY, RARITY_FILL } from './tokens'
 import { DamageTint } from './DamageTint'
 import CachedImg from './CachedImg'
 import { Skeleton } from '../components/Skeleton'
 import { CaretLeft, CaretRight, Lightning } from '@phosphor-icons/react'
+import { useReducedMotion } from './useReducedMotion'
 
 /** Image-column contract: one full-height media row. HP is a 2px hairline
- *  painted INSIDE the media, never a separate row. Counters, icons, tags/rarity,
- *  caps and every footer control belong to the shell's sidebar. */
+ *  painted INSIDE the media, never a separate row. Rarity is a chip on the
+ *  picture; the stage HUD holds only the one-tap cap buys. Readouts and every
+ *  other control belong to the sidebar. */
 export interface GoonPanelProps {
   onMint?: (t: MintTicket) => void
   onKo?: (minted: boolean) => void
@@ -54,6 +57,18 @@ function rarityClass(rarity: Rarity): string {
   return RARITY[rarity.toLowerCase() as keyof typeof RARITY]
 }
 
+/** One small chip over the picture's top-left corner, behind a faint scrim so
+ *  the label stays readable on a bright frame. Never crops or expands the art. */
+function rarityChip(rarity: Rarity, testId?: string) {
+  return (
+    <span data-testid={testId} className={classes('pointer-events-none absolute left-2 top-2 z-30 rounded-md p-0.5', COLOR.scrimFaint)}>
+      <span className={classes(MONO, TYPE.caption, WEIGHT.heading, COLOR.onAccent, 'block rounded px-2 py-0.5 uppercase tracking-wider', RARITY_FILL[rarity.toLowerCase() as keyof typeof RARITY_FILL])}>
+        {rarity}
+      </span>
+    </span>
+  )
+}
+
 /** The foe's own first tag is its name — real feed data, not an invented title.
  *  Kept for the accessible grid-square label (no visible chip on the art). */
 function foeName(tags: string[]): string {
@@ -69,25 +84,35 @@ const CAP_ORDER: readonly CapId[] = ALL_CAP_IDS
  */
 const STAGE_MEDIA = 'block h-full w-full object-contain'
 
+/**
+ * Decode the next foes OFF stage. Resolving bytes to gmcache is not enough:
+ * Chromium still has to decode them, and that decode used to happen in the
+ * frame after the swap — a visible "Loading…" gap. Warm at most three so a
+ * prefetch sweep never competes with the picture the player is waiting on.
+ */
+function preloadNextFoes(posts: Array<{ url?: string; tags?: readonly string[] }>): void {
+  if (typeof Image === 'undefined') return
+  for (const post of posts.slice(0, 3)) {
+    const url = post.url
+    if (!url) continue
+    void (async () => {
+      try {
+        const src = cachedImageFor(url) ?? await resolveImage(url, post.tags)
+        const img = new Image()
+        img.src = src
+        if (typeof img.decode === 'function') await img.decode()
+      } catch {
+        /* best effort: the stage still falls back to the honest offline card */
+      }
+    })()
+  }
+}
+
 /** HP as a COLORED 2px hairline on the picture — theme tokens, no raw hex:
  *  emerald success while healthy, amber warning when low. The composited scaleX
  *  lives in the inline style; the origin/transition live in clicker.css. */
 const HP_HAIRLINE_FILL = 'block h-full w-full hp-hairline-fill bg-success'
 const HP_HAIRLINE_FILL_LOW = 'block h-full w-full hp-hairline-fill bg-warning'
-
-/** Autoplay is opt-in: honor prefers-reduced-motion (SPEC §7 a11y). */
-function useReducedMotion(): boolean {
-  const [reduce, setReduce] = useState(
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  )
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const on = () => setReduce(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return reduce
-}
 
 export default function GoonPanel({
   onMint,
@@ -121,8 +146,13 @@ export default function GoonPanel({
   const queue = useGame((s) => s.queue)
   const past = useGame((s) => s.past)
   const setImageReady = useGame((s) => s.setImageReady)
+  const pendingNext = useGame((s) => s.pendingNext)
+  const commitNextFoe = useGame((s) => s.commitNextFoe)
   const gallery = useGame((s) => s.gallery)
   const popCap = useGame((s) => s.popCap)
+  // The sidebar STATS section owns every readout; the stage only buys caps.
+  const points = useGame((s) => s.points)
+  const caps = useGame((s) => s.caps)
 
   // blur and motionMute are CONTROLLED props. The shell owns the toggles;
   // this column only reflects them. The picture is always shown whole —
@@ -185,8 +215,8 @@ export default function GoonPanel({
     advanceFeed()
   }, [advanceFeed, current, shownUrl])
 
-  // Warm the cache so the player never waits: the active grid + the next 18
-  // queue items (two full 3x3 boards ahead).
+  // Warm the cache so the player never waits: the active grid + ~10 foes
+  // ahead and ~5 back, deduped and bounded (services/imageCache).
   //
   // Debounced, and the CURRENT picture goes first. This effect keys on
   // [queue, past, grid], so it re-fired on every queue mutation — up to 27
@@ -198,29 +228,12 @@ export default function GoonPanel({
     // Keyed on current.url, not shownUrl: shownUrl also changes when the
     // cache resolves to a gmcache:// URL, which would restart this debounce
     // for a picture the player is already looking at.
-    const head = current?.url
-    const ids = new Set<string>()
-    const ordered: string[] = []
-    const add = (u?: string) => {
-      if (!u || ids.has(u)) return
-      ids.add(u)
-      ordered.push(u)
-    }
-    add(head)
-    for (const c of grid) {
-      add(c.post.url)
-      add(c.post.preview)
-    }
-    for (const p of queue.slice(0, 18)) {
-      add(p.url)
-      add(p.preview)
-    }
-    for (const p of past.slice(-3)) {
-      add(p.url)
-      add(p.preview)
-    }
+    // One pure window builder owns the selection: current + grid + ~10 ahead
+    // + ~5 back, deduped and capped. The background lane itself is bounded in
+    // services/imageCache, so this can never flood the network or RAM.
+    const ordered = prefetchWindow({ current, grid, queue, past })
     // Coalesce the burst of renders a queue update produces into one sweep.
-    const timer = window.setTimeout(() => prefetchImages(ordered, 27), 250)
+    const timer = window.setTimeout(() => prefetchImages(ordered), 250)
     return () => window.clearTimeout(timer)
   }, [queue, past, grid, current?.url])
 
@@ -457,9 +470,13 @@ export default function GoonPanel({
   const [stageLoaded, setStageLoaded] = useState(false)
   const stageImgRef = useRef<HTMLImageElement | null>(null)
 
-  // Verified stage swap: keep the last decoded picture on screen until the
-  // next one is cached + decoded successfully — arrows never show a blank
-  // frame, and scoring stays locked (store.imageReady) until it is visible.
+  // Verified stage swap: race the main-process byte lookup against a direct
+  // remote load and paint whichever VALID picture arrives first. A host that
+  // rejects a bare hotlink cannot drop a foe — the remote lane only wins when
+  // the browser actually decoded it. Only a total miss reaches onImageError
+  // (which advances); scoring stays locked until something paints.
+  const onImageErrorRef = useRef(onImageError)
+  onImageErrorRef.current = onImageError
   useEffect(() => {
     if (showOffline || !current) {
       setImageReady(false)
@@ -473,37 +490,74 @@ export default function GoonPanel({
     let live = true
     const url = current.url
     const warm = cachedImageFor(url)
-    setShownUrl(warm ?? url)
+    setShownUrl(warm ?? null)
     setImageReady(false)
     setStageLoaded(false)
-    if (warm) {
-      // Already local: the bytes are in the encrypted disk cache, so the only
-      // remaining work is the browser's own decode of a gmcache:// URL.
-      return () => { live = false }
+    const localBytes = async (): Promise<string | null> => {
+      try {
+        const resolved = await resolveImage(url, current.tags)
+        return resolved && resolved !== url ? resolved : null
+      } catch {
+        return null
+      }
     }
+    void firstValidImage([localBytes, () => probeImage(url)], { capMs: 8_000 })
+      .then((winner) => {
+        if (!live) return
+        if (winner) {
+          setShownUrl(winner)
+          return
+        }
+        // Both lanes failed: advance honestly instead of leaving a dead foe.
+        onImageErrorRef.current?.()
+      })
+    // Bytes for the next ~10 foes are already being fetched; decode the next
+    // three here so the stage never swaps to an unpainted picture.
+    preloadNextFoes(queue.slice(0, 3).filter(Boolean))
+    return () => { live = false }
+  }, [current, queue, showOffline, isMotion, setImageReady])
+
+  // Hold-and-commit: a KO leaves the drained picture mounted with cleared HP
+  // while the store parks the replacement. Decode it OFF stage, then swap in
+  // one commit so the player never sees a half-painted foe. The 8s ceiling is
+  // the same bound the stage uses for its own byte lookup — a decode that never
+  // lands still advances (the stage's error ladder takes over from there).
+  useEffect(() => {
+    const p = pendingNext
+    if (!p) return
+    let live = true
+    const st = useGame.getState()
+    const inGrid = st.viewMode !== 'single' && st.viewMode !== '1x1'
+    const visible = new Set(st.grid.map((c) => c.post.id))
+    const foes = (inGrid
+      ? p.grid.filter((c) => !visible.has(c.post.id)).map((c) => c.post)
+      : p.current ? [p.current] : []
+    ).filter((post) => Boolean(post?.url))
+    // Nothing new to wait for (an empty grid slot): commit now, the feed
+    // top-up effect fills the hole.
+    if (foes.length === 0 || typeof Image === 'undefined') {
+      st.commitNextFoe()
+      return
+    }
+    const ceiling = window.setTimeout(() => { if (live) st.commitNextFoe() }, 8000)
     void (async () => {
       try {
-        const resolved = await resolveImage(url)
-        if (!live) return
-        if (resolved && resolved !== url) setShownUrl(resolved)
+        await Promise.all(foes.slice(0, 3).map(async (post) => {
+          const src = cachedImageFor(post.url) ?? await resolveImage(post.url, post.tags)
+          if (!src) throw new Error('no bytes')
+          const img = new Image()
+          img.src = src
+          if (typeof img.decode === 'function') await img.decode()
+        }))
       } catch {
-        /* best effort background caching */
+        /* decode failed — commit anyway; the stage's byte/error ladder advances */
+      } finally {
+        if (live) st.commitNextFoe()
+        window.clearTimeout(ceiling)
       }
     })()
-    // Pre-warm next 5 queue images so they're already in RAM before the foe is defeated
-    try {
-      for (const next of queue.slice(0, 5)) {
-        if (next?.url) {
-          void resolveImage(next.url)
-        }
-      }
-    } catch {
-      /* best-effort */
-    }
-    return () => {
-      live = false
-    }
-  }, [current, queue, showOffline, isMotion, setImageReady])
+    return () => { live = false; window.clearTimeout(ceiling) }
+  }, [pendingNext, commitNextFoe, cachedImageFor, resolveImage])
 
   // A picture counts as ready once the browser says it decoded.
   const onStageLoad = useCallback(() => {
@@ -533,13 +587,55 @@ export default function GoonPanel({
   }, [setImageReady])
 
   const hpPct = inBattle ? Math.max(0, (foeHp / foeMaxHp) * 100) : 0
+  const currentRarity = current && !showOffline
+    ? imageRarity(rarityBaseForPost(current.id), gallery.length, foeClicks + 1)
+    : null
   const isGrid = isGridMode(viewMode)
   const gridTarget = gridSizeForMode(viewMode)
   const gridCols =
     viewMode === '2x2' || viewMode === '1x2' ? 'grid-cols-2' : 'grid-cols-3'
 
+  /** One slim HUD on the picture holds ONLY the two one-tap cap buys. The
+   *  readouts moved to the sidebar's STATS section; the rarity chip is ON the
+   *  art. Only the cap buttons take input, so a press anywhere else scores. */
+  const hudEl = (
+    <div data-testid="clicker-hud" className="pointer-events-none absolute inset-x-2 top-2 z-30 flex items-start justify-end gap-1">
+      <div data-testid="cap-row" role="group" aria-label="Buy caps" className="pointer-events-auto flex gap-1">
+        {ALL_CAP_IDS.map((id, idx) => {
+          const def = CAPS[id]
+          const owned = capStacks(caps, id, Date.now()).count
+          const cost = capPrice(id, owned)
+          const next = capStackMultiplier(id, owned + 1)
+          const afford = points >= cost
+          const label = `Buy ${def.name} — x${next} click after this pop. Costs ${formatNum(cost)} pts. Shortcut ${idx + 1}`
+          return (
+            <button
+              key={id}
+              type="button"
+              data-testid={`cap-${id}`}
+              aria-label={label}
+              title={label}
+              disabled={!afford}
+              onClick={() => { playPress(800); popCap(id) }}
+              className={classes(
+                MONO, TYPE.body, WEIGHT.bold, COLOR.edgeStrong,
+                'pointer-events-auto relative rounded-md border px-2 py-1 transition-colors',
+                afford ? COLOR.interactive : COLOR.canvasSurface,
+                afford ? COLOR.fg : COLOR.muted,
+                'cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                'after:absolute after:-inset-[10px] after:content-[""]',
+              )}
+            >
+              x{next}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
   const critFlashEl = critFlash && (
-    <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-danger/20 animate-[gg-crit_0.2s_ease-out_forwards]">
+    <span className={classes('pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-danger/20', !reduceMotion && 'animate-[gg-crit_0.2s_ease-out_forwards]')}>
       <span className="inline-flex items-center gap-2 bg-surface-canvas px-4 py-2 font-mono text-sm font-black text-danger-fg">
         <Lightning className="h-5 w-5 text-danger-fg" weight="fill" />
         CRITICAL HIT!
@@ -635,6 +731,7 @@ export default function GoonPanel({
             className={`relative grid h-full w-full max-w-screen-2xl auto-rows-fr ${gridCols}`}
             aria-label={`${viewMode} goon grid`}
           >
+            {hudEl}
             {critFlashEl}
             {grid.map((cell, i) => {
               const motion =
@@ -706,12 +803,11 @@ export default function GoonPanel({
                       draggable={false}
                     />
                   )}
+                  {rarityChip(rarity)}
                   {flashEl(i)}
                   <DamageTint
                     dmg={1 - pct / 100}
-                    flashKey={shakeCell === i ? shakeKey : 0}
                     crit={critCell === i}
-                    reducedMotion={reduceMotion}
                   />
                   {gachaEl(i)}
                   {/* Every square's own HP: a 2px hairline, no plate. */}
@@ -788,19 +884,18 @@ export default function GoonPanel({
                 className={`absolute inset-0 cursor-pointer pointer-events-auto ${isMotion && reduceMotion ? 'z-0' : 'z-20'}`}
               />
             )}
+            {hudEl}
             {critFlashEl}
             {flashEl(null)}
             {inBattle && (
               <DamageTint
                 dmg={1 - hpPct / 100}
-                flashKey={shakeKey}
                 crit={critFlash}
-                reducedMotion={reduceMotion}
               />
             )}
             {gachaEl(null)}
             {/* Fixed box, whole picture: no crop, no expand-on-load, no frame. */}
-            {isMotion && current ? (
+            {isMotion && current && !revealActive ? (
               <video
                 className={`${STAGE_MEDIA} relative ${shakeCls(null)} ${blurMedia ? 'blur-sm hover:blur-0' : ''} ${reduceMotion ? '' : 'pointer-events-none'}`}
                 src={redgifsPlayable(current.url)}
@@ -814,11 +909,13 @@ export default function GoonPanel({
                 onContextMenu={(e) => e.preventDefault()}
                 onError={onImageError}
               />
-            ) : !showOffline && shownUrl ? (
+            ) : !showOffline && !revealActive ? (
+              // The element is mounted with NO src while the byte lookup runs:
+              // no hotlink request, no broken image, and scoring stays locked.
               <img
                 ref={onStageRef}
                 className={`${STAGE_MEDIA} pointer-events-none relative ${shakeCls(null)} ${blurMedia ? 'blur-sm hover:blur-0' : ''}`}
-                src={shownUrl}
+                src={shownUrl ?? undefined}
                 alt="goon feed"
                 referrerPolicy="no-referrer"
                 onLoad={onStageLoad}
@@ -826,7 +923,8 @@ export default function GoonPanel({
                 draggable={false}
               />
             ) : null}
-            {!stageLoaded && !!shownUrl && !showOffline && !isMotion && (
+            {currentRarity && rarityChip(currentRarity, 'feed-rarity')}
+            {!stageLoaded && !showOffline && !isMotion && !revealActive && (
               <span role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-canvas">
                 <span className={`${MONO} ${COLOR.muted}`}>Loading…</span>
               </span>

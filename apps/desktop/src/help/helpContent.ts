@@ -239,9 +239,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         heading: 'Reading old messages',
         body:
-          'Group, DM and room history is permanent and is never swept. A day separator marks where each calendar day starts, and says how long ago that was, so a message from last week cannot be mistaken for one from a minute ago.',
-        callout:
-          'The lobby is the exception: it is a live channel and its history is capped at 12 hours.',
+          'Group, DM, room and lobby history is permanent and is never swept. A day separator marks where each calendar day starts, and says how long ago that was, so a message from last week cannot be mistaken for one from a minute ago.',
       },
       {
         heading: 'Who is who',

@@ -277,11 +277,11 @@ export function TagsTab() {
 }
 
 /**
- * The sidebar's ONE compact tag line: pool selector, active-tag count and an
- * Add button. The tag market and the custom-tag field are NOT duplicated here —
- * they stay in the full `TagsTab` behind the clicker's Tags modal.
+ * The FEED section's ONE rating-filter line: the source pools and the active
+ * count. The tag market and the custom-tag field stay in the full `TagsTab`
+ * behind the clicker's Tags modal; the Add control rides in FEED (`TagsAdd`).
  */
-export function TagsMini({ onAdd }: { onAdd: () => void }) {
+export function TagsMini() {
   const tags = useGame((s) => s.tags)
   const allowReal = useGame((s) => s.allowReal)
   const allowHentai = useGame((s) => s.allowHentai)
@@ -289,14 +289,14 @@ export function TagsMini({ onAdd }: { onAdd: () => void }) {
   const owned = tags.filter((t) => t.level > 0).length
 
   const chip = (active: boolean) =>
-    `shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-2xs font-mono font-bold tracking-wider transition-colors ${
+    `shrink-0 cursor-pointer rounded-full border px-2 py-1 text-xs font-mono font-bold tracking-wider transition-colors ${
       active
         ? 'border-retro-accent bg-retro-accent/20 text-retro-fg'
-        : 'border-edge bg-surface-canvas text-retro-muted hover:text-retro-fg hover:border-edge-strong'
+        : 'border-edge-strong bg-surface-canvas text-retro-body hover:text-retro-fg hover:border-edge-strong'
     }`
 
   return (
-    <div data-testid="tags-mini" className="flex min-w-0 items-center justify-between gap-2 py-1">
+    <div data-testid="tags-mini" className="flex min-w-0 items-center justify-between gap-2">
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
@@ -315,19 +315,25 @@ export function TagsMini({ onAdd }: { onAdd: () => void }) {
           HENTAI
         </button>
       </div>
-      <span data-testid="active-tags-count" className="min-w-0 truncate text-2xs font-mono uppercase text-retro-muted">
+      <span data-testid="active-tags-count" className="min-w-0 truncate text-xs font-mono uppercase text-retro-muted">
         Active Tags ({owned})
       </span>
-      <button
-        type="button"
-        data-testid="tags-add"
-        onClick={() => { playPress(720); onAdd() }}
-        title="Open the Tags panel to manage the tag market and custom tags"
-        className="shrink-0 cursor-pointer rounded-lg border border-edge bg-surface-canvas px-2 py-0.5 text-2xs font-bold text-retro-muted transition-colors hover:text-retro-fg hover:border-edge-strong"
-      >
-        Add Tag
-      </button>
     </div>
+  )
+}
+
+/** The FEED section's ONE Add Tag control — opens the full Tags panel. */
+export function TagsAdd({ onAdd }: { onAdd: () => void }) {
+  return (
+    <button
+      type="button"
+      data-testid="tags-add"
+      onClick={() => { playPress(720); onAdd() }}
+      title="Open the Tags panel to manage the tag market and custom tags"
+      className="flex min-h-9 w-full cursor-pointer items-center justify-center rounded-lg border border-edge-strong bg-surface-canvas px-2 text-xs font-semibold text-retro-body transition-colors hover:border-edge-strong hover:text-retro-fg"
+    >
+      Add Tag
+    </button>
   )
 }
 

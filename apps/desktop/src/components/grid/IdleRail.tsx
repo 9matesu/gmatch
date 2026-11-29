@@ -1,18 +1,15 @@
 /**
  * The clicker's one right slide-out rail. Only non-duplicated settings live
- * here: layout, the keepsake route, shard redemption and the full stat sheet.
+ * here: layout, the keepsake route and the full stat sheet. Shard redemption
+ * is owned by the STATS shards button, not duplicated here.
  * Tags, caps and navigation belong to the pinned sidebar, so they never appear
  * twice when this rail is open. The kit's SideSheet owns Escape, the backdrop
  * click and the close button.
  */
-import { useState } from 'react'
 import { SideSheet } from '../../ui/kit'
 import { isGridMode, useGame } from '../../game/store'
 import type { ViewMode } from '../../game/types'
 import { MONO } from '../../ui/styles'
-import { formatNum } from '../../ui/format'
-import { redeemShards } from '../../services/shardRedeem'
-import { getCurrentIdentity } from '../../hooks/useIdentity'
 import StatsPanel from '../../ui/StatsPanel'
 import { playPress } from '../../utils/sounds'
 
@@ -32,36 +29,8 @@ export default function IdleRail({ open, onClose }: { open: boolean; onClose: ()
   const setViewMode = useGame((s) => s.setViewMode)
   const current = useGame((s) => s.current)
   const gallery = useGame((s) => s.gallery)
-  const shards = useGame((s) => s.shards)
   const addGalleryImage = useGame((s) => s.addGalleryImage)
   const alreadySaved = !!current && gallery.some((g) => g.url === current.url)
-
-  // Shard redemption is an economy action, so it lives in the Actions rail
-  // (moved out of the primary status row). Same logic, one owner: spend only
-  // what the node says it took, report the real g$ grant.
-  const [redeeming, setRedeeming] = useState(false)
-  const redeem = async () => {
-    const identity = getCurrentIdentity()
-    if (!identity) {
-      useGame.getState().notify('Redemption needs a signed-in wallet — nothing was spent.')
-      return
-    }
-    setRedeeming(true)
-    try {
-      const result = await redeemShards(identity, 1000)
-      if (result.ok) {
-        useGame.getState().spendShards(result.shardsSpent)
-        useGame.getState().notify(
-          `Redeemed ${result.shardsSpent} shards — +${formatNum(result.grantedG)} g$ credited.`,
-        )
-      } else {
-        const wait = result.retryAfterMs ? ` Retry in ${Math.ceil(result.retryAfterMs / 1000)}s.` : ''
-        useGame.getState().notify(`Redemption failed — ${result.error ?? 'node refused'}.${wait}`)
-      }
-    } finally {
-      setRedeeming(false)
-    }
-  }
 
   return (
     <SideSheet open={open} onClose={onClose} title="Game actions" width="w-80 sm:w-96">
@@ -101,21 +70,6 @@ export default function IdleRail({ open, onClose }: { open: boolean; onClose: ()
           className={`${MONO} w-full cursor-pointer rounded-lg border border-retro-accent/50 bg-retro-accent/15 px-3 py-2 text-xs font-bold text-retro-fg transition-colors hover:bg-retro-accent/25 disabled:cursor-not-allowed disabled:opacity-40`}
         >
           {alreadySaved ? 'Image saved' : 'Save this image'}
-        </button>
-
-        {/* The one authorized crossing out of the idle economy (SPEC §2):
-            1000 shards → g$, capped server-side. A 44px target, never a
-            primary-status CTA. */}
-        <button
-          type="button"
-          data-testid="redeem-shards"
-          aria-label="Redeem 1000 shards"
-          title="One-way: redeem 1000 shards for g$ on the node, at its rate"
-          disabled={shards < 1000 || redeeming}
-          onClick={() => void redeem()}
-          className={`${MONO} flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-retro-accent/50 bg-retro-accent/15 px-3 text-xs font-bold text-retro-fg transition-colors hover:bg-retro-accent/25 disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          {redeeming ? 'Redeeming…' : 'Redeem 1000 shards'}
         </button>
 
         {/* Tags, caps and navigation are owned by the pinned sidebar — never

@@ -28,14 +28,16 @@ export function Brand({ size = 'default', markOnly = false, className = '' }: Br
   const markClass = size === 'hero' ? LOGO.markHero : compact ? LOGO.markCompact : LOGO.mark
   return (
     <span
-      className={classes(LOGO.lockup, className)}
+      /* A mark-only lockup has no wordmark: drop the gap and the wordmark's
+         floor width so the mark stays centred in a compact tile. */
+      className={classes(markOnly ? 'inline-flex items-center' : LOGO.lockup, className)}
       {...(markOnly ? { role: 'img', 'aria-label': 'gMatch' } : {})}
     >
       <img
         src={LOGO.markSrc}
         alt=""
         aria-hidden="true"
-        className={markClass}
+        className={classes(markClass, LOGO.markTint)}
       />
       {!markOnly && (
         <span
