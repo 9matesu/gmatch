@@ -212,6 +212,20 @@ describe('rooms: tournament bracket', () => {
     expect(room.status).toBe('ended')
     expect(room.champions.map((c) => c.user_id)).toEqual([a])
   })
+
+  it('pick deadline moves fully-carded pairs to reveal instead of pushing the deadline', async () => {
+    const { roomId, ids } = await seedRoom(2)
+    const [a, b] = ids
+    await advanceRooms(env.DB, Date.now() + ROOM_START_SECONDS * M + 1)
+    await playBoth(roomId, a, b)
+    // Simulate a pick deadline observed after both cards were already played.
+    await env.DB.prepare("UPDATE MatchRooms SET phase = 'pick', pair_deadline = ? WHERE id = ?")
+      .bind(Date.now() - 1000, roomId).run()
+
+    await advanceRooms(env.DB, Date.now())
+    const room = await getMatchRoom(env.DB, roomId)
+    expect(room.phase).toBe('reveal')
+  })
 })
 
 describe('rooms: match-local cards, spectate & league', () => {

@@ -270,9 +270,16 @@ decrypted body kind (`utils/mail-dm.ts`, one decoder):
 | `dm_del` | delete-for-everyone | leaves a local tombstone; a replay cannot resurrect it |
 | `dm_react` | emoji reaction (optional bounded `em` ref: `:key:` + sha256) | aggregated per actor; attributed to the thread peer; an inbound emote hash is stored only when it matches the receiver's local registry |
 | `dm_typing` | transient ping | never persisted; throttled 3s, fresh for 8s |
+| `fc_invite` / `fc_accept` | feeding-challenge invite / acceptance | no chat row; routed to the local durable challenge store |
+| `fc_crop` / `fc_answer` / `fc_verdict` / `fc_advance` | content hashes, guest answer, host verdict, next round | bounded fields; host-only verdict; sender must equal `match.peerId`; idempotent by `(matchId, round, attempt, transitionId)` |
 
 Unknown kinds are ignored by older clients (the body fails to decode), so the
 courier needed no change and the store is still the only source of history.
+The `fc_*` family uses `k` as its kind discriminator and keeps `t` for the
+transition id; an older client sees an unknown `t`, returns null, and lets the
+frame route onward — the courier still moves only opaque ciphertext. Inbound
+frames are buffered while chat is unmounted and recent matches are re-announced
+on peer-online, so a verdict cannot be lost to a route change or a reload.
 
 ### Mesh-carried DMs: a sealed envelope over the swarm (SWARM_DM)
 
@@ -628,6 +635,19 @@ that looks like a server-published event. The relay never opens a payload: the
 `SWARM_KEY` body is sealed to the FETCHER's ephemeral offer key, a receipt is
 a signature, and an operation carries its own author signature — the
 receiver's authorizer decides, the relay only moves bytes.
+
+**Boot re-offer is the pending wave, not a capped replay (2026-11-29).** On
+launch `useP2P` calls `broadcastPendingOperations` directly: every operation
+whose durable-log status is not `delivered` is handed to the swarm, oldest
+first, and moved to `sending` with an attempt bumped. There is no 64-operation
+window — a bounded replay permanently starved older never-acked operations
+across every reload. Delivered operations are re-offered only by the
+peer-online wave (`broadcastRecentOperations`, newest 120, ≤7 days, throttled
+to one wave per 20 s), so a peer that joins later still receives history
+without the boot wave double-sending acked work. A hydrated roster hint is
+registered in the swarm even when its boot wake event is silenced — otherwise
+every "known peer" session reported nobody online and peer-held media never
+fetched.
 
 ### One swarm contract, both ends (2026-11-08)
 

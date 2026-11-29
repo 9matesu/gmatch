@@ -3,16 +3,21 @@ import { createPortal } from 'react-dom'
 import {
   ArrowsIn,
   ArrowsOut,
+  Coin,
+  Diamond,
   Eye,
   EyeSlash,
   FolderOpen,
   HardDrive,
   Images,
+  Lightning,
   MagnifyingGlass,
   Prohibit,
   SidebarSimple,
+  Sparkle,
   SpeakerHigh,
   SpeakerSlash,
+  Sword,
   X,
 } from '@phosphor-icons/react'
 import GoonPanel from '../../ui/GoonPanel'
@@ -21,7 +26,7 @@ import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame, rarityBaseForPost } from '../../game/store'
 import { imageRarity } from '../../game/rarity'
-import { ALL_CAP_IDS, CAPS } from '../../game/caps'
+import { ALL_CAP_IDS, CAPS, capPrice, capStackMultiplier, capStacks } from '../../game/caps'
 import { HEAT_WINDOW_MS, heatMultiplier } from '../../game/economy'
 import { nextDryKos, type MintTicket } from '../../game/mint'
 import { formatNum } from '../../ui/format'
@@ -36,45 +41,64 @@ import IdleRail from './IdleRail'
 import { TagsMini, TagsTab } from '../../ui/ShopPanel'
 import { playPress } from '../../utils/sounds'
 import {
+  CHROME,
   COLOR,
   MONO,
   MOTION,
   PADDING,
   RARITY,
+  RECIPE,
   TYPE,
   WEIGHT,
   classes,
 } from '../../ui/tokens'
+import { BROWSE_BALLOON, CLICKER_STAGE_FRAME } from '../../ui/styles'
 import '../../ui/grid-animations.css'
 import '../../ui/clicker.css'
 
 /**
- * Escape closes the clicker's modals.
+ * Escape closes the clicker's modals and returns focus to whatever opened them.
  *
- * These three are hand-rolled shells (a wide custom header the kit's `Modal`
- * does not have), so they need their own key handler — one hook, three
- * modals. Without it a modal could only be left with the mouse: a trap.
+ * These are hand-rolled shells (a wide custom header the kit's `Modal` does not
+ * have), so they need their own key handler — one hook, all four modals. The
+ * nested keepsake viewer checks the same DOM marker and owns its own Escape, so
+ * one Escape closes one layer. `useGlobalOverlayEscape` cannot own these: its
+ * document-level listener would fire BEFORE the viewer's window listener and
+ * close the parent first.
  */
 function useEscapeClose(open: boolean, onClose: () => void) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      if (wasOpen.current) {
+        wasOpen.current = false
+        const trigger = triggerRef.current
+        triggerRef.current = null
+        if (trigger?.isConnected) requestAnimationFrame(() => trigger.focus())
+      }
+      return
+    }
+    wasOpen.current = true
+    triggerRef.current = document.activeElement as HTMLElement | null
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      // One Escape closes ONE layer. A keepsake/viewer panel is a real modal on
-      // top of this shell; it owns its own Escape handler, so while it is up
-      // this parent must stand down instead of closing both layers at once.
+      // One Escape closes ONE layer: while a keepsake viewer is up this parent
+      // stands down, and the viewer returns focus to the tile that opened it.
       if (document.querySelector(NESTED_VIEWER_SELECTOR)) return
       e.preventDefault()
-      onClose()
+      closeRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open])
 }
 
 /** One opaque close affordance shared by the three browse modals. */
 const MODAL_CLOSE = classes(
-  'flex h-7 w-7 items-center justify-center rounded-lg border',
+  'relative flex h-7 w-7 items-center justify-center rounded-lg border',
   COLOR.edge,
   COLOR.surfaceRaised,
   COLOR.muted,
@@ -82,6 +106,7 @@ const MODAL_CLOSE = classes(
   COLOR.hoverEdgeStrong,
   MOTION.transition.micro,
   'cursor-pointer',
+  'after:absolute after:-inset-[6px] after:content-[""]',
 )
 
 /** Compact visual controls keep a 44px invisible hit box (AGENTS.md). */
@@ -105,18 +130,69 @@ const TOOL_BTN = classes(
   TOOL_HIT,
 )
 
-/** One stat cell in the three-column stats grid. Tabular numerals only. */
-function Stat({ label, value, active, title, testId }: { label: string; value: string; active?: boolean; title?: string; testId?: string }) {
+/** One icon-first readout in the single compact stat row. MONO value, one
+ *  label in the tooltip only — no repeated caption under the number. */
+function Stat({ icon, value, active, title, testId }: { icon: ReactNode; value: string; active?: boolean; title?: string; testId?: string }) {
   return (
     <div
       data-testid={testId}
       title={title}
-      className={classes('flex min-w-0 flex-col justify-center rounded-md border px-1.5 py-0.5', COLOR.edge, COLOR.canvasSurface)}
+      aria-label={title}
+      className={classes('flex min-w-0 items-center justify-center gap-1 rounded-md border px-1 py-0.5', COLOR.edge, COLOR.canvasSurface)}
     >
-      <span className={classes(MONO, TYPE.caption, COLOR.muted, 'uppercase truncate')}>{label}</span>
-      <span className={classes(MONO, TYPE.body, WEIGHT.bold, active ? 'text-warning-fg' : COLOR.fg, 'truncate')}>
+      <span aria-hidden="true" className={`shrink-0 ${COLOR.muted}`}>{icon}</span>
+      <span className={classes(MONO, TYPE.caption, WEIGHT.bold, active ? 'text-warning-fg' : COLOR.fg, 'truncate')}>
         {value}
       </span>
+    </div>
+  )
+}
+
+/** The ONE fixed-size balloon shell behind the gallery / browser / cache
+ *  browse modals. Header is pinned; the body is the only scroll container.
+ *  `RECIPE.modalOverlay` keeps it above the island and below --z-picker. */
+function BrowseBalloon({
+  label,
+  title,
+  icon,
+  closeLabel,
+  onClose,
+  children,
+  testId,
+}: {
+  label: string
+  title: string
+  icon: ReactNode
+  closeLabel: string
+  onClose: () => void
+  children: ReactNode
+  testId: string
+}) {
+  return (
+    <div
+      className={classes(RECIPE.modalOverlay, 'items-center justify-center')}
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      data-testid={testId}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div className={classes(BROWSE_BALLOON, COLOR.fg)} onClick={(e) => e.stopPropagation()}>
+        <div className={classes(CHROME.barHeader, 'shrink-0')}>
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-retro-accent/30 bg-retro-accent/15 text-retro-accent">
+              {icon}
+            </div>
+            <h3 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>{title}</h3>
+          </div>
+          <button type="button" onClick={onClose} className={MODAL_CLOSE} aria-label={closeLabel}>
+            <X size={14} weight="bold" />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain styled-scrollbar pt-3">
+          {children}
+        </div>
+      </div>
     </div>
   )
 }
@@ -485,6 +561,9 @@ export default function GridWorkspace({
 
   const handleEdit = useCallback(
     (ticket: MintTicket) => {
+      // A forge already owns this ticket (Accept, or a previous Edit): never
+      // overwrite its creator ref or let a second forge mint the same card.
+      if (forgingRef.current.has(ticket.id)) return
       if (!onCreateCard) {
         toast('This build cannot edit a minted card here — nothing was opened.', 'error')
         return
@@ -541,9 +620,13 @@ export default function GridWorkspace({
     : null
 
   return (
-    <div className={classes('clicker', sidebarCollapsed && 'sidebar-collapsed')} data-testid="clicker-root">
-      {/* The stage holds ONLY the picture and its HP hairline. */}
-      <div className="stage" data-testid="stage">
+    <div
+      className={classes('clicker bg-surface-canvas p-1.5', CHROME.overlayPanel, sidebarCollapsed && 'sidebar-collapsed')}
+      data-testid="clicker-root"
+    >
+      {/* One inset stage frame inside the floating card — the same bounded
+          treatment the Watch theater uses, but with a SOLID fill. */}
+      <div className={classes('stage', CLICKER_STAGE_FRAME)} data-testid="stage">
         <GoonPanel
           onMint={handleMint}
           onKo={handleKo}
@@ -554,14 +637,14 @@ export default function GridWorkspace({
       </div>
 
       <aside className="sidebar" data-testid="sidebar" aria-label="Clicker sidebar">
-        {/* 1 — STATS: the single counter cluster, a three-column grid. */}
+        {/* 1 — STATS: one compact icon-first row, no repeated labels. */}
         <section className="sidebar-stats stats border-b border-edge pb-1" data-testid="sidebar-stats" aria-label="Clicker stats">
-          <div className="grid grid-cols-3 gap-1">
-            <Stat testId="stat-pts" label="pts" value={formatNum(points)} title="Idle points — earned by clicking" />
-            <Stat testId="stat-shards" label="shards" value={formatNum(shards)} title="Corruption shards — each adds 10% click power" />
-            <Stat testId="stat-heat" label="heat" value={`x${heat}`} active={heatLive} title={`Heat combo: ${heatStreak} rapid clicks`} />
-            <Stat testId="stat-dry" label="dry" value={formatNum(dryKos)} title="KOs since the last minted card — a fact" />
-            <Stat testId="stat-kos" label="KOs" value={formatNum(defeated)} title="Foes drained this run" />
+          <div className="grid grid-cols-6 gap-1">
+            <Stat testId="stat-pts" icon={<Coin size={13} weight="bold" />} value={formatNum(points)} title="Idle points — earned by clicking" />
+            <Stat testId="stat-shards" icon={<Diamond size={13} weight="bold" />} value={formatNum(shards)} title="Corruption shards — each adds 10% click power" />
+            <Stat testId="stat-heat" icon={<Lightning size={13} weight="bold" />} value={`x${heat}`} active={heatLive} title={`Heat combo: ${heatStreak} rapid clicks`} />
+            <Stat testId="stat-dry" icon={<Sparkle size={13} weight="bold" />} value={formatNum(dryKos)} title="KOs since the last minted card — a fact" />
+            <Stat testId="stat-kos" icon={<Sword size={13} weight="bold" />} value={formatNum(defeated)} title="Foes drained this run" />
             <button
               type="button"
               data-testid="sidebar-collapse"
@@ -691,28 +774,32 @@ export default function GridWorkspace({
           <div className="grid grid-cols-2 gap-1" data-testid="cap-row">
             {ALL_CAP_IDS.map((id, idx) => {
               const def = CAPS[id]
-              const afford = points >= def.cost
+              const owned = capStacks(caps, id, Date.now()).count
+              const cost = capPrice(id, owned)
+              const next = capStackMultiplier(id, owned + 1)
+              const afford = points >= cost
               return (
                 <button
                   key={id}
                   type="button"
-                  aria-label={`Buy ${def.name}`}
-                  title={`${def.name} — x${def.clickMult} click, permanent. Costs ${formatNum(def.cost)} pts. Shortcut ${idx + 1}`}
+                  aria-label={`Buy ${def.name} — x${next} click after this pop`}
+                  title={`${def.name} — x${next} click after this pop, permanent. Costs ${formatNum(cost)} pts. Shortcut ${idx + 1}`}
                   disabled={!afford}
                   onClick={() => { playPress(800); popCap(id) }}
                   className={classes(
                     MONO,
-                    'flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-1 text-2xs font-bold transition-colors',
+                    'relative flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-1 text-2xs font-bold transition-colors',
                     COLOR.edge,
                     afford ? COLOR.interactive : COLOR.canvasSurface,
                     afford ? COLOR.fg : COLOR.muted,
                     COLOR.hoverFg,
                     'cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                    TOOL_HIT,
                   )}
                 >
                   <span className={COLOR.faint}>{idx + 1}</span>
                   <span className="truncate">{def.name}</span>
-                  <span className={afford ? 'text-warning-fg' : COLOR.faint}>{formatNum(def.cost)}</span>
+                  <span className={afford ? 'text-warning-fg' : COLOR.faint}>{formatNum(cost)}</span>
                 </button>
               )
             })}
@@ -828,7 +915,7 @@ export default function GridWorkspace({
           Market/custom live here only — never duplicated in the sidebar. */}
       {tagsModalOpen && (
         <div
-          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/70 p-3 sm:p-6"
+          className={classes(RECIPE.modalOverlay, 'items-center justify-center')}
           role="dialog"
           aria-modal="true"
           aria-label="Tags"
@@ -869,112 +956,49 @@ export default function GridWorkspace({
       {/* The only right-side slide-out: game actions (layout/stats/settings). */}
       <IdleRail open={railOpen} onClose={() => setRailOpen(false)} />
 
-      {/* Keepsakes Gallery Modal */}
+      {/* Three browse surfaces, ONE fixed-size balloon shell. */}
       {galleryOpen && (
-        <div
-          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/70 p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Keepsakes Gallery"
-          onClick={() => setGalleryOpen(false)}
+        <BrowseBalloon
+          label="Keepsakes Gallery"
+          title="Drained Foes Gallery"
+          icon={<Images size={16} weight="bold" />}
+          closeLabel="Close gallery"
+          onClose={() => setGalleryOpen(false)}
+          testId="gallery-modal"
         >
-          <div
-            className={classes('relative flex h-full max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden', COLOR.panel, PADDING[5])}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-edge">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-retro-accent/15 text-retro-accent border border-retro-accent/30">
-                  <Images size={16} weight="bold" />
-                </div>
-                <div>
-                  <h3 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>
-                    Drained Foes Gallery
-                  </h3>
-                </div>
-              </div>
-              <button type="button" onClick={() => setGalleryOpen(false)} className={MODAL_CLOSE} aria-label="Close gallery">
-                <X size={14} weight="bold" />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto pt-3 styled-scrollbar">
-              <IdleGalleryView
-                onRepostImage={onRepostImage}
-                onAddToStory={onAddToStory}
-                onCreateCard={onCreateCard}
-                onSetWallpaper={onSetWallpaper}
-              />
-            </div>
-          </div>
-        </div>
+          <IdleGalleryView
+            onRepostImage={onRepostImage}
+            onAddToStory={onAddToStory}
+            onCreateCard={onCreateCard}
+            onSetWallpaper={onSetWallpaper}
+          />
+        </BrowseBalloon>
       )}
 
-      {/* Tag Browser Modal */}
       {browserOpen && (
-        <div
-          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/70 p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Browse by tag"
-          onClick={() => setBrowserOpen(false)}
+        <BrowseBalloon
+          label="Browse by tag"
+          title="Tag Browser"
+          icon={<MagnifyingGlass size={16} weight="bold" />}
+          closeLabel="Close tag browser"
+          onClose={() => setBrowserOpen(false)}
+          testId="browser-modal"
         >
-          <div
-            className={classes('relative flex h-full max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden', COLOR.panel, PADDING[5])}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-edge">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-retro-accent/15 text-retro-accent border border-retro-accent/30">
-                  <MagnifyingGlass size={16} weight="bold" />
-                </div>
-                <div>
-                  <h3 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>
-                    Tag Browser
-                  </h3>
-                </div>
-              </div>
-              <button type="button" onClick={() => setBrowserOpen(false)} className={MODAL_CLOSE} aria-label="Close tag browser">
-                <X size={14} weight="bold" />
-              </button>
-            </div>
-            <TagBrowser />
-          </div>
-        </div>
+          <TagBrowser />
+        </BrowseBalloon>
       )}
 
-      {/* Picture Cache Modal */}
       {cacheOpen && (
-        <div
-          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/70 p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Picture cache"
-          onClick={() => setCacheOpen(false)}
+        <BrowseBalloon
+          label="Picture cache"
+          title="Picture Cache"
+          icon={<HardDrive size={16} weight="bold" />}
+          closeLabel="Close picture cache"
+          onClose={() => setCacheOpen(false)}
+          testId="cache-modal"
         >
-          <div
-            className={classes('relative flex h-full max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden', COLOR.panel, PADDING[5])}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-edge">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-retro-accent/15 text-retro-accent border border-retro-accent/30">
-                  <HardDrive size={16} weight="bold" />
-                </div>
-                <div>
-                  <h3 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>
-                    Picture Cache
-                  </h3>
-                </div>
-              </div>
-              <button type="button" onClick={() => setCacheOpen(false)} className={MODAL_CLOSE} aria-label="Close picture cache">
-                <X size={14} weight="bold" />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto pt-3 styled-scrollbar">
-              <ClickerCacheView toast={toast} />
-            </div>
-          </div>
-        </div>
+          <ClickerCacheView toast={toast} />
+        </BrowseBalloon>
       )}
     </div>
   )

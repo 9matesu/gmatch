@@ -35,7 +35,7 @@ they disagree, the code wins and this file is stale.
 | Swarm RAM (`utils/p2pSwarm.ts`) | 64 objects / 96 MB, LRU |
 | Media URL cache (`utils/mediaData.ts`) | 512 entries, URL revoked on eviction |
 | Feed index (main process) | RAM only, 10 min / 40 queries |
-| Encrypted picture LRU (main) | 500 MB on disk |
+| Encrypted picture LRU (main) | 300 MB on disk |
 | Notifications (server) | 50 rows, pruned after 48 h |
 | Replication receipts | 256, revalidated on boot |
 | DM history | 2,000 per thread |

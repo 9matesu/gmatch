@@ -330,11 +330,13 @@ describe('advanceFeed / goBack / featureImage edges', () => {
 })
 
 describe('popCap stacking', () => {
-  it('repeat pops compound without duplicating capsUsed', () => {
+  it('repeat pops add a layer at the escalating price without duplicating capsUsed', () => {
     useGame.setState({ points: 1000 })
     expect(useGame.getState().popCap('blue')).toBe(true)
+    expect(useGame.getState().points).toBe(850) // 150 first, 240 second
     expect(useGame.getState().popCap('blue')).toBe(true)
     const s = useGame.getState()
+    expect(s.points).toBe(610)
     expect(s.caps).toHaveLength(2)
     expect(s.capsUsed).toEqual(['blue'])
   })
@@ -511,7 +513,7 @@ describe('setup / excludes edges', () => {
   })
 
   it('toast log caps at 50 entries', () => {
-    useGame.setState({ points: 100_000 })
+    useGame.setState({ points: 1e15 }) // enough for 60 escalating pops
     for (let i = 0; i < 60; i++) useGame.getState().popCap('blue')
     expect(useGame.getState().toasts.length).toBeLessThanOrEqual(50)
     useGame.getState().dismissToast(useGame.getState().toasts[0].id)

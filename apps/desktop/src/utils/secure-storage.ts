@@ -33,6 +33,11 @@ export const SECURE_KEYS = [
   'orbit_pfp_url',
   'gmatch.server.join', // one-shot join password handoff (plan T5) — never plaintext
   'gmatch.server.host', // one-shot create-server claim (name + join password) — never plaintext
+  // Feeding-challenge matches carry a host's hidden answer: never plaintext
+  // localStorage. ONE base key holds every identity's state (keyed inside the
+  // value), so doInit loads it on every boot; legacy scoped variants
+  // `gmatch_feeding_v1:<part>:<identity16>` are migrated by the store.
+  'gmatch_feeding_v1',
 ] as const
 
 export type SecureKey = (typeof SECURE_KEYS)[number]

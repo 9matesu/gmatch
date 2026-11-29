@@ -120,6 +120,8 @@ function referencedByOthers(file, exceptStoreKey) {
 }
 
 function dropEntry(storeKey) {
+  verifiedEntries.delete(storeKey)
+  unhashable.delete(storeKey)
   const e = manifest[storeKey]
   if (!e) return false
   const file = fileOf(e)
@@ -165,6 +167,10 @@ function writeFileBytes(file, buf) {
 
 /** Index (or re-index) bytes already on disk under a content hash. */
 function indexContent(storeKey, file, hash, mime, bytes, pins) {
+  // Re-indexing means the bytes changed: a stale false verdict (or an
+  // "unhashable" mark) must not outlive the rewrite that fixed it.
+  verifiedEntries.delete(storeKey)
+  unhashable.delete(storeKey)
   const prev = manifest[storeKey]
   manifest[storeKey] = {
     file,
@@ -669,6 +675,8 @@ function clear() {
   }
   manifest = {}
   byHash = new Map()
+  verifiedEntries.clear()
+  unhashable.clear()
   try {
     if (dir) fs.mkdirSync(dir, { recursive: true })
   } catch {

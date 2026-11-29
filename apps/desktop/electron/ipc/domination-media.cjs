@@ -3,7 +3,28 @@
 // the dedicated popup_video player window. Both must never outlive the app.
 const { BrowserWindow, screen } = require('electron')
 
-module.exports = function registerDominationMediaHandlers({ ipcMain, app, wallpaperWin, desktopWallpaper, domVideo, mainLog }) {
+// One restore owner for both exit paths. `app.exit(0)` (server:relaunch) fires
+// neither before-quit nor will-quit, so it calls restorePending() explicitly —
+// through THIS function, never a second restore implementation. `restoring`
+// guards both paths so a wallpaper is restored at most once.
+let swap = null // { wallpaperWin, desktopWallpaper, restoring }
+
+function beginRestore() {
+  if (!swap || swap.restoring) return null
+  const restores = []
+  if (swap.wallpaperWin.hasPendingSwap()) restores.push(Promise.resolve(swap.wallpaperWin.restoreWallpaper()))
+  if (swap.desktopWallpaper?.hasPendingSwap()) restores.push(Promise.resolve(swap.desktopWallpaper.restoreWallpaper()))
+  if (!restores.length) return null
+  swap.restoring = true
+  return Promise.all(restores)
+}
+
+function restorePending() {
+  const restores = beginRestore()
+  return restores ? restores.then(() => {}, () => {}) : Promise.resolve()
+}
+
+function registerDominationMediaHandlers({ ipcMain, app, wallpaperWin, desktopWallpaper, domVideo, mainLog }) {
   // OS wallpaper swap. The buffer lane is the consented domination effect; the
   // path lane is the explicit `setWallpaper` IPC. Both are async, time-bounded
   // and resolve to a structured result — a desktop command never blocks the
@@ -27,12 +48,15 @@ module.exports = function registerDominationMediaHandlers({ ipcMain, app, wallpa
   // process. Nothing called restore on the way out (cleanup-files only deletes
   // temp files, it does not put the wallpaper back), so close it here — for
   // both the Windows buffer path and the cross-platform path.
-  for (const evt of ['before-quit', 'will-quit']) {
-    app.on(evt, () => {
-      if (wallpaperWin.hasPendingSwap()) void wallpaperWin.restoreWallpaper()
-      if (desktopWallpaper?.hasPendingSwap()) void desktopWallpaper.restoreWallpaper()
-    })
-  }
+  swap = { wallpaperWin, desktopWallpaper, restoring: false }
+  app.on('before-quit', (event) => {
+    const restores = beginRestore()
+    if (!restores) return
+    // Hold the quit until BOTH restores have settled. The re-entrant quit is
+    // allowed through by `restoring`, so each restore runs exactly once.
+    event.preventDefault()
+    void restores.then(() => app.quit(), () => app.quit())
+  })
 
   // Dedicated player window for consented popup_video effects: a real OS window
   // (works while gMatch is minimized), sandboxed, muted, auto-closing at the
@@ -77,3 +101,6 @@ module.exports = function registerDominationMediaHandlers({ ipcMain, app, wallpa
     })
   })
 }
+
+module.exports = registerDominationMediaHandlers
+module.exports.restorePending = restorePending

@@ -405,6 +405,10 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     setRepostedPosts([])
     setMyProfilePosts([])
     setRestoredFromCache(false)
+    // Paging state belongs to the old world too: a node whose last page was
+    // short must not leave the new world unable to load a second page.
+    setHasMore(true)
+    setLoadingMore(false)
     statusRef.current = 'idle'
     setStatus('idle')
     setBootEpoch((n) => n + 1)

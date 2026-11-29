@@ -10,12 +10,12 @@ Posture: measure first, change only what the data justifies (ponytail).
 
 ## Changes made (measured/evidence-driven)
 
-1. **Electron image cache budget** — now an encrypted DISK LRU, 500 MB
+1. **Electron image cache budget** — now an encrypted DISK LRU, 300 MB
    (`electron/diskImageCache.cjs MAX_DEFAULT`), evicted least-recently-used.
    (This entry used to name `electron/imageCacheMemory.cjs` and a 96 MB RAM
    budget; that file was deleted and the RAM cache replaced — the two facts
    below are the surviving consequences: a 20-image feed page still fits the
-   working set comfortably, and the worst case is bounded by the 500 MB
+   working set comfortably, and the worst case is bounded by the 300 MB
    ceiling rather than the heap. Revert knob: one constant.)
 2. **Feed-query memo 100 → 40** (`electron/imageCache.cjs FEED_MAX_QUERIES`).
    Prune path already existed and was untested; new test `electron/imageCache.test.cjs`

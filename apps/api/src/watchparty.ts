@@ -207,6 +207,7 @@ interface PersistedParty {
   current: string
   chat: ChatEntry[]
   createdAt: number
+  emptySince?: number
 }
 
 /** Coerce anything frame-shaped into a valid PartyFrame (see restoreParties). */
@@ -876,6 +877,8 @@ export function serializeParties(): string {
     // Eviction order must survive a restart, or every restored room looks
     // brand new and the cap evicts arbitrary rooms.
     createdAt: p.createdAt,
+    // An abandoned room's media lease must keep running across a restart.
+    emptySince: p.emptySince,
   })))
 }
 
@@ -937,7 +940,13 @@ export function restoreParties(json: string): number {
     if (!s) continue
     if (parties.has(s.id)) continue
     const p = createParty(s.name, s.mediaUrl, s.mediaUrl, s.relay, s.hostId, s.id, s.createdAt)
-    if (p.hostId) p.members.delete(p.hostId) // roster re-forms via watch.join
+    p.emptySince = s.emptySince
+    if (p.hostId) {
+      p.members.delete(p.hostId) // roster re-forms via watch.join
+      // The host was already gone before the restart; re-arming a fresh grace
+      // window would let an absent user hold the controls forever.
+      p.hostLeftAt = 0
+    }
     p.mediaName = s.mediaName
     p.isPrivate = s.isPrivate
     p.lockVideo = s.lockVideo
@@ -1006,6 +1015,7 @@ function parsePersistedParty(raw: unknown): PersistedParty | null {
       ? raw.chat.map(sanitizeChatEntry).filter((m: ChatEntry | null): m is ChatEntry => Boolean(m)).slice(-80)
       : [],
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : 0,
+    emptySince: typeof raw.emptySince === 'number' && Number.isFinite(raw.emptySince) ? raw.emptySince : undefined,
   }
 }
 

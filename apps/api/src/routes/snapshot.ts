@@ -21,9 +21,9 @@ import type { D1Turso } from '../db'
  *    Sessions, RateLimits, ServerDirectory, SystemMeta (node-local settings
  *    incl. the password hash — must not travel!), and the mail/courier
  *    tables (mailboxes are per-node transport state, not world content).
- * Import is transactional-ish: one table at a time, INSERT OR REPLACE;
- * failures abort before Users/ServerDirectory could be touched (they aren't
- * in the allowlist at all).
+ * Import is one atomic batch of INSERT OR REPLACE statements: a failure rolls
+ * the whole world back. Users/ServerDirectory and other node-local tables are
+ * never in the allowlist at all.
  */
 type Bindings = { DB: D1Turso }
 
@@ -91,6 +91,9 @@ snapshot.post('/import', orbitAuth, async (c) => {
   if (body.version !== SNAPSHOT_VERSION) return c.json({ error: `unsupported snapshot version (want ${SNAPSHOT_VERSION})` }, 400)
   if (!body.tables || typeof body.tables !== 'object') return c.json({ error: 'missing tables' }, 400)
   const restored: Record<string, number> = {}
+  // One transaction for the whole world: a bad row anywhere leaves the node
+  // exactly as it was, instead of a half-imported set of tables.
+  const stmts: Array<{ sql: string; args: any[] }> = []
   for (const [table, rowsRaw] of Object.entries(body.tables as Record<string, unknown>)) {
     if ((NEVER_TABLES as readonly string[]).includes(table)) return c.json({ error: `table ${table} may never be imported` }, 400)
     if (!(CONTENT_TABLES as readonly string[]).includes(table)) return c.json({ error: `table ${table} not allowed` }, 400)
@@ -112,12 +115,14 @@ snapshot.post('/import', orbitAuth, async (c) => {
       // row must simply carry at least one real column.
       if (!cols.length) { n++; continue }
       const placeholders = cols.map(() => '?').join(',')
-      await c.env.DB.prepare(
-        `INSERT OR REPLACE INTO ${table} (${cols.join(',')}) VALUES (${placeholders})`,
-      ).bind(...cols.map((k) => row[k] as never)).run()
+      stmts.push({
+        sql: `INSERT OR REPLACE INTO ${table} (${cols.join(',')}) VALUES (${placeholders})`,
+        args: cols.map((k) => row[k]),
+      })
       n++
     }
     restored[table] = n
   }
+  await c.env.DB.atomicBatch(stmts)
   return c.json({ ok: true, restored })
 })

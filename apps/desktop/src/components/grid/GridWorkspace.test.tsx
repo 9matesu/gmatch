@@ -235,13 +235,20 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.getByTestId('stage-card')).toHaveAttribute('data-mode', '3x3')
   })
 
-  it('uses a bare .clicker root — no outer margin, padding, border or radius', () => {
+  it('is a bounded floating card with an inset stage frame — the Watch treatment', () => {
     render(<GridWorkspace />)
     const root = screen.getByTestId('clicker-root')
     expect(root).toHaveClass('clicker')
-    expect(root.className).not.toMatch(/\bm-[0-9]/)
-    expect(root.className).not.toMatch(/\bp-[0-9]/)
-    expect(root.className).not.toMatch(/\b(rounded|border)(-\w+)?\b/)
+    // CHROME.overlayPanel: one hairline, one raised plate, panel radius, shadow.
+    expect(root.className).toMatch(/\bborder\b/)
+    expect(root.className).toMatch(/\brounded-xl\b/)
+    expect(root.className).toMatch(/\bshadow-xl\b/)
+    expect(root.className).toMatch(/\bp-1\.5\b/)
+    // The equal outer margins still come from clicker.css (unlayered CSS beats
+    // layered utilities), so no second margin recipe is added here.
+    const stage = screen.getByTestId('stage')
+    expect(stage.className).toMatch(/\bborder\b/)
+    expect(stage.className).toMatch(/\bshadow-inner\b/)
     expect(root.className).not.toContain('sidebar-collapsed')
     expect(document.body.innerHTML).not.toMatch(/bg-glass-|backdrop-blur/)
   })
@@ -268,22 +275,23 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(footer).toBe(screen.getByTestId('sidebar-footer'))
   })
 
-  it('shows the five stats once in a three-column tabular grid', () => {
+  it('shows five icon-first MONO readouts in ONE compact row, labels only in tooltips', () => {
     render(<GridWorkspace />)
     const stats = screen.getByTestId('sidebar-stats')
     const grid = stats.firstElementChild as HTMLElement
-    expect(grid.className).toContain('grid-cols-3')
-    for (const id of ['stat-pts', 'stat-shards', 'stat-heat', 'stat-dry', 'stat-kos']) {
+    expect(grid.className).toContain('grid-cols-6')
+    const ids = ['stat-pts', 'stat-shards', 'stat-heat', 'stat-dry', 'stat-kos']
+    for (const id of ids) {
       const cell = screen.getByTestId(id)
       expect(stats).toContainElement(cell)
-      expect(cell.querySelector('span')?.className).toContain('font-mono')
+      expect(cell.getAttribute('title')).toBeTruthy()
+      expect(cell.querySelector('svg')).toBeTruthy()
+      expect(cell.querySelectorAll('span')[1].className).toContain('font-mono')
+      // No visible caption repeating the icon's meaning.
+      expect(cell.textContent).not.toMatch(/pts|shards|heat|dry|KOs/i)
     }
     expect(screen.getByTestId('stat-pts').textContent).toContain('0')
-    expect(screen.getByTestId('stat-dry').textContent).toContain('dry')
-    expect(screen.getByTestId('stat-kos').textContent).toContain('KOs')
-    const shell = screen.getByTestId('clicker-root').textContent ?? ''
-    expect(shell.match(/shards/g)).toHaveLength(1)
-    expect(shell.match(/pts/g)).toHaveLength(1)
+    expect(screen.getByTestId('stat-dry').textContent).toContain('0')
   })
 
   it('renders three equal navigation columns — no duplicate Actions nav', () => {
@@ -321,7 +329,11 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(document.body.textContent).not.toMatch(/Fit full image|Fill frame/)
   })
 
-  it('renders the two cap skills once in a two-column grid with keys and costs', () => {
+  it('renders the two cap skills once with the escalated NEXT price, not the flat first price', () => {
+    useGame.setState({
+      points: 1_000,
+      caps: [{ capId: 'blue', expiresAt: Number.POSITIVE_INFINITY }],
+    } as never)
     render(<GridWorkspace />)
     const skills = screen.getByTestId('sidebar-skills')
     const grid = skills.firstElementChild as HTMLElement
@@ -330,7 +342,17 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(caps).toHaveLength(2)
     expect(caps[0].textContent).toContain('1')
     expect(caps[1].textContent).toContain('2')
+    // One E-Girl Spit pop is live: the button shows the SECOND pop (150 × 1.6
+    // = 240) and discloses the x3 it grants, never the flat first price.
+    expect(caps[0].textContent).toContain('240')
+    expect(caps[0].textContent).not.toContain('150')
+    expect(caps[0].getAttribute('aria-label')).toContain('x3 click after this pop')
+    expect(caps[0].getAttribute('title')).toContain('Costs 240 pts')
     expect(screen.getAllByRole('button', { name: /^Buy / })).toHaveLength(2)
+    for (const cap of caps) {
+      expect(cap.className).toContain('relative')
+      expect(cap.className).toContain('after:-inset-[6px]')
+    }
   })
 
   it('keeps the feed as the only scroll area, with tags only and a short minted counter', () => {
@@ -531,6 +553,49 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.getByRole('dialog', { name: 'Picture cache' })).toBeInTheDocument()
   })
 
+  it('uses ONE fixed-size balloon with a pinned header and a single scroller, above the island and below the picker', () => {
+    render(<GridWorkspace />)
+    for (const [nav, name] of [['Cache', 'Picture cache'], ['Browse', 'Browse by tag']] as const) {
+      fireEvent.click(screen.getByRole('button', { name: nav }))
+      const dialog = screen.getByRole('dialog', { name })
+      expect(dialog.className).toContain('z-[var(--z-modal)]')
+      expect(dialog.className).toContain('pb-[calc(1rem+var(--island-clearance))]')
+      const panel = dialog.firstElementChild as HTMLElement
+      expect(panel.className).toMatch(/h-\[min\(36rem/)
+      expect(panel.className).toMatch(/w-\[min\(64rem/)
+      const header = panel.firstElementChild as HTMLElement
+      expect(header.className).toContain('shrink-0')
+      const body = panel.lastElementChild as HTMLElement
+      expect(body.className).toContain('flex')
+      expect(body.className).toContain('flex-col')
+      expect(body.className).toContain('min-h-0')
+      expect(body.className).toContain('overflow-y-auto')
+      expect(body.className).toContain('overscroll-contain')
+      expect(panel.querySelectorAll('.overflow-y-auto')).toHaveLength(1)
+      const close = within(dialog).getByRole('button', { name: /^Close / })
+      expect(close.className).toContain('relative')
+      expect(close.className).toContain('after:-inset-[6px]')
+      fireEvent.keyDown(window, { key: 'Escape' })
+    }
+  })
+
+  it('returns focus to the nav trigger on backdrop and Escape close', async () => {
+    render(<GridWorkspace />)
+    const trigger = screen.getByRole('button', { name: 'Gallery' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Keepsakes Gallery' })
+    fireEvent.click(dialog)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keepsakes Gallery' })).toBeNull())
+    await waitFor(() => expect(trigger).toHaveFocus())
+
+    trigger.focus()
+    fireEvent.click(trigger)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keepsakes Gallery' })).toBeNull())
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
   it('Escape closes a nested viewer first and the Gallery modal second', () => {
     render(<GridWorkspace />)
     fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
@@ -555,7 +620,7 @@ describe('GridWorkspace shell and sidebar', () => {
 describe('GridWorkspace darkroom mint', () => {
   it('appends a minted ticket and shows the dry-KO streak in the stats grid', () => {
     render(<GridWorkspace />)
-    expect(screen.getByTestId('stat-dry').textContent).toContain('dry')
+    expect(screen.getByTestId('stat-dry').getAttribute('title')).toMatch(/minted card/i)
     fireEvent.click(screen.getByTestId('mock-mint'))
     expect(qte().getByText('Gold')).toBeInTheDocument()
     // A non-minting KO increments the dry streak in the one stats cluster.
@@ -609,6 +674,24 @@ describe('GridWorkspace darkroom mint', () => {
 
     await act(async () => {})
     expect(mocks.createCardFromMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('Edit cannot hijack a ticket whose Accept forge is already in flight', () => {
+    useGame.setState({ gallery: [keep('g1')] } as never)
+    const onCreateCard = vi.fn()
+    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
+    mocks.mediaUrlToCachedFile.mockResolvedValue(new File(['x'], 'x.jpg', { type: 'image/jpeg' }))
+    mocks.forgeMediaLocally.mockResolvedValue({ id: 'obj-1' })
+    mocks.createCardFromMedia.mockResolvedValue({ id: 'card-1' })
+
+    render(<GridWorkspace onCreateCard={onCreateCard} />)
+    fireEvent.click(screen.getByTestId('mock-mint'))
+    // The Accept forge is pending. Edit on the SAME ticket used to overwrite
+    // editedTicketRef and open a second creator for one card.
+    fireEvent.click(screen.getByRole('button', { name: 'Accept minted card: Gold' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
+
+    expect(onCreateCard).not.toHaveBeenCalled()
   })
 
   it('Accept clears one ticket and the next in the queue takes its place', async () => {

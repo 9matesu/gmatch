@@ -232,6 +232,34 @@ async function main() {
   )
   fs.rmSync(legacyParent, { recursive: true, force: true })
 
+  // Verdict caches must be invalidated when a storeKey's bytes are rewritten.
+  // A transient corrupt/unreadable verdict used to survive valid re-added
+  // bytes forever, so a keepsake stayed "Media unavailable locally".
+  const rewriteParent = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-rewrite-'))
+  const rewriteDir = path.join(rewriteParent, 'media-vault')
+  fs.mkdirSync(rewriteDir, { recursive: true })
+  const rewriteUrl = 'https://rewrite.example/pic.jpg'
+  const rewriteFile = 'old-encrypted.jpg'
+  const goodBytes = Buffer.from('NEW-VALID-IMAGE-BYTES', 'utf8')
+  const goodHash = vault._test.hashOf(goodBytes)
+  fs.writeFileSync(path.join(rewriteDir, rewriteFile), Buffer.from('corrupt-envelope', 'utf8'))
+  fs.writeFileSync(path.join(rewriteDir, 'manifest.json'), JSON.stringify({
+    [rewriteUrl]: { key: rewriteFile, mime: 'image/jpeg', bytes: goodBytes.length, atime: Date.now(), pins: 1, enc: 1 },
+  }))
+  vault.init(rewriteParent)
+  assert.deepStrictEqual(vault.probe(rewriteUrl), { state: 'unreadable', reason: 'decrypt' }, 'corrupt bytes cached as unreadable')
+  assert.strictEqual(vault.get(goodHash), null, 'content lookup caches the row as unhashable')
+
+  // Re-add the bytes through the vault's own index path (same store key).
+  assert.strictEqual(vault.putBytes(goodHash, 'image/jpeg', goodBytes, rewriteUrl).ok, true)
+  assert.deepStrictEqual(
+    vault.probe(rewriteUrl),
+    { state: 'local', local: `vault://f/${goodHash}`, mime: 'image/jpeg' },
+    'a rewritten storeKey gets a fresh decrypt verdict',
+  )
+  assert.strictEqual(vault.get(goodHash), `vault://f/${goodHash}`, 'a rewritten storeKey is re-indexed by content')
+  fs.rmSync(rewriteParent, { recursive: true, force: true })
+
   fs.rmSync(tmp, { recursive: true, force: true })
   console.log('vault: all assertions passed')
 }

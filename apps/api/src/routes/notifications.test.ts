@@ -148,6 +148,26 @@ describe('Notifications + Match Invites API', () => {
     expect(aData.invite.id).toBe(bData.invite.id)
   })
 
+  it('does not reuse an open invite whose TTL has already elapsed', async () => {
+    const staleInvitee = createTestIdentity()
+    await register(staleInvitee)
+    await touchOnline(staleInvitee)
+    const body = JSON.stringify({ invitee_id: staleInvitee.orbitId })
+    const first = await app.request('/api/lobby/invites', {
+      method: 'POST', headers: auth(inviter, 'POST', '/api/lobby/invites', body), body,
+    }, env)
+    const firstId = ((await first.json()) as any).invite.id
+    await env.DB.prepare('UPDATE MatchInvites SET expires_at = ? WHERE id = ?')
+      .bind(new Date(Date.now() - 60_000).toISOString(), firstId).run()
+
+    const second = await app.request('/api/lobby/invites', {
+      method: 'POST', headers: auth(inviter, 'POST', '/api/lobby/invites', body), body,
+    }, env)
+    const data: any = await second.json()
+    expect(data.invite.id).not.toBe(firstId)
+    expect(new Date(data.invite.expires_at).getTime()).toBeGreaterThan(Date.now())
+  })
+
   it('lists the invite in the invitee inbox', async () => {
     const res = await app.request('/api/lobby/invites', { headers: auth(invitee, 'GET', '/api/lobby/invites') }, env)
     expect(res.status).toBe(200)

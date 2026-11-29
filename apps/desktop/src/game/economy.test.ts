@@ -55,9 +55,20 @@ describe('click power', () => {
     expect(clickPower({ ...base, caps: caps(['blue', NOW - 1]) }, NOW)).toBe(1)
   })
 
-  it('caps stack multiplicatively', () => {
+  it('different caps stack multiplicatively, same-cap stacks add', () => {
     const input = { ...base, caps: caps(['blue', NOW + 1], ['melt', NOW + 1]) }
     expect(clickPower(input, NOW)).toBe(20)
+    expect(clickPower({ ...base, caps: caps(['blue', NOW + 1], ['blue', NOW + 1]) }, NOW)).toBe(3)
+  })
+
+  it('shards stay a separate linear layer on top of the cap layer', () => {
+    const stacked = caps(['blue', NOW + 1], ['blue', NOW + 1])
+    // 2 blue pops = x3; 3 shards = x1.3; the two layers do not compound pop-to-pop.
+    expect(clickPower({ ...base, shards: 3, caps: stacked }, NOW)).toBeCloseTo(3 * 1.3)
+    const pair = caps(['blue', NOW + 1], ['melt', NOW + 1])
+    expect(clickPower({ ...base, shards: 3, caps: pair }, NOW)).toBeCloseTo(20 * 1.3)
+    // Buying caps never touches the shard balance.
+    expect(shardMultiplier(3)).toBeCloseTo(1.3)
   })
 })
 

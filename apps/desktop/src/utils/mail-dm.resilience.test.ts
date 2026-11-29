@@ -110,6 +110,37 @@ describe('failed DMs keep trying', () => {
     mgr.dispose()
   })
 
+  it('adopts a row left sending by a crash on boot, so the outbox can retry it', () => {
+    const { store } = harness()
+    store.appendLocal({
+      id: 'dm-crashed', peerId: bob.orbitId, own: true,
+      text: 'half sent', ts: 1000, status: 'sending',
+    })
+    // The process died between the optimistic append and the awaited seal.
+    // A new store is the boot boundary; only a NEW manager can retry it.
+    const rebooted = new DmStore(alice)
+    expect(rebooted.thread(bob.orbitId)[0].status).toBe('failed')
+    expect(rebooted.threadsWithFailures()).toEqual([bob.orbitId])
+  })
+
+  it('stops the retry timer once every failed row has spent its budget', async () => {
+    vi.useFakeTimers()
+    const { mgr, store, send } = harness()
+    send.mockRejectedValue(new Error('courier down'))
+    await mgr.send(bob.orbitId, 'never lands')
+    expect(vi.getTimerCount()).toBe(1)
+
+    for (let i = 0; i < 12; i += 1) await mgr.resendFailed()
+    expect(store.thread(bob.orbitId)[0].status).toBe('failed')
+    expect(send).toHaveBeenCalledTimes(13)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    // No unexhausted row is owed a send, so nothing re-arms the timer.
+    expect(vi.getTimerCount()).toBe(0)
+    expect(send).toHaveBeenCalledTimes(13)
+    mgr.dispose()
+  })
+
   it('marks a send retrying only while the attempt is in flight', async () => {
     const { mgr, store, send } = harness()
     send.mockRejectedValueOnce(new Error('courier down'))

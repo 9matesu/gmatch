@@ -91,6 +91,9 @@ export function registerMeshConnection(conn: PeerMeshConnection): void {
       /* already closed */
     }
   }
+  // A validated connection (tracker/inbound) supersedes any pending outbound
+  // dial: that older pc's late ICE failure must not demote this path.
+  clearOutboundAttempt(conn.peerOrbitId)
   activeMeshPeers.set(conn.peerOrbitId, conn)
 }
 
@@ -105,6 +108,29 @@ export function dropMeshConnection(peerOrbitId: string, pc?: RTCPeerConnection):
   if (!existing) return
   if (pc && existing.pc !== pc) return
   activeMeshPeers.delete(peerOrbitId)
+}
+
+/**
+ * The in-flight OUTBOUND pc per peer. `activeMeshPeers` is populated only on
+ * channel.onopen, so an ICE failure BEFORE the DataChannel opens would look
+ * stale and never reach the transport layer. Bounded like the other session
+ * maps; a newer attempt replaces the entry, so an older pc's late failure
+ * cannot demote it.
+ */
+const outboundAttempts = new Map<string, RTCPeerConnection>()
+const MAX_OUTBOUND_ATTEMPTS = 64
+
+function trackOutboundAttempt(peerOrbitId: string, pc: RTCPeerConnection): void {
+  if (outboundAttempts.size >= MAX_OUTBOUND_ATTEMPTS && !outboundAttempts.has(peerOrbitId)) {
+    const oldest = outboundAttempts.keys().next().value
+    if (oldest !== undefined) outboundAttempts.delete(oldest)
+  }
+  outboundAttempts.set(peerOrbitId, pc)
+}
+
+/** Clear on success/cancel; with a pc, only when it is still the current one. */
+function clearOutboundAttempt(peerOrbitId: string, pc?: RTCPeerConnection): void {
+  if (!pc || outboundAttempts.get(peerOrbitId) === pc) outboundAttempts.delete(peerOrbitId)
 }
 const pendingSessions = new Map<string, {
   pc: RTCPeerConnection
@@ -169,10 +195,18 @@ function watchMeshIce(pc: RTCPeerConnection, peerOrbitId: string, sessionId?: st
     if (state === 'failed' || state === 'closed') {
       if (sessionId) pendingSessions.delete(sessionId)
       const existing = activeMeshPeers.get(peerOrbitId)
-      if (existing && existing.pc === pc) activeMeshPeers.delete(peerOrbitId)
+      // An outbound attempt is current even before its channel opens; a
+      // replaced/old pc failing is not a failure of the CURRENT direct path.
+      const isCurrent = existing?.pc === pc || outboundAttempts.get(peerOrbitId) === pc
+      if (isCurrent) {
+        activeMeshPeers.delete(peerOrbitId)
+        clearOutboundAttempt(peerOrbitId, pc)
+      }
       if (state === 'failed') {
         logger.warn(`[Mesh] ICE failed for peer ${peerOrbitId}`)
-        try { onIceFailure?.(peerOrbitId, 'ice failed') } catch { /* handler bug must not crash transport */ }
+        if (isCurrent) {
+          try { onIceFailure?.(peerOrbitId, 'ice failed') } catch { /* handler bug must not crash transport */ }
+        }
       }
     }
   }
@@ -431,6 +465,7 @@ export async function connectToPeerMesh(
   }
 
   const pc = new RTCPeerConnection(defaultIceConfig(readTurnEnv()))
+  trackOutboundAttempt(peer.id, pc)
   const channel = pc.createDataChannel('gmatch-mesh')
   const sessionId = `${identity.orbitId.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   // A peer on another node: the signal goes to THEIR courier.
@@ -440,6 +475,7 @@ export async function connectToPeerMesh(
   return new Promise<PeerMeshConnection>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingSessions.delete(sessionId)
+      clearOutboundAttempt(peer.id, pc)
       pc.close()
       reject(new Error(`Timed out connecting to peer ${peer.id}`))
     }, timeoutMs)
@@ -447,6 +483,7 @@ export async function connectToPeerMesh(
     channel.onopen = () => {
       clearTimeout(timer)
       pendingSessions.delete(sessionId)
+      clearOutboundAttempt(peer.id, pc)
       logger.log('[Mesh] Outbound DataChannel connected to peer:', peer.id)
       const conn: PeerMeshConnection = {
         peerOrbitId: peer.id,
@@ -468,6 +505,7 @@ export async function connectToPeerMesh(
     }
 
     channel.onclose = () => {
+      clearOutboundAttempt(peer.id, pc)
       activeMeshPeers.delete(peer.id)
     }
 
@@ -519,6 +557,7 @@ export async function connectToPeerMesh(
       } catch (err) {
         clearTimeout(timer)
         pendingSessions.delete(sessionId)
+        clearOutboundAttempt(peer.id, pc)
         pc.close()
         reject(err instanceof Error ? err : new Error(String(err)))
       }

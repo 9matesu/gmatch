@@ -132,6 +132,11 @@ export default function GoonPanel({
   const [critFlash, setCritFlash] = useState(false)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [shownUrl, setShownUrl] = useState<string | null>(null)
+  // A failed picture is failed for THIS foe, not for the session. Back-arrow,
+  // Retry or an exhausted pool can legitimately re-show the same URL.
+  useEffect(() => {
+    setFailedUrl(null)
+  }, [current?.url])
   const [shakeKey, setShakeKey] = useState(0)
   const [shakeCell, setShakeCell] = useState<number | null>(null)
   const [critCell, setCritCell] = useState<number | null>(null)
@@ -502,9 +507,16 @@ export default function GoonPanel({
 
   // A picture counts as ready once the browser says it decoded.
   const onStageLoad = useCallback(() => {
+    setFailedUrl(null)
     setStageLoaded(true)
     setImageReady(true)
   }, [setImageReady])
+
+  /** Retry starts clean: a URL that failed once gets another chance. */
+  const handleManualRetry = useCallback(() => {
+    setFailedUrl(null)
+    retryFeedManual()
+  }, [retryFeedManual])
 
   /**
    * Stage ref callback: also treats an ALREADY-COMPLETE element as loaded.
@@ -746,7 +758,7 @@ export default function GoonPanel({
                 onClick={(e) => e.stopPropagation()}
               >
                 <span className={`${MONO} ${COLOR.body}`}>{statusLabel}</span>
-                <button type="button" className={`${MONO} cursor-pointer underline`} onClick={() => retryFeedManual()}>
+                <button type="button" className={`${MONO} cursor-pointer underline`} onClick={handleManualRetry}>
                   Retry
                 </button>
               </span>
@@ -826,7 +838,7 @@ export default function GoonPanel({
                 onClick={(e) => e.stopPropagation()}
               >
                 <span className={`${MONO} ${COLOR.body}`}>{statusLabel}</span>
-                <button type="button" className={`${MONO} cursor-pointer underline`} onClick={() => retryFeedManual()}>
+                <button type="button" className={`${MONO} cursor-pointer underline`} onClick={handleManualRetry}>
                   Retry
                 </button>
               </span>

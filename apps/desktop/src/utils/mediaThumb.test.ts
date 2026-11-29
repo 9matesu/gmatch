@@ -174,7 +174,8 @@ describe('createMediaThumbStore', () => {
     expect(deps.revokeUrl).toHaveBeenCalledTimes(2)
   })
 
-  it('defaults to the documented bound', async () => {
+  it('defaults to a bounded thumbnail LRU', async () => {
+    expect(THUMB_CACHE_MAX).toBe(32)
     const deps = makeDeps()
     const store = createMediaThumbStore(deps)
     for (let i = 0; i < THUMB_CACHE_MAX + 5; i++) await store.get(`blob:${i}`)

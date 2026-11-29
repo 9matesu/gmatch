@@ -4,13 +4,18 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import GoonPanel from './GoonPanel'
-import { useGame } from '../game/store'
+import { useGame, __resetFeedRetryForTests } from '../game/store'
 import type { BooruPost, GridCell } from '../game/types'
 import type { CardDrop } from '../game/cardDrop'
 
 vi.mock('../services/booru', () => ({
   searchPosts: vi.fn(async () => []),
   randomPosts: vi.fn(async () => []),
+  fetchPosts: vi.fn(async () => ({ posts: [], source: null, ok: false, offline: true })),
+  fetchPostsMulti: vi.fn(async () => ({ posts: [], source: null, ok: false, offline: true })),
+  clearMirrorCooldowns: vi.fn(),
+  clearSeenMemory: vi.fn(),
+  matchesQuery: () => true,
 }))
 
 vi.mock('./CachedImg', () => ({
@@ -46,6 +51,7 @@ vi.mock('../services/imageCache', async (importOriginal) => {
 })
 
 beforeEach(() => {
+  __resetFeedRetryForTests()
   // One roll per KO, defaulting to a miss; the mint suite opts into a drop.
   dropRoll.rollCardDrop.mockReset()
   dropRoll.rollCardDrop.mockReturnValue(null)
@@ -405,6 +411,32 @@ describe('GoonPanel gacha hit sequence', () => {
     expect(second.className).not.toBe(firstName)
     // The white flash never remounts the art it plays over.
     expect(container.querySelector('img[alt="goon feed"]')).toBe(img)
+  })
+
+  it('scales the flash peak with the damage dealt to that foe', () => {
+    const peakFor = (maxHp: number) => {
+      useGame.setState({ foeHp: maxHp, foeMaxHp: maxHp, clicks: 0 } as never)
+      const { container, unmount } = render(<GoonPanel />)
+      fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+      press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+      const el = container.querySelector('[data-testid="goon-white-flash"]') as HTMLElement
+      const peak = Number(el.style.getPropertyValue('--gg-flash-peak'))
+      unmount()
+      return peak
+    }
+    // Same click power, bigger foe: a proportionally softer flash.
+    expect(peakFor(1000)).toBeLessThan(peakFor(10))
+  })
+
+  it('floats one +N xM with the live heat multiplier — one float, one flash per press', () => {
+    useGame.setState({ heatStreak: 30, lastClickAt: Date.now(), clicks: 0, points: 0 } as never)
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+    const floats = container.querySelectorAll('[data-testid="goon-float"]')
+    expect(floats).toHaveLength(1)
+    expect(floats[0].textContent).toMatch(/^\+[\d,.]+ x[\d.]+$/)
+    expect(container.querySelectorAll('[data-testid="goon-white-flash"]')).toHaveLength(1)
   })
 
   it('shakes the media element itself, not an empty overlay', () => {
@@ -1150,5 +1182,52 @@ describe('GoonPanel stage contract', () => {
     expect(container.querySelector('video')!.muted).toBe(false)
     rerender(<GoonPanel motionMuted />)
     expect(container.querySelector('video')!.muted).toBe(true)
+  })
+})
+
+describe('GoonPanel failed-picture recovery', () => {
+  const seedBroken = () => {
+    useGame.setState({
+      viewMode: '1x1',
+      current: post('broken'),
+      queue: [],
+      foeHp: 100,
+      foeMaxHp: 100,
+      feedOffline: false,
+      feedEmptyFresh: false,
+      fetching: false,
+      imageReady: true,
+      // Owned tag: the auto-fetch keeps this foe instead of forcing offline.
+      tags: [{ name: 'gangbang', level: 1, base: 10, income: 1, weight: 1 }],
+    } as never)
+  }
+
+  // A failed URL used to stay failed for the whole session, so a back-arrow or
+  // an exhausted pool that re-served it showed the offline strip with no attack.
+  it('a failed URL is retried when a different foe takes the stage', () => {
+    seedBroken()
+    const { container } = render(<GoonPanel />)
+    const img = container.querySelector('img[alt="goon feed"]')!
+    // First error falls back to the preview; the second marks the foe broken.
+    fireEvent.error(img)
+    fireEvent.error(img)
+    expect(screen.queryByLabelText('Attack the current foe')).toBeNull()
+
+    act(() => {
+      useGame.setState({ current: post('fresh'), foeHp: 100, foeMaxHp: 100, feedOffline: false } as never)
+    })
+    expect(screen.getByLabelText('Attack the current foe')).toBeTruthy()
+  })
+
+  it('Retry re-enables the attack on the same foe instead of pinning it offline', () => {
+    seedBroken()
+    const { container } = render(<GoonPanel />)
+    const img = container.querySelector('img[alt="goon feed"]')!
+    fireEvent.error(img)
+    fireEvent.error(img)
+    expect(screen.queryByLabelText('Attack the current foe')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.getByLabelText('Attack the current foe')).toBeTruthy()
   })
 })

@@ -60,6 +60,7 @@ const IDENTITIES = {
   self: { orbitId: 'self' },
   refreshFailure: { orbitId: 'refresh-failure' },
   emptyRefresh: { orbitId: 'empty-refresh' },
+  paging: { orbitId: 'paging' },
 } as const
 
 function post(id: string, over: Partial<FeedPost> = {}): FeedPost {
@@ -207,6 +208,53 @@ describe('useFeedController projection stability', () => {
     await waitFor(() => {
       expect(result.current.posts.map((p) => p.id)).toEqual(['world-2'])
     })
+  })
+
+  it('re-arms paging and drops an in-flight loadMore when the world resets', async () => {
+    let reads = 0
+    let releaseMore: (() => void) | undefined
+    const full = Array.from({ length: 50 }, (_, i) => post(`p${i}`))
+    vi.mocked(orbitFetch).mockImplementation(async (url: string) => {
+      // Only the paging request is held open: a reset re-arms the boot read too.
+      if (String(url).includes('offset=')) {
+        return new Promise<Response>((resolve) => {
+          releaseMore = () => resolve({ ok: true, status: 200, json: async () => ({ posts: [] }) } as Response)
+        })
+      }
+      reads += 1
+      return { ok: true, status: 200, json: async () => ({ posts: reads === 1 ? full : [post('short')] }) } as Response
+    })
+
+    const { result } = renderHook(() => useFeedController({
+      identity: IDENTITIES.paging as never,
+      users: USERS,
+      profilePics: PROFILE_PICS,
+      myProfile: MY_PROFILE,
+      items: ITEMS,
+      deletedPostIds: DELETED,
+      archivedPostIds: ARCHIVED,
+      feedSort: 'latest',
+      normalizePost: normalizeFeedPost,
+    }))
+
+    await waitFor(() => expect(result.current.posts).toHaveLength(50))
+    expect(result.current.hasMore).toBe(true)
+
+    let more!: Promise<void>
+    act(() => { more = result.current.loadMore() })
+    expect(result.current.loadingMore).toBe(true)
+    act(() => { result.current.reset() })
+    expect(result.current.loadingMore).toBe(false)
+
+    // The new world's short page settles hasMore=false; a further switch must
+    // not inherit it (the old world's exhausted paging state).
+    await waitFor(() => expect(result.current.posts.map((p) => p.id)).toEqual(['short']))
+    expect(result.current.hasMore).toBe(false)
+    act(() => { result.current.reset() })
+    expect(result.current.hasMore).toBe(true)
+
+    releaseMore?.()
+    await act(async () => { await more })
   })
 
   it('does not re-project the timeline when the caller passes a new normalizePost', () => {

@@ -90,7 +90,7 @@ export async function unhideContent(db: D1Turso, type: ReportTargetType, id: str
   if (type === 'user') {
     await db.atomicBatch([
       db.prepare('UPDATE Users SET hidden_at = NULL WHERE id = ?').bind(id),
-      db.prepare('UPDATE Objects SET hidden_at = NULL WHERE owner_id = ?').bind(id),
+      db.prepare('UPDATE Objects SET hidden_at = NULL, is_sensitive = 0, sensitive_reason = NULL WHERE owner_id = ?').bind(id),
       db.prepare('UPDATE LobbyImages SET hidden_at = NULL WHERE owner_id = ?').bind(id),
       db.prepare('UPDATE LobbyComments SET hidden_at = NULL WHERE user_id = ?').bind(id),
       db.prepare('UPDATE Comments SET hidden_at = NULL WHERE author_id = ?').bind(id),
@@ -98,7 +98,12 @@ export async function unhideContent(db: D1Turso, type: ReportTargetType, id: str
     return
   }
   const table = OWNER_OF[type].table
-  await db.prepare(`UPDATE ${table} SET hidden_at = NULL WHERE id = ?`).bind(id).run()
+  // Only Objects carries the sensitive flag; clearance is part of unhiding,
+  // otherwise a dismissed report leaves the post flagged forever.
+  const clear = table === 'Objects'
+    ? 'hidden_at = NULL, is_sensitive = 0, sensitive_reason = NULL'
+    : 'hidden_at = NULL'
+  await db.prepare(`UPDATE ${table} SET ${clear} WHERE id = ?`).bind(id).run()
 }
 
 export async function deleteContent(
@@ -232,35 +237,47 @@ export async function resolveReport(
   if (!report) throw new ReportError('Report not found', 404)
   if (report.status !== 'open') throw new ReportError('Report already resolved', 409)
 
-  let status = 'resolved'
-  if (action === 'deny') {
-    await unhideContent(db, report.target_type, report.target_id)
-    status = 'dismissed'
-  } else if (action === 'delete') {
-    await deleteContent(db, bucket, report.target_type, report.target_id)
-  } else if (action === 'ban') {
-    const ownerId = report.target_type === 'user'
-      ? report.target_id
-      : await resolveTargetOwner(db, report.target_type, report.target_id)
-    if (ownerId) {
-      const existing = await db.prepare('SELECT 1 FROM Bans WHERE user_id = ?').bind(ownerId).first()
-      if (!existing) {
-        await db.prepare('INSERT INTO Bans (id, user_id, banned_by, reason) VALUES (?, ?, ?, ?)')
-          .bind(crypto.randomUUID(), ownerId, adminId, 'Banned from moderation report')
-          .run()
-      }
-      await wipeUserContent(db, ownerId, { BUCKET: bucket })
-    }
-  } else {
+  if (action !== 'delete' && action !== 'ban' && action !== 'deny') {
     throw new ReportError('Invalid report action', 400)
   }
-
+  const status = action === 'deny' ? 'dismissed' : 'resolved'
   const resolvedAt = new Date().toISOString()
-  const actionNorm = action
-  await db
-    .prepare('UPDATE ContentReports SET status = ?, action = ?, resolved_by = ?, resolved_at = ? WHERE id = ?')
-    .bind(status, actionNorm, adminId, resolvedAt, reportId)
+  // Claim the report BEFORE any side effect. Two admins resolving the same row
+  // used to both pass the read-then-act check and both delete/ban/deny it.
+  const claim = await db
+    .prepare('UPDATE ContentReports SET status = ?, action = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = ?')
+    .bind(status, action, adminId, resolvedAt, reportId, 'open')
     .run()
+  if (!claim.meta?.changes) throw new ReportError('Report already resolved', 409)
+
+  try {
+    if (action === 'deny') {
+      await unhideContent(db, report.target_type, report.target_id)
+    } else if (action === 'delete') {
+      await deleteContent(db, bucket, report.target_type, report.target_id)
+    } else {
+      const ownerId = report.target_type === 'user'
+        ? report.target_id
+        : await resolveTargetOwner(db, report.target_type, report.target_id)
+      if (ownerId) {
+        const existing = await db.prepare('SELECT 1 FROM Bans WHERE user_id = ?').bind(ownerId).first()
+        if (!existing) {
+          await db.prepare('INSERT INTO Bans (id, user_id, banned_by, reason) VALUES (?, ?, ?, ?)')
+            .bind(crypto.randomUUID(), ownerId, adminId, 'Banned from moderation report')
+            .run()
+        }
+        await wipeUserContent(db, ownerId, { BUCKET: bucket })
+      }
+    }
+  } catch (err) {
+    // A failed side effect must not strand the report in its claimed status:
+    // reopen it only if it still holds OUR claim, never a newer transition.
+    await db
+      .prepare("UPDATE ContentReports SET status = 'open' WHERE id = ? AND status = ?")
+      .bind(reportId, status)
+      .run()
+    throw err
+  }
 
   return { action }
 }

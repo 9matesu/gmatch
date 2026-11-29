@@ -55,6 +55,23 @@ describe('server snapshot (T6)', () => {
     expect(r2.status).toBe(400)
   })
 
+  it('a bad row rolls the whole import back', async () => {
+    // A half-imported world is worse than a failed one: the first row must not
+    // survive the NOT NULL violation in the second.
+    const payload = JSON.stringify({ version: 1, tables: { Users: [
+      { id: 'snap-ok', public_key: 'pk' },
+      { id: 'snap-bad' },
+    ] } })
+    const res = await app.request('/api/snapshot/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...signRequestHeaders(admin, 'POST', '/api/snapshot/import', payload) },
+      body: payload,
+    }, env)
+    expect(res.status).toBe(500)
+    const row = await env.DB.prepare('SELECT id FROM Users WHERE id = ?').bind('snap-ok').first()
+    expect(row).toBeNull()
+  })
+
   it('member round-trip: export -> wipe row -> import restores', async () => {
     // create a follow edge
     const body = '{}'

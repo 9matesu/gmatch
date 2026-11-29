@@ -101,7 +101,10 @@ function createSidecarSupervisor({ apiSidecar, log, onError }) {
       })()
         .catch((e) => {
           log(`sidecar: restart failed: ${e && e.message ? e.message : e}`)
-          void restart('restart-failed')
+          // restart() refuses while restartInFlight is true. Defer until the
+          // .finally below has released the flag, or recovery stalls for a
+          // whole watchdog interval (and burns the error dialog).
+          setTimeout(() => restart('restart-failed'), 0)
         })
         .finally(() => { restartInFlight = false })
     }, delay)

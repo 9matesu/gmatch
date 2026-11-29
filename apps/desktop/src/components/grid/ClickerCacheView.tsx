@@ -53,7 +53,9 @@ export function ClickerCacheView({
   const available = isCacheAvailable()
 
   const load = useCallback(async () => {
-    setLoading(true)
+    // Re-LIST in place. The first load owns the loading state; a refresh (or a
+    // cache:updated event) swaps the rows without collapsing the grid to a text
+    // line and back, so the balloon's size never jumps under the pointer.
     // The main process dedupes by content hash (and by local file for legacy
     // rows) before crossing IPC; a second pass here would only hide real rows.
     setItems(await listCachedPictures())
@@ -69,7 +71,6 @@ export function ClickerCacheView({
   useEffect(() => onCacheUpdated(() => { void load() }), [load])
 
   const clear = async () => {
-    setLoading(true)
     // clearImageCache() -> window.gmatch.clearCache() -> ipcRenderer.invoke
     // ('cache:clear') -> main's imageCache.clearCache(). The main process does
     // NOT emit cache:updated on a clear, so the reload here is the only way
@@ -176,8 +177,9 @@ export function ClickerCacheView({
       {available && items.length > windowSize && (
         <button
           type="button"
+          data-testid="cache-show-more"
           onClick={() => setWindowSize((n) => n + CACHE_WINDOW)}
-          className="w-full cursor-pointer rounded-md border border-edge bg-surface-raised py-1.5 text-2xs font-semibold text-retro-fg transition hover:border-edge-strong"
+          className="min-h-11 w-full cursor-pointer rounded-md border border-edge bg-surface-raised py-1.5 text-2xs font-semibold text-retro-fg transition hover:border-edge-strong"
         >
           Show more ({items.length - windowSize} left)
         </button>

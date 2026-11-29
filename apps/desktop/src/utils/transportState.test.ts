@@ -67,9 +67,31 @@ describe('peer transport-selection registry', () => {
     expect(reg.phaseFor('p')).toBe('failed')
     expect(reg.shouldRetryDirect('p')).toBe(false)
 
-    // The node came back: registraing the relay demotes failed -> relay.
+    // The node came back: registering the relay demotes failed -> relay.
     reg.markRelayInUse('p')
     expect(reg.phaseFor('p')).toBe('relay')
+  })
+
+  it('wiring a relay after a failed attempt schedules the direct retry', () => {
+    const clock = fixedClock()
+    const reg = createTransportRegistry({ now: clock.now, baseRetryMs: 1000 })
+    reg.startDirectAttempt('p')
+    reg.markDirectFailed('p', 'no route', false)
+    expect(reg.snapshot().get('p')!.nextDirectRetryAt).toBe(0)
+
+    reg.markRelayInUse('p')
+    expect(reg.phaseFor('p')).toBe('relay')
+    expect(reg.snapshot().get('p')!.nextDirectRetryAt).toBeGreaterThan(clock.now())
+    while (!reg.shouldRetryDirect('p')) clock.tick(100)
+  })
+
+  it('a second dial while one is in flight is a no-op (no double dial)', () => {
+    const reg = createTransportRegistry({ now: fixedClock().now })
+    reg.startDirectAttempt('p')
+    expect(reg.snapshot().get('p')!.directAttempts).toBe(1)
+    reg.startDirectAttempt('p')
+    expect(reg.snapshot().get('p')!.directAttempts).toBe(1)
+    expect(reg.phaseFor('p')).toBe('connecting-direct')
   })
 
   it('a validated direct path is not demoted by relay sightings', () => {

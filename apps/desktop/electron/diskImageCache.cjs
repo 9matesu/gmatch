@@ -6,7 +6,7 @@ const path = require('path')
 const crypto = require('crypto')
 const aead = require('./aeadFile.cjs')
 
-const MAX_DEFAULT = 500 * 1024 * 1024 // 500 MB disk ceiling
+const MAX_DEFAULT = 300 * 1024 * 1024 // 300 MB disk ceiling: bytes stay reachably cached, renderer RAM stays bounded
 
 let maxBytes = MAX_DEFAULT
 let dbPath = null

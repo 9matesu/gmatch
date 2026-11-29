@@ -127,6 +127,48 @@ describe('register carries the bytes it describes', () => {
     expect(new Uint8Array(await found.arrayBuffer())).toEqual(PNG)
   })
 
+  it('responds with the hash of the stored bytes, not the client claim', async () => {
+    const { sha256 } = await import('@noble/hashes/sha256')
+    const { bytesToHex } = await import('@noble/hashes/utils')
+    const storedHash = bytesToHex(sha256(new Uint8Array(PNG)))
+    const res = await register({
+      id: 'response-hash-1',
+      mime_type: 'image/png',
+      is_public: 1,
+      content_hash: 'b'.repeat(64),
+      data_base64: Buffer.from(PNG).toString('base64'),
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { content_hash: string; content_url: string }
+    expect(body.content_hash).toBe(storedHash)
+    expect(body.content_url).toBe('urn:sha256:' + storedHash)
+  })
+
+  it('a foreign replay is refused before its bytes touch the blob store', async () => {
+    const intruder = createTestIdentity()
+    await env.DB.prepare('INSERT INTO Users (id, public_key, display_name) VALUES (?, ?, ?)')
+      .bind(intruder.orbitId, intruder.publicKeyHex, 'Intruder').run().catch(() => {})
+    await register({
+      id: 'foreign-replay-1',
+      mime_type: 'image/png',
+      is_public: 1,
+      data_base64: Buffer.from(PNG).toString('base64'),
+    })
+    const conflict = await register({
+      id: 'foreign-replay-1',
+      mime_type: 'image/png',
+      is_public: 1,
+      data_base64: Buffer.from(new Uint8Array([9, 9, 9, 9])).toString('base64'),
+    }, intruder)
+    expect(conflict.status).toBe(409)
+
+    const getPath = '/api/objects/foreign-replay-1'
+    const res = await app.request(getPath, {
+      method: 'GET', headers: signRequestHeaders(owner, 'GET', getPath),
+    }, env)
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG)
+  })
+
   it('the node stores ciphertext at rest, never the raw bytes', async () => {
     await register({
       id: 'at-rest-1',

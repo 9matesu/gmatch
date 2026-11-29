@@ -215,7 +215,7 @@ Help → Troubleshooting → Open log folder):
 
 Feed images are served from the main-process cache over the `gmcache://`
 protocol (`imageCache.cjs`) into `diskImageCache.cjs`: bytes are **encrypted on
-disk** (AES-256-GCM, `userData/imgcache/*.enc`, 500 MB LRU-by-last-use), not
+disk** (AES-256-GCM, `userData/imgcache/*.enc`, 300 MB LRU-by-last-use), not
 held in RAM as this doc previously claimed. Nothing sensitive is stored
 unencrypted — but bytes *do* survive a shutdown and are re-used next launch.
 

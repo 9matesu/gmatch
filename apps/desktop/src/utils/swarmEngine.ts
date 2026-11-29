@@ -492,8 +492,9 @@ export interface SwarmEngineOptions {
   senderOrbitId?: () => string
   /** Legacy v0 plaintext opt-in getter (default deny). */
   legacyPlaintext?: () => boolean
-  /** Timeout side-effect (the module path keeps the id on its want list). */
-  onTimeout?: (id: string) => void
+  /** Timeout side-effect (the module path keeps the id on its want list, with
+   *  its hash contract so a later HAVE cannot serve unverified bytes). */
+  onTimeout?: (id: string, hash?: string) => void
 }
 
 export interface SwarmEngine {
@@ -886,9 +887,14 @@ export function createSwarmEngine(options: SwarmEngineOptions): SwarmEngine {
         }
         pendingFetches.delete(id)
         // Nobody answered: the caller may keep the id on its want list so the
-        // next SWARM_HAVE from a peer that holds it can serve us.
-        options.onTimeout?.(id)
-        reject(new Error(`Timed out waiting for swarm object ${id}`))
+        // next SWARM_HAVE from a peer that holds it can serve us. Carry the
+        // expectation with it — a HAVE retry must verify against the SAME hash.
+        options.onTimeout?.(id, expectedHash)
+        // `pending.reject` is the (possibly chained) reject of EVERY waiter on
+        // this fetch. Calling the original closure here left waiters #2+ stuck.
+        const timeoutError = new Error(`Timed out waiting for swarm object ${id}`)
+        if (pending) pending.reject(timeoutError)
+        else reject(timeoutError)
       }, timeoutMs)
       const request = () => {
         // Every fetch opens with a fresh transfer offer: without one no seeder

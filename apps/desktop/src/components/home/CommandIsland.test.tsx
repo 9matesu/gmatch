@@ -94,6 +94,25 @@ describe('CommandIsland navigation coverage', () => {
   });
 })
 
+describe('CommandIsland Clicker / Watch pill parity', () => {
+  it('both pills come from the one recipe: same classes, icon sizing and badge rule', () => {
+    const { rerender } = render(
+      <CommandIsland mainView="feed" setMainView={vi.fn()} watchWatchingCount={7} />,
+    )
+    const clicker = screen.getByRole('button', { name: 'Clicker' });
+    const watch = screen.getByRole('button', { name: /Watch/ });
+    expect(clicker.className).toBe(watch.className);
+    expect(clicker.querySelector('svg')?.getAttribute('class')).toBe(
+      watch.querySelector('svg')?.getAttribute('class'),
+    );
+    expect(watch.querySelector('[role="status"]')).toHaveTextContent('7');
+    // Zero hides the badge on BOTH pills — no bespoke badge for one tab.
+    rerender(<CommandIsland mainView="feed" setMainView={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /Watch/ }).querySelector('[role="status"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clicker' }).querySelector('[role="status"]')).toBeNull();
+  });
+})
+
 describe('CommandIsland grid size control (T-W3)', () => {
   it('does not render layout control on pill bar (moved to game header)', () => {
     render(<CommandIsland mainView="grid" setMainView={vi.fn()} />)

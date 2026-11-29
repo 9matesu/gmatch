@@ -175,6 +175,15 @@ describe('p2pSwarm (WebRTC Object Swarm Transfer)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('settles every waiter on timeout of one shared in-flight fetch', async () => {
+    const session = createSwarmSession({ send: () => {} })
+    const first = session.requestObject('two-waiters', 20)
+    const second = session.requestObject('two-waiters', 20)
+
+    const settled = await Promise.allSettled([first, second])
+    expect(settled.map((s) => s.status)).toEqual(['rejected', 'rejected'])
+  })
+
   it('rejects duplicate and inconsistent chunks and permits cancellation', async () => {
     // The session opts into legacy ingest so this exercises the plaintext
     // validation path (the v0 contract); the swarm-v1 path is authenticated.
@@ -457,19 +466,19 @@ describe('p2pSwarm RAM cache is bounded (memory)', () => {
     __resetLocalObjectCacheForTests()
   })
 
-  it('keeps at most 256 entries and evicts oldest first', () => {
-    for (let i = 0; i < 300; i += 1) registerLocalObject(`mem-${i}`, new Blob([`b${i}`]))
+  it('keeps at most 64 entries and evicts oldest first', () => {
+    for (let i = 0; i < 100; i += 1) registerLocalObject(`mem-${i}`, new Blob([`b${i}`]))
     const { keys, bytes } = __localObjectCacheForTests()
-    expect(keys.length).toBe(256)
-    expect(keys[0]).toBe('mem-44')
-    expect(keys[keys.length - 1]).toBe('mem-299')
+    expect(keys.length).toBe(64)
+    expect(keys[0]).toBe('mem-36')
+    expect(keys[keys.length - 1]).toBe('mem-99')
     expect(hasLocalObject('mem-0')).toBe(false)
     expect(bytes).toBeGreaterThan(0)
   })
 
   it('a read refreshes recency, so a displayed object is evicted last', async () => {
     registerLocalObject('mem-first', new Blob(['1']))
-    for (let i = 0; i < 255; i += 1) registerLocalObject(`mem-f${i}`, new Blob([`x${i}`]))
+    for (let i = 0; i < 63; i += 1) registerLocalObject(`mem-f${i}`, new Blob([`x${i}`]))
     // 'mem-first' is the oldest entry; reading it (a tile rendering it) must
     // move it to the front of the queue so the next insert evicts a colder one.
     await getLocalObject('mem-first')

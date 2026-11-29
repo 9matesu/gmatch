@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { User } from '@orbit/shared'
-import { mergeRoster, PeerRoster, pruneStalePeers, STALE_PEER_MS } from './peerRoster'
+import { mergeRoster, PeerRoster, planBootHydration, pruneStalePeers, STALE_PEER_MS } from './peerRoster'
+import { announcePeerOnline, hasSwarmPeers, PEER_ONLINE_EVENT } from './p2pSwarm'
 
 const u = (id: string, extra: Partial<User> = {}): User =>
   ({ id, publicKey: `pk-${id}`, createdAt: '2026-01-01T00:00:00Z', display_name: id, online: false, ...extra }) as User
@@ -180,6 +181,79 @@ describe('PeerRoster (the single owner of "who is online")', () => {
     expect(r.prune(now)).toBe(1)
     expect(r.get('fresh')).toBeDefined()
     expect(r.get('ghost')).toBeUndefined()
+  })
+
+  it('boot hydration is deterministic: deduped by id, ghosts dropped, all offline', () => {
+    const now = Date.now()
+    const rows = [
+      u('a', { display_name: 'First', last_seen: ago(60_000) }),
+      u('a', { display_name: 'Duplicate', last_seen: ago(30_000) }),
+      u('ghost', { last_seen: ago(25 * 3600_000) }),
+      u('b', { online: true, last_seen: ago(120_000) }),
+    ]
+    const planned = planBootHydration(rows, now)
+    expect(planned.map((p) => p.id)).toEqual(['a', 'b'])
+    expect(planned[0].display_name).toBe('First')
+    expect(planned.every((p) => p.online === false)).toBe(true)
+  })
+
+  it('confirming a boot hint is a real offline→online transition', () => {
+    const r = roster()
+    r.hydrate([u('dave', { last_seen: ago(60_000) })])
+    // The hint is one-shot; silencing the wake event belongs to the boot wave,
+    // not to the roster — a fresh sighting is still a real transition.
+    expect(r.consumeHint('dave')).toBe(true)
+    expect(r.consumeHint('dave')).toBe(false)
+    expect(r.upsert(u('carol')).becameOnline).toBe(true)
+    r.hydrate([u('erin', { last_seen: ago(60_000) })])
+    expect(r.upsert(u('erin', { online: true })).becameOnline).toBe(true)
+    expect(r.get('erin')?.online).toBe(true)
+  })
+
+  it('a hint peer still reaches the dial wave via the roster merge', () => {
+    const r = roster()
+    r.hydrate([u('alice', { last_seen: ago(60_000) })])
+    // mergeServerRoster keeps it in the "newly online" list so the boot wave
+    // can re-arm one direct dial; the hint flag survives for that same wave to
+    // silence only the event (never the swarm registration).
+    expect(r.mergeServerRoster([u('alice', { publicKey: 'pk-alice' })], 'me').map((p) => p.id)).toEqual(['alice'])
+    expect(r.consumeHint('alice')).toBe(true)
+  })
+
+  it('a hydrated hint registers in the swarm on first sighting without a wake event', () => {
+    const dispatch = vi.fn()
+    vi.stubGlobal('CustomEvent', class { constructor(public type: string, public init?: unknown) {} })
+    vi.stubGlobal('window', { dispatchEvent: dispatch })
+    try {
+      const r = roster()
+      r.hydrate([u('boot-peer', { last_seen: ago(60_000) })])
+      expect(hasSwarmPeers()).toBe(false)
+      // Exactly what the useP2P boot loop does: register unconditionally,
+      // silence only the event for a consumed hint.
+      for (const p of r.mergeServerRoster([u('boot-peer')], 'me')) {
+        announcePeerOnline(p.id, r.consumeHint(p.id))
+      }
+      expect(hasSwarmPeers()).toBe(true)
+      expect(dispatch).not.toHaveBeenCalled()
+      // A genuinely new peer still wakes failed tiles.
+      announcePeerOnline('brand-new')
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch.mock.calls[0][0].type).toBe(PEER_ONLINE_EVENT)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('prune forgets the hints of dropped ghosts', () => {
+    const now = Date.now()
+    const hydrateAt = now - 23 * 3600_000
+    const saved = [u('aging', { last_seen: new Date(hydrateAt).toISOString() })]
+    const r = roster()
+    expect(r.hydrate(saved, hydrateAt)).toBe(1)
+    // The hint was fresh at boot but is a ghost two hours later.
+    expect(r.prune(now + 2 * 3600_000)).toBe(1)
+    // A returning ghost must not be silenced as if it were still a boot hint.
+    expect(r.consumeHint('aging')).toBe(false)
   })
 
   it('a sighting is NOW: the incoming record timestamp is not inherited', () => {

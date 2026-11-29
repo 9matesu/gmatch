@@ -8,7 +8,7 @@ import { getUserExcludes, banTagsInBlocklist, isNoise, isQueryBlocked, rankTags,
 import { tagHitsAnyTerm } from '@orbit/shared'
 import { learnPurge, setCoRules, setFeedIntent } from './tagCooccur'
 import { KILL_XP, foeMaxHp, killBonusPoints } from './battle'
-import { ALL_CAP_IDS, CAPS, activeCaps, popCap as popCapList } from './caps'
+import { ALL_CAP_IDS, CAPS, activeCaps, capPrice, capStackMultiplier, capStacks, popCap as popCapList } from './caps'
 import { imageRarity } from './rarity'
 import { collectionBonus, collectionSetId, groupIntoCollections, type CollectionCard } from './collections'
 import { applyBrainmelt, canBrainmelt, tierForXp, titleForTier } from './prestige'
@@ -303,8 +303,33 @@ function progress(s: GameState, prevXp: number): Pick<GameState, 'achievements' 
   return { achievements, toasts }
 }
 
+/**
+ * Session-only run state: never persisted, so load() resets it to the same
+ * defaults without touching localStorage (which may be unavailable or throw).
+ */
+function freshSession() {
+  return {
+    current: null as BooruPost | null,
+    queue: [] as BooruPost[],
+    past: [] as BooruPost[],
+    grid: [] as GridCell[],
+    gridPast: [] as GridCell[][],
+    foeHp: 0,
+    foeMaxHp: 0,
+    foeClicks: 0,
+    heatStreak: 0,
+    lastClickAt: 0,
+    feedCursor: 0,
+    recentQueryKeys: [] as string[],
+    pendingDrops: [] as KoDrop[],
+    imageReady: false,
+    fetching: false,
+  }
+}
+
 function freshData() {
   return {
+    ...freshSession(),
     loaded: false,
     points: 0,
     totalEarned: 0,
@@ -331,29 +356,14 @@ function freshData() {
     ageVerified: false,
     lastSaved: 0,
     lastSeenAt: Date.now(),
-    current: null as BooruPost | null,
-    queue: [] as BooruPost[],
-    past: [] as BooruPost[],
-    gridPast: [] as GridCell[][],
     backgroundUrl: null as string | null,
     viewMode: 'single' as ViewMode,
-    grid: [] as GridCell[],
-    pendingDrops: [] as KoDrop[],
-    foeHp: 0,
-    foeMaxHp: 0,
-    foeClicks: 0,
-    heatStreak: 0,
-    lastClickAt: 0,
     maxHeatStreak: 0,
     defeated: 0,
-    feedCursor: 0,
     priorityTag: null,
-    recentQueryKeys: [] as string[],
     recentTags: [] as string[],
     feedOffline: false,
     feedEmptyFresh: false,
-    fetching: false,
-    imageReady: false,
     allowReal: typeof localStorage !== 'undefined' ? localStorage.getItem('gmatch.feed.allowReal') !== '0' : true,
     allowHentai: typeof localStorage !== 'undefined' ? localStorage.getItem('gmatch.feed.allowHentai') !== '0' : true,
     toasts: [] as Toast[],
@@ -466,6 +476,19 @@ function scheduleFeedRetry(gentle = false) {
   }, delay)
   if (typeof feedRetryTimer === 'object' && feedRetryTimer !== null && 'unref' in feedRetryTimer) {
     ; (feedRetryTimer as { unref: () => void }).unref()
+  }
+}
+/**
+ * The single way a fetch owner gives up the lock. A rerun latched while ANY
+ * owner held it (a KO during a tag probe, for example) is drained here, not
+ * only when the feed round happens to be the owner.
+ */
+function releaseFetch() {
+  useGame.setState({ fetching: false })
+  if (feedRerunPending) {
+    feedRerunPending = false
+    feedRerunCount += 1
+    void useGame.getState().fetchFeed()
   }
 }
 /** Session-only snapshots of skipped grids (undo stack for the grid arrows). */
@@ -1080,7 +1103,7 @@ export const useGame = create<GameState>((set, get) => ({
       // seen (that would hide those pictures from the very feed being built).
       probe = await fetchPosts({ tags: verdict.name, limit: 5, page: 0, probe: true, silent: true })
     } finally {
-      set({ fetching: false })
+      releaseFetch()
     }
     if (!probe.ok || probe.posts.length === 0) {
       return { added: false, message: `No live results for ${verdict.name} — check the spelling.` }
@@ -1128,12 +1151,12 @@ export const useGame = create<GameState>((set, get) => ({
     // waits for custom tags added in the Tags tab or drained-foe discovery.
     const owned = feedQuery(s.tags)
     if (owned.length === 0) {
-      set({ fetching: false })
+      releaseFetch()
       return
     }
     const q = buildRoundQueries({ pills: owned, count: 1 })
     if (q.length === 0) {
-      set({ fetching: false })
+      releaseFetch()
       return
     }
     // Silent: market discovery must not mark the pool seen — those pictures
@@ -1160,7 +1183,8 @@ export const useGame = create<GameState>((set, get) => ({
     const keptOwned = s.tags.filter(
       (t) => t.level > 0 && !offers.some((o) => o.name === t.name),
     )
-    set({ tags: [...offers, ...keptOwned], fetching: false })
+    set({ tags: [...offers, ...keptOwned] })
+    releaseFetch()
   },
 
   toggleFeedCategory: (cat: 'real' | 'hentai') => {
@@ -1355,13 +1379,8 @@ export const useGame = create<GameState>((set, get) => ({
       }
     } finally {
       // Every exit from a round lands here, including the early return when
-      // there are no owned tags. Drain the latch last so the follow-up round
-      // starts from a settled store.
-      if (feedRerunPending) {
-        feedRerunPending = false
-        feedRerunCount += 1
-        void get().fetchFeed()
-      }
+      // there are no owned tags. One release owns both the lock and the latch.
+      releaseFetch()
     }
   },
 
@@ -1562,18 +1581,22 @@ export const useGame = create<GameState>((set, get) => ({
     // BUY one: at cost 0 they were free no-ops in the machine.
     if (!ALL_CAP_IDS.includes(capId)) return false
     const s = get()
-    const def = CAPS[capId]
-    if (s.points < def.cost) return false
+    if (!Number.isFinite(s.points)) return false
     const now = Date.now()
+    const live = activeCaps(s.caps, now)
+    const owned = capStacks(live, capId, now).count
+    const cost = capPrice(capId, owned) // disclosed next price — same helper the UI reads
+    if (s.points < cost) return false
+    const def = CAPS[capId]
     const next: GameState = {
       ...s,
-      points: s.points - def.cost,
-      caps: popCapList(activeCaps(s.caps, now), capId, now),
+      points: s.points - cost,
+      caps: popCapList(live, capId, now),
       capsUsed: s.capsUsed.includes(capId) ? s.capsUsed : [...s.capsUsed, capId],
     }
     next.toasts = pushToast(
       next,
-      `${def.name} popped — permanent`,
+      `${def.name} popped — x${capStackMultiplier(capId, owned + 1)} click, permanent`,
     )
     set({
       points: next.points,
@@ -1643,6 +1666,17 @@ export const useGame = create<GameState>((set, get) => ({
       xp: 0,
       tags: [],
       caps: [],
+      // A new run cannot inherit the old run's battle: those foes and drops
+      // would keep paying and stay claimable after the reset.
+      current: null,
+      queue: [],
+      past: [],
+      grid: [],
+      gridPast: [],
+      foeHp: 0,
+      foeMaxHp: 0,
+      foeClicks: 0,
+      pendingDrops: [],
       // A new run starts with a cold combo: carrying the old streak across a
       // prestige would pay an unearned heat multiplier on the first click.
       heatStreak: 0,
@@ -1658,6 +1692,15 @@ export const useGame = create<GameState>((set, get) => ({
       xp: 0,
       tags: [],
       caps: [],
+      current: null,
+      queue: [],
+      past: [],
+      grid: [],
+      gridPast: [],
+      foeHp: 0,
+      foeMaxHp: 0,
+      foeClicks: 0,
+      pendingDrops: [],
       heatStreak: 0,
       lastClickAt: 0,
       shards: out.shards,
@@ -1759,6 +1802,9 @@ export const useGame = create<GameState>((set, get) => ({
     )
 
     set({
+      // Foes, HP, drops and heat are session-only: not in the save, so an
+      // identity switch hands the new wallet a cold run.
+      ...freshSession(),
       loaded: true,
       points: d.points,
       totalEarned: d.totalEarned,
@@ -1782,7 +1828,6 @@ export const useGame = create<GameState>((set, get) => ({
       totalGallerySaved: d.totalGallerySaved,
       caps,
       capsUsed: d.capsUsed,
-      past: [],
       achievements: d.achievements,
       collectedOfflineEarnings: d.collectedOfflineEarnings,
       ageVerified: d.ageAccepted,

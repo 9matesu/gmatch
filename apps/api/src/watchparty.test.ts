@@ -3,7 +3,7 @@ import {
   createParty, getParty, listParties, applyWatch, joinWatch, leaveWatch, leaveAll, applyChat,
   deleteChat, kickWatch, banWatch, muteWatch, transferHost, settingsWatch,
   queueOps, setPartyMedia, __resetParties, partyRoom, MAX_QUEUE, isPartyMediaObject,
-  serializeParties, restoreParties, liveMediaObjectIds, HOST_SEAT_GRACE_MS, controlsParty, type Party,
+  serializeParties, restoreParties, liveMediaObjectIds, HOST_SEAT_GRACE_MS, EMPTY_MEDIA_LEASE_MS, controlsParty, type Party,
   mintInvite, revokeInvite, redeemInvite, watchReady, parseWatchFrame,
 } from './watchparty'
 import { handleIncoming, conns, createWsTicket, type WsConn } from './ws-bus'
@@ -569,6 +569,40 @@ describe('room persistence', () => {
     makeParty('u1')
     const dump = serializeParties()
     expect(restoreParties(dump)).toBe(0)
+  })
+
+  it('restores a departed host seat so the first joiner is promoted', () => {
+    const p = makeParty('u1')
+    joinWatch('u2', 'Bob', { party: p.id })
+    leaveAll('u1')
+    const dump = serializeParties()
+    __resetParties()
+    expect(restoreParties(dump)).toBe(1)
+    const q = getParty(p.id)!
+    // A host who was already gone before the restart must not keep the crown
+    // forever: the grace window is over, not re-armed by the restore.
+    expect(q.hostLeftAt).toBe(0)
+    joinWatch('u2', 'Bob', { party: q.id })
+    expect(q.hostId).toBe('u2')
+    expect(controlsParty(q, 'u2')).toBe(true)
+  })
+
+  it('restores emptySince so an abandoned room stops pinning its media', () => {
+    const id = 'aaaaaaaa-1111-1111-1111-111111111111'
+    const p = makeParty('u1')
+    setPartyMedia(p, `/api/objects/${id}`)
+    leaveAll('u1')
+    const rows = JSON.parse(serializeParties())
+    const now = Date.now()
+    __resetParties()
+    rows[0].emptySince = now
+    expect(restoreParties(JSON.stringify(rows))).toBe(1)
+    expect(getParty(p.id)!.emptySince).toBe(now)
+    expect(liveMediaObjectIds()).toContain(id)
+    __resetParties()
+    rows[0].emptySince = now - EMPTY_MEDIA_LEASE_MS - 1000
+    expect(restoreParties(JSON.stringify(rows))).toBe(1)
+    expect(liveMediaObjectIds()).not.toContain(id)
   })
 })
 

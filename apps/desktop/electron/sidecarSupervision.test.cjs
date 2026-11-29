@@ -150,3 +150,35 @@ test('a crash during a pending restart does not schedule a second one', async ()
   await sleep(SIDECAR_BACKOFF_MS[0] + 250)
   assert.strictEqual(calls.starts, 1, 'one restart in flight at a time')
 })
+
+test('a failed restart retries once the in-flight flag has been released', async () => {
+  // The retry used to call restart() from .catch while restartInFlight was
+  // still true. restart() returned immediately, so recovery waited a whole
+  // watchdog interval (or burned the error dialog) instead of retrying.
+  const original = [...SIDECAR_BACKOFF_MS]
+  SIDECAR_BACKOFF_MS.fill(20)
+  try {
+    let starts = 0
+    const logs = []
+    const apiSidecar = {
+      ping: async () => false,
+      isRunning: () => false,
+      stopApi: () => {},
+      startApi: async () => {
+        starts += 1
+        if (starts === 1) throw new Error('spawn failed')
+        return true
+      },
+    }
+    const sup = createSidecarSupervisor({ apiSidecar, log: (l) => logs.push(l), onError: () => {} })
+    sup.markHealthy()
+    sup.crashed(1)
+    await sleep(400)
+    assert.strictEqual(starts, 2, 'the failed restart is retried')
+    assert.ok(logs.some((l) => l.includes('restart failed')), 'the failure is logged')
+    assert.ok(logs.some((l) => l.includes('restarted ok')), 'the retry brought the node back')
+    assert.ok(!logs.some((l) => l.includes('giving up')), 'no budget exhaustion from a swallowed retry')
+  } finally {
+    original.forEach((v, i) => { SIDECAR_BACKOFF_MS[i] = v })
+  }
+})

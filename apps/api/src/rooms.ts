@@ -550,6 +550,17 @@ export async function advanceRooms(db: D1Turso, now: number = Date.now()): Promi
             await db.prepare("UPDATE RoomDuelPairs SET status = 'done', matched = 1, user_a = NULL WHERE id = ?").bind(p.id).run()
           }
         }
+        // A pair whose cards were both played before the deadline skipped the
+        // sweep above. Left 'playing', it kept allRoundPairsDone() false and
+        // pushed the deadline forever; move those pairs on to reveal.
+        const playing = pairs.filter((p) => p.status === 'playing')
+        if (playing.length && playing.every((p) => p.card_a && p.card_b)) {
+          await db
+            .prepare("UPDATE MatchRooms SET phase = 'reveal', pair_deadline = ?, phase_version = phase_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+            .bind(now + REVEAL_MS, room.id)
+            .run()
+          continue
+        }
         if (await allRoundPairsDone(db, room.id, room.round_seq)) {
           await resolveAndAdvanceRound(db, room.id, now)
         } else {

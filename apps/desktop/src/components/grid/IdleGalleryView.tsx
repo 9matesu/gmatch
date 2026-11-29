@@ -795,13 +795,14 @@ export default function IdleGalleryView({
     return () => window.removeEventListener('gmatch:open-keepsake', onOpen)
   }, [])
 
+  // The browse balloon owns the single scroll container; this view never
+  // nests a second scroller inside it (and never collapses on a re-list).
   if (gallery.length === 0) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+      <div className="min-h-0 flex-1 p-3.5">
         <EmptyState
           icon={ImageIcon}
           title="No keepsakes yet"
-          description="Drain feed images to keep them here."
         />
       </div>
     )
@@ -816,7 +817,7 @@ export default function IdleGalleryView({
   const closeViewer = () => setViewerId(null)
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1">
       {/* Header Toolbar */}
       <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-edge">
         <Title>

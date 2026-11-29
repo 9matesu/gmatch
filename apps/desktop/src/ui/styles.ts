@@ -12,6 +12,7 @@ import {
   BUTTON_CONTRACT,
   BUTTON_SIZE,
   BUTTON_VARIANT,
+  CHROME,
   classes,
   COLOR,
   GAP,
@@ -55,6 +56,29 @@ export const BTN_PRIMARY = BUTTON_VARIANT.primary
 
 /** Feed stage frame: canvas well with hairline border. */
 export const STAGE_FRAME = RECIPE.stageFrame
+
+/**
+ * Clicker's INSET stage frame. `RECIPE.stageFrame` is alpha + backdrop-blur,
+ * which lets a desktop wallpaper bleed through a full-viewport surface; the
+ * clicker keeps the same shape with the SOLID canvas token instead.
+ */
+export const CLICKER_STAGE_FRAME = classes(
+  'overflow-hidden select-none',
+  RADIUS.control,
+  'border',
+  COLOR.edge,
+  COLOR.canvasSurface,
+  SHADOW.inset,
+)
+
+/**
+ * ONE fixed-size balloon for the clicker's browse modals (gallery, tag browser,
+ * cache). Body is the only scroller; header and shell never resize on refresh.
+ */
+export const BROWSE_BALLOON = classes(
+  CHROME.overlayPanel,
+  'flex h-[min(36rem,calc(100dvh-var(--island-clearance)-3rem))] w-[min(64rem,calc(100vw-2rem))] flex-col overflow-hidden',
+)
 
 /** HP bar track. Modern precision gauge. */
 export const HP_BAR = RECIPE.hpBar

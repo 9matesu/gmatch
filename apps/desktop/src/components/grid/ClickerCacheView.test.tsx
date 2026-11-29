@@ -113,6 +113,26 @@ describe('ClickerCacheView', () => {
     await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2))
   })
 
+  it('re-lists in place on refresh — no loading text, no layout jump', async () => {
+    mockedList.mockResolvedValue([pic('https://x/a.jpg')])
+    render(<ClickerCacheView />)
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByLabelText('Refresh cache list'))
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText('Reading cache…')).toBeNull()
+    expect(screen.getByLabelText('Save to gallery: https://x/a.jpg')).toBeTruthy()
+  })
+
+  it('mounts a bounded 60-tile window with Show more for the rest', async () => {
+    mockedList.mockResolvedValue(Array.from({ length: 61 }, (_, i) => pic(`https://x/${i}.jpg`)))
+    render(<ClickerCacheView />)
+    const more = await screen.findByTestId('cache-show-more')
+    expect(screen.getAllByLabelText(/^Save to gallery:/)).toHaveLength(60)
+    expect(more.textContent).toContain('1 left')
+    fireEvent.click(more)
+    expect(screen.getAllByLabelText(/^Save to gallery:/)).toHaveLength(61)
+  })
+
   it('re-lists once on cache:updated and unsubscribes on unmount', async () => {
     let notify: (() => void) | undefined
     const unsubscribe = vi.fn(() => { notify = undefined }) // like removeListener

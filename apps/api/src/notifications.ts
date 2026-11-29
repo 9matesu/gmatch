@@ -315,6 +315,11 @@ export async function createMatchInvite(
   if (!inviteeId.trim()) return { error: 'invitee_id is required', status: 400 }
   if (inviteeId === inviterId) return { error: 'You cannot challenge yourself', status: 400 }
 
+  // A stale row still holding status='open' occupies the partial unique index
+  // on (inviter, invitee), so it must be expired before we can invite again —
+  // GET /api/lobby/invites is not guaranteed to have run first.
+  await expireStaleInvites(db, now)
+
   // Invitee must exist and be online (strict 60s window, matching the roster).
   const onlineCutoff = new Date(now - 60 * 1000).toISOString()
   const invitee = await db
@@ -336,8 +341,8 @@ export async function createMatchInvite(
 
   // Reuse an existing open invite from this inviter to this invitee.
   const existing = await db
-    .prepare("SELECT * FROM MatchInvites WHERE inviter_id = ? AND invitee_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 1")
-    .bind(inviterId, inviteeId)
+    .prepare("SELECT * FROM MatchInvites WHERE inviter_id = ? AND invitee_id = ? AND status = 'open' AND datetime(expires_at) > datetime(?) ORDER BY created_at DESC LIMIT 1")
+    .bind(inviterId, inviteeId, new Date(now).toISOString())
     .first<MatchInviteRow>()
   if (existing) {
     const u = await db.prepare('SELECT display_name, pfp_url FROM Users WHERE id = ?').bind(inviterId).first<{ display_name: string | null; pfp_url: string | null }>()

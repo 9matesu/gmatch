@@ -56,6 +56,24 @@ describe('imageCache (no backends)', () => {
     expect(peak).toBeLessThanOrEqual(2)
   })
 
+  it('prefetch caches bytes without eagerly decoding full-size bitmaps', async () => {
+    // The 5-up/5-down window must warm BYTES for instant skip/back. Decoding
+    // every prefetched picture pinned full-size bitmaps for the whole session.
+    const decoded: string[] = []
+    class SpyImage {
+      decoding = ''
+      set src(value: string) { decoded.push(value) }
+    }
+    vi.stubGlobal('Image', SpyImage)
+    const cacheImage = vi.fn(async () => ({ local: 'gmcache://f/a.png' }))
+    vi.stubGlobal('window', { gmatch: { cacheImage } })
+
+    prefetchImages(['https://x/a.png'], 1)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(cacheImage).toHaveBeenCalledTimes(1)
+    expect(decoded).toEqual([])
+  })
+
   it('resolveImageNow bypasses the prefetch queue', async () => {
     // The current picture must never wait behind speculative fetches. Only
     // the PREFETCH urls hang here; the urgent one answers immediately, which

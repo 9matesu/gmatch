@@ -193,7 +193,7 @@ function createUpdater({ app, webContents, log = () => {}, spawnFn = spawn, feed
   }
 
   async function check(manual) {
-    if (state.phase === 'downloading') return state
+    if (state.phase === 'downloading' || state.phase === 'checking') return state
     // Capture the pre-check state: setStatus(clobbering to 'checking') below
     // must not erase what the already-downloaded guard needs to compare.
     const prev = { phase: state.phase, version: state.version, destPath: state.destPath }

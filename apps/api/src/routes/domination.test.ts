@@ -292,6 +292,40 @@ describe('domination is fully free (zero wallet writes)', () => {
     const oj = await out.json() as any
     expect(oj.actions.find((a: any) => a.id === actionId).status).toBe('executed')
   })
+
+  it('a stale second ack cannot flip an already-executed action back to failed', async () => {
+    await env.DB.prepare('INSERT INTO DominationActions (id, dominator_id, victim_id, action, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind('ack-once', userA.orbitId, userB.orbitId, 'message', 'sent', new Date().toISOString()).run()
+    const path = '/api/domination/ack/ack-once'
+    const yes = JSON.stringify({ ok: true })
+    const first = await app.request(path, {
+      method: 'POST', headers: auth(userB, 'POST', path, yes), body: yes,
+    })
+    expect(first.status).toBe(200)
+
+    // Two acks raced: the second one's read still sees the pre-ack 'sent' row.
+    const db = env.DB
+    const realPrepare = db.prepare.bind(db)
+    const stale = { victim_id: userB.orbitId, status: 'sent' }
+    db.prepare = ((sql: string) => {
+      const stmt = realPrepare(sql)
+      if (!sql.startsWith('SELECT victim_id, status FROM DominationActions')) return stmt
+      return {
+        ...stmt,
+        first: async () => stale,
+        bind: () => ({ ...stmt.bind(), first: async () => stale }),
+      }
+    }) as typeof db.prepare
+
+    const no = JSON.stringify({ ok: false })
+    const second = await app.request(path, {
+      method: 'POST', headers: auth(userB, 'POST', path, no), body: no,
+    })
+    expect(second.status).toBe(200)
+    expect(((await second.json()) as any).already).toBe(true)
+    const row = await db.prepare('SELECT status FROM DominationActions WHERE id = ?').bind('ack-once').first<any>()
+    expect(row.status).toBe('executed')
+  })
 })
 
 describe('dead domination users purge', () => {

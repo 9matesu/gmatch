@@ -51,7 +51,7 @@ export type {
  * Durable bytes live in the vault (disk) / IndexedDB, so an eviction here only
  * costs one re-read — never data. Bounded by entries AND bytes, oldest first.
  */
-const RAM_LIMIT_ENTRIES = 256
+const RAM_LIMIT_ENTRIES = 64
 // Kept well under the 256 MB renderer heap (electron/main.cjs js-flags): the
 // swarm shares that heap with React + decoded images, so a 192 MB cache left
 // too little headroom under heavy posting. An eviction only costs one re-read
@@ -153,9 +153,11 @@ export function hasSwarmPeers(): boolean {
   return onlinePeers.size > 0
 }
 
-/** Emit PEER_ONLINE_EVENT (no-op outside a browser window). */
-export function announcePeerOnline(peerId: string): void {
+/** Register a peer in the swarm; `silent` skips the wake event but NOT the
+ *  registration — a hydrated hint is still a real seeder this session. */
+export function announcePeerOnline(peerId: string, silent = false): void {
   if (peerId) onlinePeers.add(peerId)
+  if (silent) return
   try {
     if (typeof window !== 'undefined' && peerId) {
       window.dispatchEvent(new CustomEvent(PEER_ONLINE_EVENT, { detail: { peerId } }))
@@ -607,27 +609,30 @@ export function __resetReceiptStateForTests(): void {
 // wants (a fetch that timed out, or a tile that failed and asked to be
 // retried), we never re-ask for one we hold or have in flight, and the wave is
 // capped so one peer's announcement can't become a download stampede.
-const wantedObjects = new Set<string>()
+/** id -> content hash the eventual bytes must match (undefined = no contract). */
+const wantedObjects = new Map<string, string | undefined>()
 const MAX_WANTED_IDS = 128
 const MAX_HAVE_CONCURRENCY = 3
 let haveFetchActive = 0
 /** Bound on ids per HAVE broadcast / request wave. */
 export const SWARM_HAVE_LIMIT = 64
 
-/** Remember that this session still needs `id` (bounded, oldest dropped). */
-export function wantSwarmObject(id: string): void {
+/** Remember that this session still needs `id` (bounded, oldest dropped). An
+ *  expected hash travels with the want so a later HAVE retry verifies bytes
+ *  against the SAME contract as the fetch that timed out. */
+export function wantSwarmObject(id: string, hash?: string): void {
   if (!id || typeof id !== 'string') return
   if (localObjects.has(id) || moduleEngine.isPending(id)) return
-  if (wantedObjects.size >= MAX_WANTED_IDS) {
-    const oldest = wantedObjects.values().next().value as string | undefined
+  if (wantedObjects.size >= MAX_WANTED_IDS && !wantedObjects.has(id)) {
+    const oldest = wantedObjects.keys().next().value as string | undefined
     if (oldest !== undefined) wantedObjects.delete(oldest)
   }
-  wantedObjects.add(id)
+  wantedObjects.set(id, hash ?? wantedObjects.get(id))
 }
 
 /** Ids this session asked for and did not get (for a later HAVE). */
 export function wantedSwarmObjectIds(): string[] {
-  return [...wantedObjects]
+  return [...wantedObjects.keys()]
 }
 
 /** Test seam: forget the want registry (durability is untouched). */
@@ -699,7 +704,7 @@ function fetchWantedFromHave(ids: unknown[]): void {
     if (moduleEngine.isPending(raw) || !wantedObjects.has(raw)) continue
     if (haveFetchActive >= MAX_HAVE_CONCURRENCY) break
     haveFetchActive++
-    void requestSwarmObject(raw)
+    void requestSwarmObject(raw, undefined, { expectedHash: wantedObjects.get(raw) })
       .then(() => wantedObjects.delete(raw))
       .catch(() => {
         /* still wanted: the next HAVE re-tries */
@@ -729,7 +734,7 @@ const moduleEngine = createSwarmEngine({
   receiptRoles: moduleReceiptRoles,
   senderOrbitId: () => receiptIdentity?.orbitId ?? '',
   legacyPlaintext: () => legacyPlaintextServing,
-  onTimeout: (id) => wantSwarmObject(id),
+  onTimeout: (id, hash) => wantSwarmObject(id, hash),
 })
 
 /** Route an inbound swarm message. Returns true when consumed. */

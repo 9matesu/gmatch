@@ -137,6 +137,13 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
     return found
   }
 
+  /** Exponential backoff with full jitter of ±25%, shared by both paths that
+   *  schedule a direct retry (failure with a relay, and relay recovery). */
+  function retryDelay(attempts: number): number {
+    const growth = Math.min(maxRetry, baseRetry * 2 ** Math.min(Math.max(1, attempts) - 1, 6))
+    return Math.round(growth * (0.75 + 0.5 * Math.random()))
+  }
+
   function setPhase(peerId: string, phase: PeerTransportPhase, failure?: string): PeerTransportEntry {
     const e = entry(peerId)
     const changed = e.phase !== phase
@@ -166,6 +173,10 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
     },
     startDirectAttempt(peerId) {
       if (!peerId) return
+      // Defensive: a manual retry button must never double-dial an open or
+      // already-dialing DataChannel.
+      const phase = peers.get(peerId)?.phase
+      if (phase === 'direct' || phase === 'connecting-direct') return
       const e = setPhase(peerId, 'connecting-direct')
       e.directAttempts += 1
       e.nextDirectRetryAt = 0
@@ -182,12 +193,7 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
     markDirectFailed(peerId, reason, hasRelay) {
       if (!peerId) return
       const e = entry(peerId)
-      const attempts = Math.max(1, e.directAttempts)
-      // Exponential backoff with full jitter of ±25%.
-      const growth = Math.min(maxRetry, baseRetry * 2 ** Math.min(attempts - 1, 6))
-      const jitter = 0.75 + 0.5 * Math.random()
-      const nextAt = hasRelay ? now() + Math.round(growth * jitter) : 0
-      e.nextDirectRetryAt = nextAt
+      e.nextDirectRetryAt = hasRelay ? now() + retryDelay(e.directAttempts) : 0
       setPhase(peerId, hasRelay ? 'relay' : 'failed', reason)
     },
     isDirectAttemptOverdue(peerId) {
@@ -200,7 +206,13 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
       const e = peers.get(peerId)
       // Only demote when nothing better is known: promotion to direct always
       // wins over a relay sighting, and a scheduled retry is preserved.
-      if (!e || e.phase === 'idle' || e.phase === 'failed') setPhase(peerId, 'relay')
+      if (!e || e.phase === 'idle' || e.phase === 'failed') {
+        const wasFailed = e?.phase === 'failed'
+        const next = setPhase(peerId, 'relay')
+        // Leaving `failed` because the node came back must re-arm the direct
+        // retry — otherwise the peer parks on relay forever with nextAt = 0.
+        if (wasFailed && !next.nextDirectRetryAt) next.nextDirectRetryAt = now() + retryDelay(next.directAttempts)
+      }
     },
     shouldRetryDirect(peerId) {
       if (!peerId) return false

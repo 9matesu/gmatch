@@ -126,8 +126,53 @@ async function queryGate() {
   console.log('booruSources query gate: all assertions passed')
 }
 
+/**
+ * A source that fails on one variant is cooled immediately: sibling variants
+ * of the SAME source must not be started inside the cooldown window, and the
+ * next DISTINCT source still answers. Terminal state is a gated post or
+ * nothing — never a retry of the failed (tag, source) combination.
+ */
+async function failedComboFailover() {
+  const mk = (id, tags) => ({ id, url: `http://x/${id}.jpg`, tags, rating: 'e' })
+  const started = []
+  const fetchBooru = createFetchBooru({
+    sources: [
+      {
+        id: 'sick',
+        category: 'hentai',
+        fetch: async (variant) => {
+          started.push(`sick:${variant}`)
+          if (variant === 'alpha beta') throw new Error('HTTP 503')
+          return [mk('sick-late', ['alpha'])]
+        },
+      },
+      {
+        id: 'healthy',
+        category: 'hentai',
+        fetch: async (variant) => {
+          started.push(`healthy:${variant}`)
+          return [mk('ok', ['alpha', 'beta'])]
+        },
+      },
+    ],
+    httpGet: async () => '',
+    // Two variants for one tag: the ladder over-fetches a wide AND combo
+    // before falling back to the single leading tag.
+    queryVariants: (q) => [q, q.split(' ')[0]],
+  })
+  const res = await fetchBooru({ tags: 'alpha beta', limit: 10 })
+  assert.ok(res.posts.length === 1, 'the healthy source answers')
+  assert.deepStrictEqual(res.posts.map((p) => p.id), ['ok'], 'only the full-query-gated post survives')
+  assert.ok(started.includes('sick:alpha beta'), 'the first attempt ran')
+  assert.ok(!started.includes('sick:alpha'), 'a cooled source is NOT retried on its sibling variant')
+  assert.ok(started.some((s) => s.startsWith('healthy:')), 'failover reaches the next distinct source')
+
+  console.log('booruSources failed-combo failover: all assertions passed')
+}
+
 function fs_cleanup() { /* no temp files in this test */ }
 
 main()
   .then(queryGate)
+  .then(failedComboFailover)
   .then(() => process.exit(0), (err) => { console.error('booruSources test FAILED:', err); process.exit(1) })

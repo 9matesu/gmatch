@@ -28,11 +28,16 @@ vi.stubGlobal('localStorage', {
 })
 
 import { defaultSave, serialize, SAVE_KEY } from './save'
+import { capClickMult, capPrice, capStackMultiplier, capStacks } from './caps'
 import { IDLE_SHARD_INTERVAL_MS } from './economy'
 import { setupTag } from './tags'
 import { fetchPosts, fetchPostsMulti } from '../services/booru'
 import type { BooruResponse } from '../services/booru'
-import { useGame, HISTORY_CAP, GRID_SIZE, gridSizeForMode, shufflePosts, __resetFeedRetryForTests, lastFeedRetryMs } from './store'
+import {
+  useGame, HISTORY_CAP, GRID_SIZE, gridSizeForMode, shufflePosts,
+  __resetFeedRetryForTests, lastFeedRetryMs, feedRerunCount,
+  syncIdleSaveSlotToIdentity, __resetSaveSlotForTests,
+} from './store'
 
 beforeEach(() => {
   mem.clear()
@@ -260,6 +265,52 @@ describe('popCap', () => {
     useGame.setState({ points: 10 })
     expect(useGame.getState().popCap('melt')).toBe(false)
     expect(useGame.getState().caps).toHaveLength(0)
+  })
+
+  it('charges the disclosed next price, refuses an unaffordable repeat, keeps lifetime counters', () => {
+    useGame.setState({
+      points: capPrice('blue', 0) + capPrice('blue', 1),
+      caps: [], capsUsed: [], totalShardsEarned: 7, totalGallerySaved: 2,
+    })
+    expect(useGame.getState().popCap('blue')).toBe(true)
+    expect(useGame.getState().points).toBe(capPrice('blue', 1))
+    expect(useGame.getState().popCap('blue')).toBe(true)
+    expect(useGame.getState().points).toBe(0)
+    expect(useGame.getState().popCap('blue')).toBe(false)
+    const s = useGame.getState()
+    expect(s.caps).toHaveLength(2)
+    expect(s.capsUsed).toEqual(['blue'])
+    expect(capClickMult(s.caps, Date.now())).toBe(capStackMultiplier('blue', 2))
+    expect(s.totalShardsEarned).toBe(7)
+    expect(s.totalGallerySaved).toBe(2)
+  })
+
+  it('a non-finite balance cannot buy', () => {
+    useGame.setState({ points: Number.POSITIVE_INFINITY, caps: [] })
+    expect(useGame.getState().popCap('blue')).toBe(false)
+    expect(useGame.getState().caps).toHaveLength(0)
+  })
+
+  it('a save with existing cap stacks keeps them and prices the next pop from its count', () => {
+    const now = Date.now()
+    const savedCaps = [0, 1, 2].map(() => ({ capId: 'blue' as const, expiresAt: Number.POSITIVE_INFINITY }))
+    mem.set(SAVE_KEY, serialize({
+      ...defaultSave(now),
+      caps: savedCaps,
+      capsUsed: ['blue'],
+      totalShardsEarned: 9,
+      totalGallerySaved: 3,
+    }))
+    useGame.getState().resetGame()
+    useGame.getState().load()
+    const loaded = useGame.getState()
+    expect(capStacks(loaded.caps, 'blue', now).count).toBe(3)
+    expect(loaded.totalShardsEarned).toBe(9)
+    expect(loaded.totalGallerySaved).toBe(3)
+    useGame.setState({ points: capPrice('blue', 3) })
+    expect(useGame.getState().popCap('blue')).toBe(true)
+    expect(useGame.getState().points).toBe(0)
+    expect(capClickMult(useGame.getState().caps, now)).toBe(5) // 1 + 4 blue pops
   })
 })
 
@@ -561,6 +612,8 @@ describe('brainmelt', () => {
       tags: [{ name: 'wet', level: 3, base: 10, income: 1, weight: 1 }],
       caps: [{ capId: 'blue', expiresAt: Date.now() + 60_000 }],
       gallery: [{ id: 'g1', url: 'u', tags: ['a'], rarityBase: 10, clicks: 0, rarity: 'Gold' }],
+      totalShardsEarned: 6,
+      totalGallerySaved: 4,
     })
     expect(useGame.getState().brainmelt()).toBe(true)
     const s = useGame.getState()
@@ -573,6 +626,9 @@ describe('brainmelt', () => {
     expect(s.caps).toHaveLength(0)
     expect(s.tags.every((t) => t.level === 0)).toBe(true)
     expect(s.achievements).toContain('first_brainmelt')
+    // Caps reset; the lifetime metrics badges read never go down.
+    expect(s.totalShardsEarned).toBe(8)
+    expect(s.totalGallerySaved).toBe(4)
   })
 
   it('blocked below tier 5', () => {
@@ -1153,5 +1209,135 @@ describe('tag-intent cache flush (solo/remove = no old-tag images)', () => {
     })
     expect(useGame.getState().toggleTag('bbb')).toBe(true)
     expect(useGame.getState().queue.map((p) => p.id)).toEqual(['s1'])
+  })
+})
+
+describe('fetch lock has one owner', () => {
+  it('a KO during a stalled tag probe still schedules a later feed round', async () => {
+    const probe = vi.mocked(fetchPosts)
+    const round = vi.mocked(fetchPostsMulti)
+    probe.mockClear()
+    round.mockClear()
+    let finish!: (r: BooruResponse) => void
+    probe.mockImplementationOnce(() => new Promise<BooruResponse>((resolve) => { finish = resolve }))
+    // One owned tag so the follow-up round has a real query to run.
+    useGame.setState({ tags: [setupTag('gangbang')], current: null, queue: [] })
+
+    const pending = useGame.getState().addCustomTag('bimbo')
+    expect(useGame.getState().fetching).toBe(true)
+    // The probe owns the lock; the KO only latches the rerun.
+    useGame.getState().advanceFeed()
+    expect(useGame.getState().fetching).toBe(true)
+    const before = feedRerunCount
+
+    // No results: the probe does not start a round itself.
+    finish({ posts: [], source: null, ok: false, offline: true })
+    await pending
+    expect(useGame.getState().fetching).toBe(false)
+    expect(feedRerunCount).toBe(before + 1)
+    expect(round).toHaveBeenCalled()
+  })
+})
+
+describe('brainmelt battlefield', () => {
+  it('drops the old foe, queue and claimable drops with the old run', () => {
+    useGame.setState({
+      xp: 1600,
+      totalEarned: 4_000_000,
+      current: { id: 'old', url: 'https://x/old.jpg', tags: [] },
+      queue: [{ id: 'q', url: 'https://x/q.jpg', tags: [] }],
+      foeHp: 3,
+      foeMaxHp: 10,
+      foeClicks: 7,
+      pendingDrops: [{ id: 'd1', tags: ['a'] }],
+    } as never)
+    expect(useGame.getState().brainmelt()).toBe(true)
+    const s = useGame.getState()
+    expect(s.current).toBeNull()
+    expect(s.queue).toEqual([])
+    expect(s.foeHp).toBe(0)
+    expect(s.foeMaxHp).toBe(0)
+    expect(s.foeClicks).toBe(0)
+    expect(s.pendingDrops).toEqual([])
+  })
+
+  it('drops grid squares, grid history and past images with the old run', () => {
+    useGame.setState({
+      xp: 1600,
+      totalEarned: 4_000_000,
+      viewMode: 'grid',
+      current: null,
+      queue: [{ id: 'q', url: 'https://x/q.jpg', tags: [] }],
+      grid: [{ post: { id: 'old-square', url: 'https://x/old.jpg', tags: [] }, hp: 100, maxHp: 100, clicks: 0 }],
+      gridPast: [[{ post: { id: 'old-past', url: 'https://x/oldpast.jpg', tags: [] }, hp: 1, maxHp: 2, clicks: 0 }]],
+      past: [{ id: 'old-past-image', url: 'https://x/oldpastimage.jpg', tags: [] }],
+    } as never)
+    expect(useGame.getState().clickCell(0).gain).toBeGreaterThan(0)
+    expect(useGame.getState().brainmelt()).toBe(true)
+
+    const s = useGame.getState()
+    expect(s.grid).toEqual([])
+    expect(s.gridPast).toEqual([])
+    expect(s.past).toEqual([])
+    expect(useGame.getState().undoGrid()).toBe(false)
+    // The old square id is gone: clicking that slot pays nothing into the new run.
+    const dead = useGame.getState().clickCell(0)
+    expect(dead.gain).toBe(0)
+    const after = useGame.getState()
+    expect(after.points).toBe(s.points)
+    expect(after.xp).toBe(s.xp)
+    expect(after.shards).toBe(s.shards)
+  })
+})
+
+describe('load() on an identity switch', () => {
+  it('hands the new wallet a cold run, not the old wallet\'s foes and drops', () => {
+    mem.set(SAVE_KEY, serialize({ ...defaultSave(), points: 12, ageAccepted: true }))
+    mem.set(`${SAVE_KEY}:bob`, serialize({ ...defaultSave(), points: 999, ageAccepted: true }))
+    useGame.getState().resetGame()
+    useGame.getState().load() // pin the anonymous slot
+    useGame.setState({
+      current: { id: 'old', url: 'https://x/old.jpg', tags: [] },
+      queue: [{ id: 'q', url: 'https://x/q.jpg', tags: [] }],
+      past: [{ id: 'p', url: 'https://x/p.jpg', tags: [] }],
+      grid: [{ post: { id: 'g', url: 'https://x/g.jpg', tags: [] }, hp: 1, maxHp: 2, clicks: 0 }],
+      gridPast: [],
+      foeHp: 3,
+      foeMaxHp: 10,
+      foeClicks: 7,
+      heatStreak: 9,
+      lastClickAt: 12345,
+      feedCursor: 4,
+      recentQueryKeys: ['old'],
+      pendingDrops: [{ id: 'd1', tags: ['a'] }],
+      imageReady: true,
+      fetching: true,
+    } as never)
+
+    try {
+      mem.set('orbit_identity', JSON.stringify({ orbitId: 'bob' }))
+      syncIdleSaveSlotToIdentity()
+      const s = useGame.getState()
+      expect(s.current).toBeNull()
+      expect(s.queue).toEqual([])
+      expect(s.past).toEqual([])
+      expect(s.grid).toEqual([])
+      expect(s.gridPast).toEqual([])
+      expect(s.foeHp).toBe(0)
+      expect(s.foeMaxHp).toBe(0)
+      expect(s.foeClicks).toBe(0)
+      expect(s.heatStreak).toBe(0)
+      expect(s.lastClickAt).toBe(0)
+      expect(s.feedCursor).toBe(0)
+      expect(s.recentQueryKeys).toEqual([])
+      expect(s.pendingDrops).toEqual([])
+      expect(s.imageReady).toBe(false)
+      expect(s.fetching).toBe(false)
+      // Persisted fields still come from the NEW wallet's slot.
+      expect(s.points).toBe(999)
+    } finally {
+      mem.delete('orbit_identity')
+      __resetSaveSlotForTests()
+    }
   })
 })

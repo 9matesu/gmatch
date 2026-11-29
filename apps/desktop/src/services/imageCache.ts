@@ -3,7 +3,7 @@
  *
  * Resolution order per URL:
  *   1. Electron bridge -> gmcache:// served by the MAIN process. Bytes live in
- *      an ENCRYPTED disk LRU (`<userData>/imgcache/*.enc`, AES-256-GCM, 500MB
+ *      an ENCRYPTED disk LRU (`<userData>/imgcache/*.enc`, AES-256-GCM, 300MB
  *      budget, see electron/diskImageCache.cjs) with a RAM index. The old
  *      "RAM-only" note was stale: the F1 concern is met by encryption + the
  *      feed index staying RAM-only, not by avoiding disk. Do NOT delete the
@@ -108,30 +108,6 @@ function rememberResolved(url: string, local: string): void {
   }
 }
 
-/**
- * Decode a cached picture AHEAD of the moment it is shown.
- *
- * `cacheImage` puts the bytes on disk; it does not decode them. The decode is
- * what the browser does when the <img> mounts, and it is the last thing
- * standing between a warm cache and a picture the player can click — the
- * clicker scores nothing until its own stage reports `load`. Doing it here,
- * while the previous foe is still on screen, is what makes the next one
- * instant.
- *
- * Best-effort by contract: no Image, no decode, no bridge = a silent no-op.
- */
-function decodeAhead(local: string): void {
-  try {
-    if (typeof Image === 'undefined') return
-    const img = new Image()
-    img.decoding = 'async'
-    img.src = local
-    if (typeof img.decode === 'function') void img.decode().catch(() => {})
-  } catch {
-    /* best effort — the <img> still decodes when it mounts */
-  }
-}
-
 function runNextBgFetch(): void {
   if (activeBgFetches >= BG_FETCH_LIMIT || bgFetchQueue.length === 0) return
   const next = bgFetchQueue.shift()
@@ -199,11 +175,10 @@ export function prefetchImages(urls: string[], limit = 11): void {
       // waiting on. resolveImage() (the on-demand path) stays immediate, so
       // prefetch can never delay it.
       queueBgFetch(u, async () => {
+        // Bytes only: an eager full-size decode here pinned every prefetched
+        // picture as a decoded bitmap for the life of the window. The mounted
+        // <img> (or its small thumbnail) decodes exactly what it paints.
         await resolveImage(u)
-        // The bytes are on disk now; decode them before the player advances,
-        // so the next picture is paintable the instant its <img> mounts.
-        const local = resolvedCache.get(u)
-        if (local) decodeAhead(local)
       })
       if (seen.size >= limit) break
     }

@@ -17,8 +17,9 @@
 
 /** Longest edge of a generated thumbnail, in CSS-independent pixels. */
 export const THUMB_MAX_PX = 360
-/** How many generated thumbnails stay resident. Each is a small webp/jpeg blob. */
-export const THUMB_CACHE_MAX = 48
+/** How many generated thumbnails stay resident. Mounted tiles are pinned, so
+ *  this bounds idle blobs, not what is on screen. */
+export const THUMB_CACHE_MAX = 32
 /**
  * A payload this small already decodes to a small bitmap; re-encoding it would
  * spend CPU to save nothing, and would UPSCALE a tiny avatar to 360px.

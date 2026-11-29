@@ -161,6 +161,77 @@ describe('Ares-style rooms over the blind courier', () => {
     expect(reinvites.length).toBeGreaterThanOrEqual(1)
   })
 
+  it('a leaver replaying an older invite cannot re-enter after a re-key', async () => {
+    const o = managerFor(owner, [member, third])
+    const room = o.mgr.createRoom('lounge')
+    await o.mgr.invite(room.id, member.orbitId)
+    await o.mgr.invite(room.id, third.orbitId)
+
+    // An epoch-1 invite naming all three (the shape a leaver kept a copy of).
+    const oldWire = JSON.parse(o.outbox[1].body)
+    oldWire.room.members = [owner.orbitId, member.orbitId, third.orbitId]
+    const oldInvite = JSON.stringify(oldWire)
+
+    const m = managerFor(member, [owner])
+    m.mgr.handleOpened({ kind: 'invite', id: 'i1', to: '', body: oldInvite, senderPubHex: owner.publicKeyHex, senderOrbitId: owner.orbitId })
+
+    // Owner re-keys to epoch 2, drops the leaver and re-invites the member.
+    const bumped: Room = { ...o.mgr.rooms()[0], dekHex: 'ff'.repeat(32), epoch: 2, members: [owner.orbitId] }
+    ;(o.mgr as unknown as { saveRooms(r: Room[]): void }).saveRooms([bumped])
+    await o.mgr.invite(room.id, member.orbitId)
+    const rewire = o.outbox[o.outbox.length - 1].body
+    m.mgr.handleOpened({ kind: 'invite', id: 'i2', to: '', body: rewire, senderPubHex: owner.publicKeyHex, senderOrbitId: owner.orbitId })
+    expect(m.mgr.rooms()[0].epoch).toBe(2)
+
+    // The old invite replays: it must NOT merge the leaver back in.
+    m.mgr.handleOpened({ kind: 'invite', id: 'i3', to: '', body: oldInvite, senderPubHex: owner.publicKeyHex, senderOrbitId: owner.orbitId })
+    expect(m.mgr.rooms()[0].epoch).toBe(2)
+    expect(m.mgr.rooms()[0].dekHex).toBe(bumped.dekHex)
+    expect(m.mgr.rooms()[0].members).not.toContain(third.orbitId)
+  })
+
+  it('ignores an epoch+1 invite forged by a member with their own DEK', async () => {
+    const o = managerFor(owner, [member])
+    const room = o.mgr.createRoom('lounge')
+    await o.mgr.invite(room.id, member.orbitId)
+    const before = o.mgr.rooms()[0]
+
+    const forged = {
+      t: 'room_invite',
+      room: { ...before, dekHex: 'aa'.repeat(32), epoch: before.epoch + 1, members: [owner.orbitId, member.orbitId, third.orbitId] },
+    }
+    const handled = o.mgr.handleOpened({
+      kind: 'invite', id: 'forged', to: '', body: JSON.stringify(forged),
+      senderPubHex: member.publicKeyHex, senderOrbitId: member.orbitId,
+    })
+    expect(handled).toBe(true)
+    expect(o.mgr.rooms()[0].epoch).toBe(before.epoch)
+    expect(o.mgr.rooms()[0].dekHex).toBe(before.dekHex)
+    expect(o.mgr.rooms()[0].members).not.toContain(third.orbitId)
+  })
+
+  it('a same-epoch invite from the owner still merges membership', async () => {
+    const o = managerFor(owner, [member, third])
+    const room = o.mgr.createRoom('lounge')
+    await o.mgr.invite(room.id, member.orbitId)
+
+    const m = managerFor(member, [owner])
+    m.mgr.handleOpened({
+      kind: 'invite', id: 'first', to: '', body: o.outbox[0].body,
+      senderPubHex: owner.publicKeyHex, senderOrbitId: owner.orbitId,
+    })
+
+    const wire = JSON.parse(o.outbox[0].body)
+    wire.room.members = [owner.orbitId, third.orbitId]
+    m.mgr.handleOpened({
+      kind: 'invite', id: 'merge', to: '', body: JSON.stringify(wire),
+      senderPubHex: owner.publicKeyHex, senderOrbitId: owner.orbitId,
+    })
+    expect(m.mgr.rooms()[0].epoch).toBe(1)
+    expect(m.mgr.rooms()[0].dekHex).toBe(room.dekHex)
+    expect(m.mgr.rooms()[0].members).toEqual([owner.orbitId, member.orbitId, third.orbitId])
+  })
+
   it('say fans the SAME group envelope to every member (one logical message)', async () => {
     const o = managerFor(owner, [member, third])
     const room = o.mgr.createRoom('lounge')

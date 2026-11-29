@@ -280,19 +280,15 @@ export async function maybeWipePictures(
   const last = await getMeta(db, 'last_picture_wipe_at')
   if (last && now - new Date(last).getTime() < PICTURE_WIPE_MS) return false
 
-  // Stories live until expires_at — remove the expired ones.
-  await db
-    .prepare("DELETE FROM Objects WHERE is_story = 1 AND expires_at IS NOT NULL AND datetime(expires_at) < datetime(?)")
-    .bind(isoFromMs(now))
-    .run()
-    .catch(() => {})
-
-  await db.prepare("DELETE FROM LobbyImages WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')").run().catch(() => {})
-
-  // Sweep orphaned recipient/favorite/like rows for deleted objects.
-  await db.prepare('DELETE FROM Recipients WHERE object_id NOT IN (SELECT id FROM Objects)').run().catch(() => {})
-  await db.prepare('DELETE FROM Favorites WHERE object_id NOT IN (SELECT id FROM Objects)').run().catch(() => {})
-  await db.prepare('DELETE FROM Likes WHERE object_id NOT IN (SELECT id FROM Objects)').run().catch(() => {})
+  // One transaction: a failed sweep must not spend the one-shot window, and
+  // must not leave the orphan sweeps half-applied either.
+  await db.atomicBatch([
+    db.prepare("DELETE FROM Objects WHERE is_story = 1 AND expires_at IS NOT NULL AND datetime(expires_at) < datetime(?)").bind(isoFromMs(now)),
+    db.prepare("DELETE FROM LobbyImages WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')"),
+    db.prepare('DELETE FROM Recipients WHERE object_id NOT IN (SELECT id FROM Objects)'),
+    db.prepare('DELETE FROM Favorites WHERE object_id NOT IN (SELECT id FROM Objects)'),
+    db.prepare('DELETE FROM Likes WHERE object_id NOT IN (SELECT id FROM Objects)'),
+  ])
 
   await setMeta(db, 'last_picture_wipe_at', isoFromMs(now))
   return true

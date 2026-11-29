@@ -105,6 +105,29 @@ describe('courierPresence', () => {
     }
   })
 
+  it('drops a signed beacon whose timestamp is more than 30s in the future', async () => {
+    const realNow = Date.now()
+    let captured: any = null
+    const putFetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      captured = JSON.parse(init?.body as string).env
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    // A genuinely signed beacon captured at the real clock.
+    await broadcastPresence(bob, { displayName: 'Future' }, putFetch as unknown as typeof globalThis.fetch)
+
+    vi.useFakeTimers()
+    try {
+      // Move the clock BACK so the valid beacon sits 60s in the future: a
+      // future timestamp is not freshness, it is a bad beacon (ARCHITECTURE §2).
+      vi.setSystemTime(realNow - 60_000)
+      const getFetch = vi.fn().mockImplementation(async () =>
+        new Response(JSON.stringify({ envelopes: [captured] }), { status: 200 }))
+      expect(await fetchPresenceRoster(alice.orbitId, getFetch as unknown as typeof globalThis.fetch)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ignores forged or tampered presence beacons', async () => {
     const fakeEnvelope = {
       v: 2,

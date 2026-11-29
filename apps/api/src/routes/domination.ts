@@ -237,8 +237,11 @@ domination.post('/ack/:actionId', async (c) => {
   if (row.victim_id !== userId) return c.json({ error: 'Forbidden' }, 403)
   if (row.status !== 'sent') return c.json({ ok: true, already: true })
   const next = ok ? 'executed' : 'failed'
-  await c.env.DB.prepare('UPDATE DominationActions SET status = ?, executed_at = ? WHERE id = ?')
-    .bind(next, new Date().toISOString(), id).run()
+  // The status check above is only a fast path: two acks can both pass it.
+  // Claim the transition conditionally so exactly one of them wins.
+  const claim = await c.env.DB.prepare('UPDATE DominationActions SET status = ?, executed_at = ? WHERE id = ? AND status = ?')
+    .bind(next, new Date().toISOString(), id, 'sent').run()
+  if (!claim.meta?.changes) return c.json({ ok: true, already: true })
   return c.json({ ok: true })
 })
 

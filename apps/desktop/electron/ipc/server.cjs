@@ -3,6 +3,7 @@
 // the host/client pointer, probe a candidate node, relaunch into the new mode.
 const fs = require('node:fs')
 const path = require('node:path')
+const { restorePending } = require('./domination-media.cjs')
 
 function ownerFile(app) {
   return path.join(app.getPath('userData'), 'admin-owner.json')
@@ -99,9 +100,12 @@ module.exports = function registerServerHandlers({ ipcMain, app, serverMode, api
     }
   })
   // Apply the new mode NOW: relaunch the app (used by the Settings button).
-  ipcMain.handle('server:relaunch', () => {
+  // app.exit(0) fires neither before-quit nor will-quit, so the swapped
+  // wallpaper must be restored HERE — the quit hook cannot run on this path.
+  ipcMain.handle('server:relaunch', async () => {
     apiSidecar.stopApi()
     try { if (secureKV) secureKV.flush() } catch { /* best effort */ }
+    await restorePending()
     const execPath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
     app.relaunch({ execPath })
     app.exit(0)

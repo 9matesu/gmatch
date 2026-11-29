@@ -192,18 +192,15 @@ objects.post('/register', orbitAuth, async (c) => {
     // would always be empty and silently drop every attachment.
     const bodyBytes = bytesFromBody(body)
     if (bodyBytes) {
-      const bytes = new Uint8Array(bodyBytes)
-      // The size recorded on the row must describe the bytes we actually
-      // stored, not what the client claimed before it had them.
-      sizeBytes = bytes.length
-      storedContentHash = await sha256Hex(bytes)
-      await c.env.BUCKET?.put(`objects/${objectId}`, encryptBlob(bytes), {
-        httpMetadata: { contentType: mimeType },
-      })
+      // The size/hash recorded on the row must describe the bytes we actually
+      // stored, not what the client claimed before it had them. The write itself
+      // waits until ownership of the id has been checked below.
+      sizeBytes = bodyBytes.length
+      storedContentHash = await sha256Hex(bodyBytes)
     }
 
-    // Computed AFTER the bytes land, so the addressable hash describes the blob
-    // that was actually stored rather than the client's claim about it.
+    // Built from the recomputed hash, so the addressable id describes the blob
+    // that will be stored rather than the client's claim about it.
     const contentUrl = magnetUri || (storedContentHash ? `urn:sha256:${storedContentHash}` : `/api/objects/${objectId}`)
 
     const existing = await c.env.DB.prepare(
@@ -216,17 +213,34 @@ objects.post('/register', orbitAuth, async (c) => {
       if (existing.owner_id !== orbitId) {
         return c.json({ error: 'Object id already registered by another owner' }, 409)
       }
+      // A replay may carry bytes the first attempt omitted. Now that the id is
+      // known to be ours, land the bytes and make the row describe THEM — the
+      // response hash must be the hash of the stored blob, never the claim.
+      if (bodyBytes) {
+        await c.env.BUCKET?.put(`objects/${objectId}`, encryptBlob(bodyBytes), {
+          httpMetadata: { contentType: mimeType },
+        })
+        await c.env.DB.prepare(
+          'UPDATE Objects SET size_bytes = ?, mime_type = ?, content_url = ?, content_hash = ? WHERE id = ?'
+        ).bind(sizeBytes, mimeType, contentUrl, storedContentHash, objectId).run()
+      }
       return c.json({
         id: existing.id,
-        content_hash: existing.content_hash,
+        content_hash: bodyBytes ? storedContentHash : existing.content_hash,
         magnet_uri: existing.content_url?.startsWith('magnet:') ? existing.content_url : null,
-        content_url: existing.content_url,
-        size_bytes: existing.size_bytes,
-        mime_type: existing.mime_type,
+        content_url: bodyBytes ? contentUrl : existing.content_url,
+        size_bytes: bodyBytes ? sizeBytes : existing.size_bytes,
+        mime_type: bodyBytes ? mimeType : existing.mime_type,
         is_public: existing.is_public,
         is_avatar: existing.is_avatar,
         reused: true,
       }, 200)
+    }
+
+    if (bodyBytes) {
+      await c.env.BUCKET?.put(`objects/${objectId}`, encryptBlob(bodyBytes), {
+        httpMetadata: { contentType: mimeType },
+      })
     }
 
     await c.env.DB.prepare(
@@ -265,7 +279,7 @@ objects.post('/register', orbitAuth, async (c) => {
 
     return c.json({
       id: objectId,
-      content_hash: contentHash,
+      content_hash: storedContentHash,
       magnet_uri: magnetUri,
       content_url: contentUrl,
       size_bytes: sizeBytes,

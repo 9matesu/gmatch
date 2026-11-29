@@ -270,14 +270,18 @@ export class RoomManager {
 
     if (wire.t === 'room_invite') {
       const room = wire.room
+      // Only the OWNER authors invites/re-wraps. A member holding the DEK can
+      // otherwise forge an epoch+1 invite with a key of their own choosing.
+      if (!room || opened.senderOrbitId !== room.ownerId) return true
       const existing = this.rooms().find((r) => r.id === room.id)
       if (existing) {
-        // Strictly newer epoch only: a re-key (leave) replaces the DEK, an
-        // equal epoch does NOT (two members may have created the same group
-        // room independently — the first DEK stays, the membership merges).
+        // A newer epoch is a re-key (leave) and replaces the DEK. An equal
+        // epoch merges membership (two members may have created the same group
+        // independently — the first DEK stays). An OLDER epoch is a replay:
+        // a leaver must never re-enter with a pre-rekey invite.
         if (room.epoch > existing.epoch) {
           this.saveRooms(this.rooms().map((r) => (r.id === room.id ? { ...room, members: [...new Set([...room.members, me])] } : r)))
-        } else {
+        } else if (room.epoch === existing.epoch) {
           const members = [...new Set([...existing.members, ...room.members, me])]
           this.saveRooms(this.rooms().map((r) => (r.id === room.id ? { ...r, members } : r)))
         }

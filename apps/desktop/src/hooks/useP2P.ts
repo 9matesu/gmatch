@@ -15,7 +15,7 @@ import { startMesh, meshPeerAsUser, type MeshHandle } from '../utils/mesh/mesh';
 import { readSettings } from './useSettings';
 import { isRelayableNodeUrl, knownNodes, normalizeNodeUrl, rememberKnownNode, rememberPeerNode, peerNodeFor } from '../utils/peerNodes';
 import { broadcastMeshFrame, onMeshMessage, connectToPeerMesh, setMeshIceFailureHandler, MESH_BACKPRESSURE_HIGH_BYTES, type PeerMeshConnection } from '../utils/courierSignaling';
-import { swarmTransportRegistry, transportLabel } from '../utils/transportState';
+import { swarmTransportRegistry, transportLabel, type PeerTransportPhase } from '../utils/transportState';
 import { isGlobalIpv6, isRadminVpnAddress } from '../utils/ice-hygiene';
 import { resolveDisplayName } from '../utils/displayName';
 import { parseApiTimestamp } from '../utils/timeAgo';
@@ -70,10 +70,15 @@ export function planRetryDials(
   selfId: string,
   isCrossNode: (peerId: string) => boolean,
   dial: (peerId: string, pubKey: string, encKey: string) => void,
+  phaseFor?: (peerId: string) => PeerTransportPhase,
 ): number {
   let issued = 0
   for (const [peerId, peer] of peers) {
     if (!peer || peerId === selfId || !peer.online) continue
+    // A validated direct channel or an in-flight dial must never be re-armed
+    // by a reconnect wave — that double-dials an open DataChannel.
+    const phase = phaseFor?.(peerId)
+    if (phase === 'direct' || phase === 'connecting-direct') continue
     if (!isCrossNode(peerId)) continue
     const pubKey = peer.publicKey || (peer as any).public_key
     const encKey = peer.encryptionPubKey || (peer as any).encryption_pub_key
@@ -82,6 +87,14 @@ export function planRetryDials(
     issued += 1
   }
   return issued
+}
+
+/** Have-announce throttle seam. Only a broadcast that actually went out buys
+ *  the 10s silence window: with no transport `announceHeldObjects()` returns 0
+ *  and the NEXT peer-online must still get a chance to announce. */
+export function haveAnnounceStamp(now: number, lastAt: number, announce: () => number): number {
+  if (now - lastAt < 10_000) return lastAt
+  return announce() > 0 ? now : lastAt
 }
 
 /** Re-pull the roster, re-announce presence, and re-issue ONE bounded direct
@@ -609,10 +622,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // flapping roster must not become a HAVE storm.
     let lastHaveAt = 0
     const announceHave = () => {
-      const now = Date.now()
-      if (now - lastHaveAt < 10_000) return
-      lastHaveAt = now
-      announceHeldObjects()
+      lastHaveAt = haveAnnounceStamp(Date.now(), lastHaveAt, announceHeldObjects)
     }
 
     void hydrateLocalObjects()
@@ -688,12 +698,16 @@ export function useP2P(identity: OrbitIdentity | null) {
           sendSwarmFrame({ type: 'SWARM_OP', operation })
         }).catch(() => {})
       }
-      const broadcastAll = () => {
+      // Reload re-offer: the pending-only wave re-arms EVERY never-acked
+      // operation (capped only by the log), advancing status/attempts. A bounded
+      // replay would permanently starve older undelivered ops on every reload.
+      // The delivered-op replay belongs to the peer-ONLINE wave, not to boot.
+      const onPeerOnline = () => {
         broadcastOperations()
         broadcastRecent()
       }
-      broadcastAll()
-      window.addEventListener(PEER_ONLINE_EVENT, broadcastAll)
+      broadcastOperations()
+      window.addEventListener(PEER_ONLINE_EVENT, onPeerOnline)
       // The waves above fire on boot and on peer-online only, so an operation
       // committed while a peer was ALREADY online was never handed to the
       // network — a post made in front of your friend did not reach them until
@@ -711,7 +725,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       teardownOperations = () => {
         unwireBroadcast()
         unwireCourierOps()
-        window.removeEventListener(PEER_ONLINE_EVENT, broadcastAll)
+        window.removeEventListener(PEER_ONLINE_EVENT, onPeerOnline)
         setSwarmOperationHandler(null)
         setSwarmOperationAckHandler(null)
       }
@@ -1186,9 +1200,11 @@ export function useP2P(identity: OrbitIdentity | null) {
           const sighting = new Date().toISOString()
           ingestSnapshot(users.map((u) => ({ ...u, last_seen: sighting })));
           // Freshly-online roster members may be seeders for failed P2P
-          // tiles — wake them to retry.
+          // tiles. Register EVERY one in the swarm (announce is its only
+          // writer); a hydrated hint registers silently at boot instead of
+          // waking every failed tile at once.
           for (const u of newlyOnline) {
-            announcePeerOnline(u.id)
+            announcePeerOnline(u.id, roster.consumeHint(u.id))
             const pubKey = u.publicKey || (u as any).public_key
             const encKey = u.encryptionPubKey || (u as any).encryption_pub_key
             // ONE bounded direct mesh dial for a peer on ANOTHER node — a full
@@ -1197,7 +1213,9 @@ export function useP2P(identity: OrbitIdentity | null) {
             // have no transport without this). A same-node peer keeps the local
             // relay and gets no dial (the transport tick owns its retries).
             const crossNode = isCrossNodePeer(u.id, getApiBaseUrl())
-            if (pubKey && encKey && (courierOnlyWs || crossNode)) {
+            const phase = swarmTransportRegistry.phaseFor(u.id)
+            if (pubKey && encKey && (courierOnlyWs || crossNode)
+                && phase !== 'direct' && phase !== 'connecting-direct') {
               // Transport selection (P0): one deadline-bounded direct attempt.
               // The node's relay carries the frames meanwhile; failure schedules
               // a backoff retry and the label stays relay until it opens.
@@ -1242,6 +1260,7 @@ export function useP2P(identity: OrbitIdentity | null) {
               true,
             ))
         },
+        (peerId) => swarmTransportRegistry.phaseFor(peerId),
       )
     }
     const reconnectAll = activePeerReconnectAll
@@ -1338,6 +1357,9 @@ export function useP2P(identity: OrbitIdentity | null) {
     const handler: PeerRetryDial = (peerId) => {
       const peer = roster.get(peerId)
       if (!peer || peerId === selfUserRef.current.id) return
+      // The header chip is a manual retry, not a second dial of an open path.
+      const phase = swarmTransportRegistry.phaseFor(peerId)
+      if (phase === 'direct' || phase === 'connecting-direct') return
       const pubKey = peer.publicKey || (peer as any).public_key
       const encKey = peer.encryptionPubKey || (peer as any).encryption_pub_key
       if (!pubKey || !encKey) return

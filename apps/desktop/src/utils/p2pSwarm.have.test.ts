@@ -1,15 +1,18 @@
 // SWARM_HAVE: a peer's advertisement must be answered deliberately, not
 // blindly. We ask only for ids this session already wants, never re-ask for
 // bytes we hold or have in flight, and the wave is capped.
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   announceHeldObjects,
   handleSwarmMessage,
+  hasLocalObject,
   heldSwarmObjectIds,
   registerLocalObject,
   requestSwarmObject,
   cancelSwarmObject,
+  createSwarmSession,
   setSwarmTransport,
+  sha256HexBlob,
   wantSwarmObject,
   wantedSwarmObjectIds,
   SWARM_HAVE_LIMIT,
@@ -92,6 +95,39 @@ describe('answering a SWARM_HAVE', () => {
 
     expect(box.sent.filter((m) => m.type === 'SWARM_WANT')).toHaveLength(1)
     cancelSwarmObject('obj-wanted')
+  })
+
+  /** A real seeder in a second session, bridged into the module engine. */
+  function wireSeeder(store: Map<string, Blob>): { frames: SwarmMessage[] } {
+    const frames: SwarmMessage[] = []
+    const seeder = createSwarmSession({
+      send: (m) => { frames.push(m); void handleSwarmMessage(m) },
+      localStore: store,
+    })
+    setSwarmTransport((m) => { void seeder.handleMessage(m) })
+    return { frames }
+  }
+
+  it('a HAVE retry refuses bytes that do not match the hash of the timed-out fetch', async () => {
+    const realHash = await sha256HexBlob(new Blob(['the real object bytes']))
+    const put = vi.fn().mockResolvedValue({ ok: true })
+    vi.stubGlobal('window', { gmatch: { vaultPutBytes: put } })
+    setSwarmTransport(() => {})
+
+    // The original ask times out: the id stays wanted WITH its hash contract.
+    await expect(requestSwarmObject('have-hash', 10, { expectedHash: realHash })).rejects.toThrow(/Timed out/)
+    expect(wantedSwarmObjectIds()).toContain('have-hash')
+
+    // A peer advertises the id and serves DIFFERENT bytes under that id.
+    const { frames } = wireSeeder(new Map([['have-hash', new Blob(['attacker bytes'])]]))
+    await handleSwarmMessage({ type: 'SWARM_HAVE', ids: ['have-hash'] })
+    await vi.waitFor(() => expect(frames.some((m) => m.type === 'SWARM_CHUNK')).toBe(true))
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(hasLocalObject('have-hash')).toBe(false)
+    expect(put).not.toHaveBeenCalled()
+    setSwarmTransport(null)
+    vi.unstubAllGlobals()
   })
 })
 

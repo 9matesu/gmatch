@@ -189,12 +189,17 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
 
 ## 5. GoonCaps (consumable buffs) — vending machine
 
-| Cap | Cost | Effect |
-|---|---|---|
-| E-Girl Spit | 150 pts | x2 click power, permanent |
-| Brain Drain | 50k pts | x10 click power, permanent |
+| Cap | First pop | Repeat price | Effect |
+|---|---|---|---|
+| E-Girl Spit | 150 pts | `150 × 1.6^owned`, rounded to whole pts | +1x click power per pop, permanent |
+| Brain Drain | 50k pts | `50,000 × 1.6^owned`, rounded to whole pts | +9x click power per pop, permanent |
 
-Stacking: different caps stack; same-cap pops stack permanently (no timers, no wear).
+Stacking: same-cap pops ADD to that cap's layer (2 E-Girl Spit pops = x3, not
+x4); different cap layers multiply (E-Girl Spit + Brain Drain = x20). The +10%
+per shard global bonus stays a separate linear layer on top. No timers, no
+wear. The NEXT price and the resulting multiplier are disclosed on the purchase
+control (in `title`/`aria-label`, never visible helper copy); counts persist in
+the save and reset on Brainmelt.
 
 ## 6. Booru sources (main-process fetch, 10s timeout, round-robin health)
 
@@ -212,7 +217,7 @@ text overlays kept for caption hunts, §6).
 - xbooru: same DAPI shape, `https://xbooru.com/...` (explicit-rated, high volume)
 - paheal: `https://rule34.paheal.net/api/danbooru/find_posts?tags=<t>&limit=<n>` (XML `<tag file_url=...>`; query single tags only — combos return 0)
 - redgifs: real/hardcore porn (pornstars like skylar vox, BBC, mp4s/gifs) via the public v2 API — temp token (`GET /v2/auth/temporary`, cached ~20h) → `GET /v2/gifs/search?search_text=<words>&order=trending&count=<n>&page=<1-5>` with `Authorization: Bearer`; posts are `kind: video` with poster stills, min 700px enforced in the desktop app
-- imhentai: hentai galleries (captions, hardcore doujins), no JSON API — scrape like gallery-dl: `/search/?key=<words>` → gallery IDs (`href="/gallery/<id>"`) → cover per gallery (`data-src` base + `$.parseJSON` ext map, max 3 galleries/round, dims gate only when known). Cloudflare challenges Node-TLS fetches, so the desktop app fetches these pages via Electron's Chromium net stack; plain-browser dev may 403 and falls back to offline placeholders.
+- imhentai: hentai galleries (captions, hardcore doujins), no JSON API — scrape like gallery-dl: `/search/?key=<words>` → gallery IDs (`href="/gallery/<id>"`) → gallery DETAIL page (`/gallery/<id>`) → EVERY page image via the `data-src` base + `$.parseJSON` ext map (max 3 galleries/round, dims gate only when known); any page inside a gallery can be a clicker foe, not just the cover thumbnail. Cloudflare challenges Node-TLS fetches, so the desktop app fetches these pages via Electron's Chromium net stack; plain-browser dev may 403 and falls back to offline placeholders.
 - Removed on purpose: e621 (furry), safebooru (safe-only), rule34.xxx (login wall).
 - Caption hunts: a query carrying `caption`/`goon_caption` keeps text-overlay tags (`speech_bubble`, `english_text`, …) that the double gate otherwise drops — same flag in main.cjs and postFilter; everything else filters identically on both sides.
 - AND-combos of narrow tags return 0 often → query variant ladder: full combo →
@@ -222,13 +227,18 @@ text overlays kept for caption hunts, §6).
   but never widens the result set. Both runtimes enforce this (main
   `booruSources.cjs`, renderer `services/booru.ts`); the renderer used to gate
   on the narrowed variant and so served posts that matched only a sub-tag
-  (2026-11-23) — the "picture doesn't match the tags" bug.
+  (2026-11-23) — the "picture doesn't match the tags" bug. A source that fails
+  is cooled for a bounded window; sibling variants of that source are not
+  started again inside the window (the main race re-checks cooldown per
+  attempt), and the round fails over immediately to the next DISTINCT
+  (tag, source) variant. Terminal states are a full-query-gated post or the
+  honest offline card — never a fabricated post or an endless spinner.
 - Browser/dev mode: direct fetch may CORS-fail → offline SVG placeholder
   (generated gradient + tag text + "OFFLINE" badge). Never crash on fetch error.
 - Dedupe by post id across a session; cache last 40 urls.
 - Picture + feed caching (no re-parse, no re-download). **Storage policy
   (reconciled 2026-10-15):** picture bytes persist to an ENCRYPTED disk LRU
-  (`<userData>/imgcache/*.enc`, AES-256-GCM, 500MB, `electron/diskImageCache.cjs`)
+  (`<userData>/imgcache/*.enc`, AES-256-GCM, 300MB, `electron/diskImageCache.cjs`)
   served as `gmcache://`, plus a renderer session Map in browser dev mode;
   the parsed-post FEED index stays RAM-only in the main process for 10 min
   (40 queries). The earlier "nothing persists to disk" claim was stale — the
@@ -245,10 +255,10 @@ text overlays kept for caption hunts, §6).
   therefore permanently empty, the cache viewer had nothing to show, and the
   BACK arrow re-downloaded the very picture the player had just seen. Moving
   on is not rejecting: `advanceFeed` and `skipGrid` no longer evict (the
-  500MB LRU is the bound); a BROKEN square (`dropCell`) and an explicit
+  300MB LRU is the bound); a BROKEN square (`dropCell`) and an explicit
   whole-image purge (`purgePost`) still do.
 - **The cache index is PERSISTED (2026-11-25).** The url → file map lived in
-  RAM, so the 500MB of `.enc` files on disk was unreachable after a restart
+  RAM, so the 300MB of `.enc` files on disk was unreachable after a restart
   (every picture was re-downloaded) and unlistable. The map now lives next to
   the bytes in `<userData>/imgcache/index.json` (newest-first, capped at 2000
   entries); `init()` loads it and prunes entries whose `.enc` file is gone,
@@ -1125,8 +1135,13 @@ with names and thresholds deliberately distinct from the achievements.
   selects only entries never handed out (`listUnsentOperations`): broadcasting
   advances an entry to `sending` and writes, and every write announces again,
   so a wider selection would re-send on its own announcement forever.
-  Boot/peer-online waves keep the wider selection — retrying a stuck `sending`
-  entry is exactly what they are for. Delivery is still claimed only by a
+  Boot re-offer uses that same pending-only selection (`status !== 'delivered'`)
+  with NO count cap: it re-arms every never-acked operation, including a stuck
+  `sending` entry, and advances status/attempts. No delivered operation is
+  replayed at boot; the bounded delivered-op replay belongs to the peer-ONLINE
+  wave (`broadcastRecentOperations`, newest 120, ≤7 days, throttled 20 s). A
+  64-oldest-op boot cap was removed because it starved undelivered operations
+  on every reload. Delivery is still claimed only by a
   peer's `SWARM_OP_ACK`; a broadcast is "handed to the network".
   `e2e/post-two-peer.spec.ts` executes it: A publishes while B is online, B's
   OPERATION LOG (which the node never stores) receives the signed
@@ -1386,7 +1401,7 @@ what it lives in.
     gallery tiles arrive as `blob:` / `vault://` / loopback-http URLs with no
     server-side resizer, so they still reached Chromium at full resolution.
     `utils/mediaThumb.ts` generates those small copies in the renderer — ONE
-    decode, resized on the longest edge, a bounded 48-entry LRU of small blobs
+    decode, resized on the longest edge, a bounded 32-entry LRU of small blobs
     (revoke-on-evict, in-flight dedupe, 60 s failure TTL), pinned while a tile
     is mounted so eviction never blanks it. `ObjectImage thumb` and
     `CachedImg thumb` run the ladder (native first, renderer second) and both
@@ -1661,6 +1676,26 @@ bodies (2026-11-28): `c` on `dm` is a strict card share (strictly parsed in
 `card_queue` text tokens too), and `em` on `dm_react` is a custom-emote ref whose
 hash is accepted only when it matches the receiver's local registry. Both are
 ignored by older clients; they never carry a URL or executable content.
+
+**Feeding challenge (2026-11-29).** Six sealed `fc_*` body kinds
+(`fc_invite`, `fc_accept`, `fc_crop`, `fc_answer`, `fc_verdict`, `fc_advance`)
+carry a two-player picture-guessing game with NO chat row: one composer icon
+and one conversation-header chip are the only entry points, both opening the
+same overlay. The host uploads by drag/drop or paste, crops with the existing
+`CropModal`, and sets a question plus a hidden answer that is NEVER sent to the
+guest. The guest answers; host Approve reveals the full picture, Reject #1
+reveals it PIXELATED (client-side downscale) with one retry, Reject #2 loses
+the round. Two attempts per round, best of 3 (first to 2 wins). Media is
+content-addressed by sha256 and resolved through the verified ladder
+(`utils/contentAddressedMedia.ts`) before anything renders — bytes that do not
+hash to the address are refused. W/L is a global LOCAL tally per identity with
+per-peer history: no pts, g$, shards, or cross-economy bridge. Every transition
+is durably journalled locally and idempotent by
+`(matchId, round, attempt, transitionId)`; inbound frames are buffered while
+chat is unmounted, and a peer-online wave re-announces recent matches, so a
+mid-round reload or dropout resumes without a lost verdict or a double score.
+Only the host may author a verdict, and every inbound frame is checked against
+the signature-verified sender.
 
 **Delivery ladder** — only what the peer actually proved: `sending` →
 `delivered` on a real `dm_ack` → `Seen` only from a real `dm_read` watermark

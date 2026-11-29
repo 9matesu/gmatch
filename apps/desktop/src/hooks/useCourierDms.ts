@@ -18,6 +18,8 @@ import { handleInboundSignal } from '../utils/courierSignaling'
 import { ownDisplayName } from '../utils/displayName'
 import { activeTypists, pruneTypingState } from '../utils/dmTyping'
 import { resolveNodeAddress } from '../utils/serverAddress'
+import { emitFeedingInbound, setFeedingSender } from '../utils/feedingChallengeTransport'
+import type { FeedingDmBody } from '../utils/mail-dm'
 
 /**
  * Where sealed mail is relayed. The node this client is connected to is the
@@ -72,6 +74,8 @@ export interface CourierDeps {
   onDomReceipt?: (requestId: string, status: 'landed' | 'declined' | 'completed' | 'failed' | 'expired') => void
   /** The captured frame for one of our camera requests arrived, sealed. */
   onIncomingPhoto?: (requestId: string, fromOrbitId: string, dataUrl: string, senderName?: string) => void
+  /** A sealed feeding-challenge transition arrived (no chat row is made). */
+  onFeeding?: (peerId: string, body: FeedingDmBody) => void
 }
 
 /**
@@ -117,6 +121,7 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
   // exists at call time (assigned right after construction).
   useEffect(() => {
     if (!identity || mode !== 'courier') {
+      setFeedingSender(null)
       storeRef.current = null
       managerRef.current = null
       domMgrRef.current = null
@@ -165,6 +170,10 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
       identity,
       onThreadChanged: refresh,
       onTyping: (peerId, at) => setTypingAt((prev) => ({ ...prev, [peerId]: at })),
+      onFeeding: (peerId, body) => {
+        emitFeedingInbound(peerId, body)
+        depsRef.current.onFeeding?.(peerId, body)
+      },
       onIncoming: (m) => {
         // A delivered message ends the "typing" state: whatever they were
         // typing has arrived. Without this the bubble lingers for its TTL.
@@ -253,6 +262,9 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
     client.epoch = rotated
     storeRef.current = store
     managerRef.current = manager
+    // The feeding hook sends through THIS manager, so the envelope takes the
+    // identical mesh-copy + mailbox-PUT path as an ordinary DM.
+    setFeedingSender((peerId, body) => manager.sendFeedingBody(peerId, body))
     domMgrRef.current = domMgr
     roomsRef.current = roomMgr
     clientRef.current = client
@@ -274,6 +286,7 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
     return () => {
       client.stop()
       setSwarmDmHandler(null)
+      setFeedingSender(null)
       clientRef.current = null
       managerRef.current = null
       domMgrRef.current = null

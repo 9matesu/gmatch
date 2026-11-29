@@ -40,22 +40,27 @@ async function startMediaq({ mediaqBin, onLog }) {
   intentionalStop = false
   if (await isHealthy()) return true
 
-  proc = spawn(mediaqBin, ['server', 'start', '--foreground'], {
+  const child = spawn(mediaqBin, ['server', 'start', '--foreground'], {
     env: { ...process.env, MEDIAQ_SERVER__PORT: String(PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
+  proc = child
   const pump = (d) => {
     const line = String(d).trim()
     if (line && onLog) onLog(line)
   }
-  proc.stdout.on('data', pump)
-  proc.stderr.on('data', pump)
-  proc.on('error', (err) => {
+  child.stdout.on('data', pump)
+  child.stderr.on('data', pump)
+  child.on('error', (err) => {
+    // An old child exiting after a replacement was assigned must not clear
+    // the new one or claim it died.
+    if (proc !== child) return
     if (onLog) onLog(`mediaq spawn error: ${err.message}`)
     proc = null
   })
-  proc.on('exit', () => {
+  child.on('exit', () => {
+    if (proc !== child) return
     proc = null
     if (!intentionalStop && onLog) onLog('mediaq exited')
   })

@@ -337,8 +337,10 @@ export async function fetchPresenceRosterFrom(
         const beacon = JSON.parse(jsonStr) as PresenceBeacon
         if (!beacon || !beacon.orbitId || !beacon.publicKeyHex || !beacon.sig || !beacon.timestamp) continue
 
-        // Check freshness: drop beacons older than TTL
+        // Freshness is two-sided: drop old beacons AND beacons dated in the
+        // future (ARCHITECTURE §2) — a future timestamp is not proof of life.
         if (now - beacon.timestamp > PRESENCE_TTL_MS + 30_000) continue
+        if (beacon.timestamp - now > 30_000) continue
 
         // Verify cryptographic signature against declared public key
         const expectedSigPayload = beaconSignaturePayload(beacon)

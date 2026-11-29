@@ -132,7 +132,12 @@ async function restoreWallpaper() {
   if (process.platform === 'linux') return desktopWallpaper.restoreWallpaper()
   const plan = restorePlan(process.platform, swapped, previousPath)
   if (!plan.ok) return plan
-  if (plan.skipSet && !swapped) { cleanupWallpaperFiles(); return plan }
+  if (plan.skipSet && !swapped) {
+    cleanupWallpaperFiles()
+    previousPath = null
+    swapped = false
+    return plan
+  }
   try {
     // Guard the existence check. The old code ran `set ''` when the captured
     // file was gone, and SystemParametersInfo with an empty string CLEARS the
@@ -144,13 +149,12 @@ async function restoreWallpaper() {
     }
   } catch {
     return { ok: false, reason: 'restore-failed' }
-  } finally {
-    // Windows copies the file into its own wallpaper store when SPI runs, so
-    // the temp file is disposable once the swap (or its restore) is done.
-    cleanupWallpaperFiles()
-    previousPath = null
-    swapped = false
   }
+  // Keep the swap pending on failure: clearing it used to make a retry
+  // impossible and leave the prank wallpaper installed for the session.
+  cleanupWallpaperFiles()
+  previousPath = null
+  swapped = false
   return { ok: true }
 }
 

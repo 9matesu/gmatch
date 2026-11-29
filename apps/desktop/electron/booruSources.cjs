@@ -162,6 +162,11 @@ function createFetchBooru({ sources, httpGet, cache, blocked = () => false, dead
             // to finish (httpGet owns its own timeout) and their results
             // discarded.
             if (Date.now() >= deadline) return null
+            // A sibling variant of a source that FAILED earlier this round is
+            // already cooling. `live` was computed before the race, so without
+            // this check firstAnswer would still start that (tag, source)
+            // combination and repeat the failure inside the cooldown window.
+            if (isCooling(source.id)) return null
             const started = Date.now()
             try {
               const posts = source.fetch

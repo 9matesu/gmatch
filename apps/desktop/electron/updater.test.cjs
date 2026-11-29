@@ -20,7 +20,7 @@ const WRONG_SHA = crypto.createHash('sha256').update(Buffer.alloc(8, 1)).digest(
 
 function makeFeedServer() {
   let server
-  const hits = { exe: 0 }
+  const hits = { exe: 0, json: 0 }
   const port = () => server.address().port
   const json = (res, body) => {
     res.writeHead(200, { 'content-type': 'application/json' })
@@ -46,6 +46,12 @@ function makeFeedServer() {
         return json(res, { file: 'gMatch-9.9.9-portable.exe', version: '9.9.9', downloadUrl: dl('exe') })
       case '/old.json':
         return json(res, { file: 'gMatch-9.9.8-portable.exe', version: '9.9.8', sha256: NEW_SHA, sizeBytes: NEW_EXE.length, downloadUrl: dl('exe') })
+      case '/slow.json':
+        hits.json += 1
+        return setTimeout(() => json(res, {
+          file: 'gMatch-9.9.9-portable.exe', version: '9.9.9', sha256: NEW_SHA,
+          sizeBytes: NEW_EXE.length, downloadUrl: dl('exe'),
+        }), 150)
       case '/stuck.json':
         // A host that never answers.
         return setTimeout(() => {}, 60000)
@@ -266,6 +272,18 @@ async function main() {
     const stuckState = await waitFor(stuck.updater, (s) => s.phase === 'ready', 'ready despite a stuck host', 20000)
     assert.strictEqual(stuckState.version, '9.9.9')
     assert.ok(Date.now() - startedAt < 15000, 'a stuck host must not hold the check open')
+
+    // 14) A second check while one is in flight must not clobber it. Without
+    // the guard, a double-click / daily overlap starts a second feed read and
+    // can overwrite a 'ready' phase with a fresh 'checking'.
+    const jsonBefore = hits.json
+    const overlap = makeUpdater('/slow.json')
+    const firstOverlap = overlap.updater.check(true)
+    const secondOverlap = overlap.updater.check(true)
+    await Promise.all([firstOverlap, secondOverlap])
+    const overlapState = await waitFor(overlap.updater, (s) => s.phase === 'ready', 'ready after overlapping checks')
+    assert.strictEqual(overlapState.version, '9.9.9')
+    assert.strictEqual(hits.json - jsonBefore, 1, 'only one feed read for two overlapping checks')
   } finally {    server.close()
     try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* best effort */ }
   }

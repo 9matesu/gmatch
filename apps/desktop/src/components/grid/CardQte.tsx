@@ -211,6 +211,7 @@ export default function CardQte({
             data-testid="qte-edit"
             aria-label={`Edit minted card: ${rarity}`}
             title="Edit"
+            disabled={isPending}
             onClick={() => onEdit(ticket)}
             className={QTE_CONTROL}
           >

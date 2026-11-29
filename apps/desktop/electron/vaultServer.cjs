@@ -18,7 +18,7 @@ let serverOrigin = ''
 
 async function start(_vaultDir, { host = '127.0.0.1', port = 0 } = {}) {
   if (server) return { origin: serverOrigin }
-  server = http.createServer(async (req, res) => {
+  const srv = http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, `http://${host}`)
       if (!u.pathname.startsWith('/f/')) {
@@ -39,10 +39,13 @@ async function start(_vaultDir, { host = '127.0.0.1', port = 0 } = {}) {
     }
   })
   await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, host, resolve)
+    srv.once('error', reject)
+    srv.listen(port, host, resolve)
   })
-  serverOrigin = `http://${host}:${server.address().port}`
+  // Publish only after the bind succeeded: a listen error must leave no
+  // stale server/origin behind, or every later httpUrl() reads a dead port.
+  server = srv
+  serverOrigin = `http://${host}:${srv.address().port}`
   return { origin: serverOrigin }
 }
 

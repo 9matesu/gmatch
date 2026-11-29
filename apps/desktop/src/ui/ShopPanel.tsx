@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useGame } from '../game/store'
 import { MAX_TAG_LEVEL, tagCost } from '../game/tags'
-import { ALL_CAP_IDS, CAPS, capEffectLabel, capStacks } from '../game/caps'
+import { ALL_CAP_IDS, CAPS, capEffectLabel, capPrice, capStackMultiplier, capStacks } from '../game/caps'
 import {
   PRESTIGE_MIN_TIER,
   canBrainmelt,
@@ -343,16 +343,15 @@ function CapsTab() {
         <span className="text-xs font-bold uppercase tracking-wider text-retro-muted">
           Permanent Overclocks
         </span>
-        <span className="text-2xs font-mono text-retro-muted">
-          Stacks compound
-        </span>
       </div>
 
       <div className="flex flex-col gap-2">
         {ALL_CAP_IDS.map((id, idx) => {
           const def = CAPS[id]
-          const afford = points >= def.cost
           const st = capStacks(caps, id, now)
+          const cost = capPrice(id, st.count)
+          const next = capStackMultiplier(id, st.count + 1)
+          const afford = points >= cost
 
           return (
             <div
@@ -378,15 +377,16 @@ function CapsTab() {
                       </span>
                     )}
                   </div>
-                  <p className="text-2xs text-retro-muted truncate mt-0.5">
-                    {capEffectLabel(id)}
+                  <p className="text-2xs text-retro-muted truncate mt-0.5 font-mono">
+                    {capEffectLabel(id, st.count)}
                   </p>
                 </div>
               </div>
 
               <button
                 type="button"
-                className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer shrink-0 ${
+                title={`x${next} click after this pop · Costs ${formatNum(cost)} pts`}
+                className={`relative px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer shrink-0 after:absolute after:-inset-[6px] after:content-[""] ${
                   afford
                     ? 'border-retro-accent/50 bg-retro-accent/20 text-retro-fg hover:bg-retro-accent/30'
                     : 'border-edge bg-glass-w5 text-retro-muted opacity-40 cursor-not-allowed'
@@ -394,7 +394,7 @@ function CapsTab() {
                 disabled={!afford}
                 onClick={() => { playPress(800); popCap(id); }}
               >
-                {formatNum(def.cost)}
+                {formatNum(cost)}
               </button>
             </div>
           )

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createClient, type Client } from '@libsql/client'
 import { D1Turso, ensureSchema } from './db'
 import { LocalBlobStore } from './blob'
-import { maybeNormalizeTags, deleteExpiredContent, sweepOrphanedBlobs, runPeriodicMaintenance } from './cleanup'
+import { maybeNormalizeTags, deleteExpiredContent, sweepOrphanedBlobs, runPeriodicMaintenance, maybeWipePictures } from './cleanup'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -137,6 +137,27 @@ describe('sweepOrphanedBlobs', () => {
     expect(await blobStore.get('objects/legit-obj')).not.toBeNull()
     expect(await blobStore.get('objects/orphan-obj')).toBeNull()
     expect(await blobStore.get('lobby/orphan-lobby')).toBeNull()
+  })
+})
+
+describe('maybeWipePictures', () => {
+  it('does not spend the one-shot window when a delete fails', async () => {
+    const client: Client = createClient({ url: ':memory:' })
+    await ensureSchema(client)
+    const db = new D1Turso(client)
+    await db.prepare("INSERT INTO Users (id, public_key) VALUES ('wipe-owner', 'pk')").run()
+    const past = new Date(Date.now() - 3600_000).toISOString()
+    await db.prepare(
+      "INSERT INTO Objects (id, owner_id, size_bytes, mime_type, content_url, is_story, expires_at) VALUES ('wipe-fail', 'wipe-owner', 3, 'image/jpeg', '/api/objects/wipe-fail', 1, ?)"
+    ).bind(past).run()
+    // One of the sweep statements is impossible on this DB, so the wipe fails.
+    await client.execute('DROP TABLE LobbyImages')
+
+    await expect(maybeWipePictures(db, undefined, Date.now())).rejects.toThrow()
+    const story = await db.prepare("SELECT id FROM Objects WHERE id = 'wipe-fail'").first()
+    expect(story).toBeTruthy()
+    const marker = await db.prepare("SELECT value FROM SystemMeta WHERE key = 'last_picture_wipe_at'").first()
+    expect(marker).toBeNull()
   })
 })
 

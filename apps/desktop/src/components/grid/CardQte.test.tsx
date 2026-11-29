@@ -187,7 +187,7 @@ describe('CardQte', () => {
     render(<CardQte tickets={[ticket('a')]} {...handlers()} pendingIds={['a']} />)
     expect(screen.getByTestId('qte-accept')).toBeDisabled()
     expect(screen.getByTestId('qte-decline')).toBeDisabled()
-    expect(screen.getByTestId('qte-edit')).not.toBeDisabled()
+    expect(screen.getByTestId('qte-edit')).toBeDisabled()
   })
 
   it('mounts nothing when the queue is empty', () => {

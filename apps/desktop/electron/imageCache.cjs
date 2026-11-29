@@ -51,7 +51,7 @@ let UA = 'Mozilla/5.0'
  * RAM mirror of the PERSISTED index (`<userData>/imgcache/index.json`). The
  * bytes live in the encrypted .enc files; this map says which url is which
  * file. It used to live in RAM only, which made the cache write-only across
- * restarts: every picture was re-downloaded and the 500MB on disk could not
+ * restarts: every picture was re-downloaded and the 300MB on disk could not
  * be reached (nor listed by the cache viewer).
  */
 let meta = {}

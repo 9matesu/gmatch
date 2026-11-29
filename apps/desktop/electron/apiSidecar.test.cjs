@@ -33,7 +33,7 @@ const originalResourcesPath = process.resourcesPath
 const originalPort = process.env.GMATCH_API_PORT
 const originalAdoptWait = process.env.GMATCH_ADOPT_WAIT_MS
 
-function installStubs({ isPackaged, health, instanceId, onSpawn }) {
+function installStubs({ isPackaged, health, instanceId, onSpawn, childFactory }) {
   const calls = []
   const child = {
     pid: 4242,
@@ -50,7 +50,7 @@ function installStubs({ isPackaged, health, instanceId, onSpawn }) {
         spawn(command, args, options) {
           calls.push({ command, args, options })
           if (onSpawn) onSpawn()
-          return child
+          return childFactory ? childFactory() : child
         },
         execSync() {},
       }
@@ -187,6 +187,45 @@ async function main() {
   // An upgrade must still recognize a sidecar an older build left running on
   // :8790 (else it refuses adoption and spawns a second Bun into EADDRINUSE).
   assert.strictEqual(sidecar.instanceIdFor(STORAGE_KEY), INSTANCE_ID, 'the legacy install id is unchanged')
+
+  // ---- an OLD child exiting after a replacement was assigned is ignored ----
+  // The old exit handler nulled the module-level `proc` and released the lease
+  // unconditionally, so a late exit from a replaced child made the supervisor
+  // think the new node was gone (and triggered a spurious restart).
+  const children = []
+  let staleHealthy = false
+  calls = installStubs({
+    isPackaged: false,
+    health: () => staleHealthy,
+    onSpawn: () => { staleHealthy = true },
+    childFactory: () => {
+      const handlers = {}
+      const child = {
+        pid: 5000 + children.length,
+        stdout: { on() {} },
+        stderr: { on() {} },
+        on(evt, fn) { handlers[evt] = fn },
+        emit(evt, ...args) { if (handlers[evt]) handlers[evt](...args) },
+        kill() {},
+      }
+      children.push(child)
+      return child
+    },
+  })
+  sidecar = freshModule()
+  const crashed = []
+  sidecar.sidecarEvents.on('crashed', (code) => crashed.push(code))
+  assert.strictEqual(await sidecar.startApi(), true, 'first child started')
+  const oldChild = children[0]
+  sidecar.stopApi()
+  staleHealthy = false
+  assert.strictEqual(await sidecar.startApi(), true, 'replacement child started')
+  assert.strictEqual(children.length, 2, 'a second child was actually spawned')
+  oldChild.emit('exit', 1)
+  assert.strictEqual(sidecar.isRunning(), true, 'the stale exit must not clear the replacement')
+  assert.strictEqual(fs.existsSync(path.join(dir, 'api-lease.json')), true, 'the stale exit must not release the lease')
+  assert.deepStrictEqual(crashed, [], 'the stale exit must not look like a crash')
+  sidecar.stopApi()
 
   Module._load = originalLoad
   globalThis.fetch = originalFetch

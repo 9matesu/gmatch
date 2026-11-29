@@ -197,7 +197,7 @@ async function startApi() {
     console.log('[api] using this install\'s scrypt admin hash (plaintext never persisted)')
   }
   const entry = fs.existsSync(path.join(apiDir, 'serve.js')) ? 'serve.js' : 'src/serve.ts'
-  proc = spawn(bunPath, ['run', entry], {
+  const child = spawn(bunPath, ['run', entry], {
     cwd: apiDir,
     env: {
       ...process.env,
@@ -231,6 +231,7 @@ async function startApi() {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  proc = child
   const childLog = (kind) => (d) => {
     const line = String(d).trim()
     if (!line) return
@@ -247,21 +248,24 @@ async function startApi() {
   }
   // Swallow stream errors on the log pipes: EPIPE/ECONNRESET here is normal
   // when the parent closes the read end, not a crash.
-  proc.stdout.on('error', () => {})
-  proc.stderr.on('error', () => {})
-  proc.stdout.on('data', childLog('out'))
-  proc.stderr.on('data', childLog('err'))
+  child.stdout.on('error', () => {})
+  child.stderr.on('error', () => {})
+  child.stdout.on('data', childLog('out'))
+  child.stderr.on('data', childLog('err'))
   const releaseLease = () => {
     if (!lease) return
     try { lease.release(instanceId) } catch { /* best effort */ }
     lease = null
   }
-  proc.on('error', (err) => {
+  child.on('error', (err) => {
+    // A child replaced by a newer spawn must not clear its state or lease.
+    if (proc !== child) return
     console.error('[api] sidecar spawn failed:', err.message)
     proc = null
     releaseLease()
   })
-  proc.on('exit', (code) => {
+  child.on('exit', (code) => {
+    if (proc !== child) return
     proc = null
     // A crashed child frees the launch slot; the supervisor must be able to
     // restart it without waiting on a lease that no process owns.

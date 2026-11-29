@@ -31,6 +31,7 @@ import {
   Trash,
   Lock,
   LogOut,
+  Utensils,
 } from 'lucide-react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { User } from '@orbit/shared';
@@ -70,6 +71,8 @@ import {
   parseDuelToken, randomSeed, verify, winner,
 } from '../../utils/duelSeed';
 import type { DmEmoteRef } from '../../utils/mail-dm';
+import { useFeedingChallenge } from '../../hooks/useFeedingChallenge';
+import { FeedingChallengeOverlay } from './feeding';
 
 /**
  * A wager lives only in this session's DM surface — no node, no reward ledger.
@@ -296,6 +299,10 @@ export function GMatchDMs({
   cards?: CanonicalCard[];
 }) {
   const [inputText, setInputText] = useState('');
+  // ONE hook instance for the whole chat surface: the overlay and the header
+  // chip are two views of the same match state, never two feeds of transitions.
+  const feeding = useFeedingChallenge(identity);
+  const [feedingOpen, setFeedingOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   // A retry is a real, transient send attempt. Re-render only while one is in
   // flight; the durable status stays 'failed' until a dm_ack proves delivery.
@@ -366,6 +373,7 @@ export function GMatchDMs({
   useEffect(() => {
     setWager(null);
     setWagerOpen(false);
+    setFeedingOpen(false);
   }, [activePmPeer?.orbitId]);
 
   const loadCards = useCallback(async (): Promise<CanonicalCard[]> => {
@@ -979,6 +987,18 @@ export function GMatchDMs({
 
   const canShowMembers = openTarget === 'group' && !!activeGroupId && !!onLoadGroupMembers;
 
+  // The challenge has NO chat row: its only discoverability is this one chip,
+  // projected from the same match state the overlay renders.
+  const feedingMatch = openTarget === 'peer' && activePmPeer
+    ? feeding.matches.find((m) => m.peerId === activePmPeer.orbitId && m.phase !== 'finished') ?? null
+    : null;
+  const feedingPrompt = !feedingMatch ? null
+    : feedingMatch.phase === 'revealed' || feedingMatch.phase === 'round_over' ? 'Result'
+    : feedingMatch.role === 'guest' && feedingMatch.phase === 'invited' ? 'Invite'
+    : feedingMatch.role === 'guest' && feedingMatch.phase === 'awaiting_answer' ? 'Answer'
+    : feedingMatch.role === 'host' && feedingMatch.phase === 'awaiting_review' ? 'Review'
+    : 'Feed';
+
   return (
     <div className="flex-1 min-h-0 h-full w-full overflow-hidden flex flex-row font-sans text-retro-fg animate-orbit-fade-in bg-transparent">
       {/* 1. Left Column: Channels, Rooms & DMs.
@@ -1333,6 +1353,20 @@ export function GMatchDMs({
               </div>
 
               <div className="flex items-center gap-2 text-retro-muted shrink-0">
+                {feedingPrompt && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="feeding-challenge-chip"
+                    title={`Feeding challenge — ${feedingPrompt}`}
+                    aria-label={`Feeding challenge — ${feedingPrompt}`}
+                    onClick={() => { playPress(840); setFeedingOpen(true); }}
+                    className={classes('min-h-11 min-w-11 px-2 text-2xs', COLOR.accent)}
+                  >
+                    <Utensils className={ICON.sm} aria-hidden="true" />
+                    {feedingPrompt}
+                  </Button>
+                )}
                 {openTarget === 'peer' && (
                   <Button
                     variant={searchOpen ? 'secondary' : 'ghost'}
@@ -1961,6 +1995,19 @@ export function GMatchDMs({
                   Wager
                 </Button>
               )}
+              {openTarget === 'peer' && activePmPeer && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="feeding-challenge-open"
+                  title="Feeding challenge over sealed DM"
+                  aria-label="Feeding challenge"
+                  onClick={() => { playPress(840); setFeedingOpen(true); }}
+                  className="min-h-11 min-w-11 p-2"
+                >
+                  <Utensils className={ICON.md} aria-hidden="true" />
+                </Button>
+              )}
               <div className={classes(FIELD.shell, 'flex-1 flex items-center gap-2 text-xs focus-within:border-retro-accent')}>
                 <Textarea
                   ref={textareaRef}
@@ -2081,6 +2128,13 @@ export function GMatchDMs({
         />
       )}
       {emotePicker.picker}
+      <FeedingChallengeOverlay
+        open={feedingOpen}
+        onClose={() => setFeedingOpen(false)}
+        api={feeding}
+        identity={identity}
+        peerId={openTarget === 'peer' ? activePmPeer?.orbitId ?? null : null}
+      />
     </div>
   );
 }

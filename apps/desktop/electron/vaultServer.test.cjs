@@ -1,5 +1,6 @@
 // node vaultServer.test.cjs — exits 1 on failure (plain-node style).
 const assert = require('assert')
+const net = require('net')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -13,6 +14,16 @@ vault._test.setFetcher(async () => ({ buf: Buffer.from('HTTPBODY', 'utf8'), mime
 async function main() {
   const local = await vault.pin('https://x/http.png')
   assert.ok(local, 'pin succeeded')
+
+  // A failed bind must leave no published server/origin behind — otherwise
+  // httpUrl() keeps handing out a port nobody is listening on forever.
+  const blocker = net.createServer()
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve))
+  const busyPort = blocker.address().port
+  await assert.rejects(() => vaultServer.start(tmp, { port: busyPort }))
+  assert.strictEqual(vaultServer.origin(), '', 'no origin after a failed listen')
+  assert.strictEqual(vaultServer.httpUrl('vault://f/abc'), null, 'no http URL after a failed listen')
+  await new Promise((resolve) => blocker.close(resolve))
 
   const { origin } = await vaultServer.start(tmp, { port: 0 })
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, `localhost origin, got ${origin}`)

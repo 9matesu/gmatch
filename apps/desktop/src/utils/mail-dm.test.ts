@@ -189,14 +189,17 @@ describe('mail DM layer (courier-only, local source of truth)', () => {
     expect(store.peerKeys(alice.orbitId)?.encryptionPubHex).toBe(alice.encryptionPubHex)
   })
 
-  it('duplicate inbound ids are ignored (no double bubbles)', () => {
+  it('a duplicate inbound id is stored once but re-acks a possibly lost receipt', () => {
     const { mgr, store, mail } = managerFor(bob)
     const env = { v: 2 as const, kind: 'mail' as const, to: 'x', id: 'e1', sealed: 's', fromEph: alice.encryptionPubHex }
     const opened = { kind: 'mail', id: 'e1', to: 'x', body: JSON.stringify({ t: 'dm', id: 'dup-1', text: 'hi', ts: 1 }), senderPubHex: alice.publicKeyHex, senderOrbitId: alice.orbitId }
     mgr.handleOpened(opened as any, env as any)
     mgr.handleOpened(opened as any, env as any)
     expect(store.thread(alice.orbitId)).toHaveLength(1)
-    expect(mail.sent).toHaveLength(1) // ack once
+    // The first ack may have been dropped on the way back: staying silent on
+    // the duplicate left the sender's row 'sent' forever instead of delivered.
+    expect(mail.sent).toHaveLength(2)
+    for (const sent of mail.sent) expect(decodeBody(sent.body)).toEqual({ t: 'dm_ack', id: 'dup-1' })
   })
 
   it('handleOpened(dm_ack) marks the own message delivered', () => {
@@ -276,6 +279,8 @@ describe('DM event codec', () => {
     expect(decodeBody(JSON.stringify({ t: 'dm_edit', id: 'm', ts: 1 }))).toBeNull()
     expect(decodeBody(JSON.stringify({ t: 'dm_react', id: 'm', emoji: '🔥', op: 'toggle', ts: 1 }))).toBeNull()
     expect(decodeBody(JSON.stringify({ t: 'dm_react', id: 'm', emoji: 'x'.repeat(40), op: 'add', ts: 1 }))).toBeNull()
+    expect(decodeBody(JSON.stringify({ t: 'dm_react', id: 'm', emoji: '🔥', op: 'add', ts: 0 }))).toBeNull()
+    expect(decodeBody(JSON.stringify({ t: 'dm_react', id: 'm', emoji: '🔥', op: 'add', ts: -1 }))).toBeNull()
     expect(decodeBody(JSON.stringify({ t: 'dm_typing' }))).toBeNull()
     expect(decodeBody(JSON.stringify({ t: 'dm_future_kind', id: 'm' }))).toBeNull()
   })
@@ -361,12 +366,28 @@ describe('DM reply, edit, delete, reactions, receipts, typing', () => {
     expect(store.thread(alice.orbitId).find((x) => x.id === 'r1')?.reactions).toBeUndefined()
   })
 
+  it('a replayed reaction cannot undo a newer remove', () => {
+    const { mgr, store } = managerFor(bob)
+    deliverAlice(mgr, encodeDmBody({ id: 'r2', peerId: bob.orbitId, own: true, text: 'x', ts: 10, status: 'sent' }))
+    deliverAlice(mgr, encodeReactBody('r2', '🔥', 'add', 11))
+    deliverAlice(mgr, encodeReactBody('r2', '🔥', 'remove', 12))
+    // Mesh + mailbox both carry the add; the late replay must stay ignored.
+    deliverAlice(mgr, encodeReactBody('r2', '🔥', 'add', 11))
+    const row = store.thread(alice.orbitId).find((x) => x.id === 'r2')
+    expect(row?.reactions).toBeUndefined()
+    expect(row?.reactionTs).toEqual({ [`🔥|${alice.orbitId}`]: 12 })
+    expect(new DmStore(bob).thread(alice.orbitId)[0].reactionTs).toEqual({ [`🔥|${alice.orbitId}`]: 12 })
+  })
+
   it('local reaction is optimistic and reverts when the peer is unreachable', async () => {
     const { mgr, store } = managerFor(alice)
     // No peer keys cached -> sendBody rejects.
     store.appendLocal({ id: 'out-r', peerId: bob.orbitId, own: true, text: 'x', ts: 1, status: 'sent' })
     expect(await mgr.react(bob.orbitId, 'out-r', '👍', true)).toBe(false)
     expect(store.thread(bob.orbitId)[0].reactions).toBeUndefined()
+    // Both the local and the remote path stamp the same emoji|actor key, so a
+    // stale inbound op can never overwrite a newer decision.
+    expect(store.thread(bob.orbitId)[0].reactionTs?.[`👍|${alice.orbitId}`]).toBeGreaterThan(0)
   })
 
   it('a read watermark marks our messages seen, idempotently', () => {

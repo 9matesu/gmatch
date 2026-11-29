@@ -132,6 +132,27 @@ export function mergeRoster(
 }
 
 /**
+ * The deterministic BOOT projection of the persisted peer hints. A hint is a
+ * memory aid, never presence: rows are deduped by id (first wins), ghosts past
+ * the 24h window drop, and every survivor is OFFLINE until a fresh roster read
+ * or signed beacon confirms it. Pure so the reload contract is unit-testable.
+ */
+export function planBootHydration(saved: unknown, now = Date.now()): User[] {
+  if (!Array.isArray(saved)) return []
+  const cutoff = now - PEER_GHOST_MS
+  const seen = new Set<string>()
+  const picked: User[] = []
+  for (const p of saved as User[]) {
+    if (!p || typeof p !== 'object' || !p.id || seen.has(p.id)) continue
+    const t = p.last_seen ? new Date(p.last_seen).getTime() : 0
+    if (t > 0 && t < cutoff) continue
+    seen.add(p.id)
+    picked.push({ ...p, online: false })
+  }
+  return picked
+}
+
+/**
  * The same 24h window the storage hydration uses: entries unseen for longer
  * are ghosts and are dropped (plan B1). Pure so it is unit-testable.
  */
@@ -165,6 +186,10 @@ export interface PeerUpsertResult {
 export class PeerRoster {
   private readonly map = new Map<string, User>()
   private readonly listeners = new Set<(peers: User[]) => void>()
+  /** Ids loaded from durable hints at boot: the boot wave consumes these to
+   *  register the peer silently instead of firing a wake event. A sighting is
+   *  still a real offline→online transition in the roster. */
+  private readonly hintIds = new Set<string>()
   private snapshot: User[] = []
 
   constructor(private readonly persistKey: string | null = knownPeersStorageKey()) {}
@@ -244,6 +269,12 @@ export class PeerRoster {
     return { changed: true, becameOnline: online && !wasOnline }
   }
 
+  /** True once for a boot-loaded hint, then forgets it. One-shot by design. */
+  consumeHint(id: string): boolean {
+    if (!this.hintIds.delete(id)) return false
+    return true
+  }
+
   /**
    * Merge the node's online roster. Returns the peers that just came
    * ONLINE (the caller wakes failed media tiles for those).
@@ -292,15 +323,11 @@ export class PeerRoster {
    * not replace a live online peer with its stale persisted copy.
    */
   hydrate(saved: unknown, now = Date.now()): number {
-    if (!Array.isArray(saved)) return 0
-    const cutoff = now - PEER_GHOST_MS
     let loaded = 0
-    for (const p of saved as User[]) {
-      if (!p || typeof p !== 'object' || !p.id) continue
-      if (this.map.has(p.id)) continue
-      const t = p.last_seen ? new Date(p.last_seen).getTime() : 0
-      if (t > 0 && t < cutoff) continue
-      this.map.set(p.id, { ...p, online: false })
+    for (const row of planBootHydration(saved, now)) {
+      if (this.map.has(row.id)) continue
+      this.map.set(row.id, row)
+      this.hintIds.add(row.id)
       loaded++
     }
     if (loaded > 0) {
@@ -313,7 +340,11 @@ export class PeerRoster {
   /** Drop the ghosts (peers unseen for over 24h). */
   prune(now = Date.now()): number {
     const dropped = pruneStalePeers(this.map, now)
-    if (dropped > 0) this.emit()
+    if (dropped > 0) {
+      // A pruned hint must not survive to silence a later real sighting.
+      for (const id of [...this.hintIds]) if (!this.map.has(id)) this.hintIds.delete(id)
+      this.emit()
+    }
     return dropped
   }
 

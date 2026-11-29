@@ -11,6 +11,7 @@ import { PEER_ONLINE_EVENT } from './p2pSwarm'
 import { isContentAddress } from './contentAddressedMedia'
 import { normalizeCardShare, type CardShare } from './cardChat'
 import { emoteCode, isValidEmoteHash, loadEmotes, normaliseEmoteKey } from './customEmotes'
+import { FEEDING_LIMITS, type FeedingVerdict } from '../game/feedingChallenge'
 
 /**
  * Courier-backed DM layer (plan P3.2). Source of truth is LOCAL
@@ -70,6 +71,9 @@ export interface DmMessage {
   deletedTs?: number
   /** emoji -> actor orbit ids. A set per emoji, so retries cannot double-count. */
   reactions?: Record<string, string[]>
+  /** `emoji|actor` -> stamp of that actor's last reaction op. A late replay of
+   *  an older add must not undo a newer remove. */
+  reactionTs?: Record<string, number>
   /** Custom emote code -> content hash, so a reaction can resolve real bytes. */
   reactionEmotes?: Record<string, string>
   /** Display-only card share sealed in the DM body (never an ownership claim). */
@@ -201,6 +205,7 @@ export class DmStore {
   constructor(private readonly identity: OrbitIdentity) {
     this.threadsKey = scopedKey(THREADS_KEY, identity.orbitId)
     this.keysKey = scopedKey(KEYS_KEY, identity.orbitId)
+    this.normalisePendingSends()
   }
 
   /** Peer pubkey registry (contacts + every opened envelope feeds it). */
@@ -220,6 +225,27 @@ export class DmStore {
 
   thread(peerId: string): DmMessage[] {
     return this.threads()[peerId] || []
+  }
+
+  /**
+   * A row is persisted `sending` BEFORE the awaited seal. A crash in that
+   * window left it `sending` forever — only `failed` rows are retried. Once at
+   * construction (the boot boundary) is enough: a send in flight on THIS
+   * instance must not be reclassified while it is still awaiting the courier.
+   */
+  private normalisePendingSends(): void {
+    const all = this.threads()
+    let changed = false
+    for (const thread of Object.values(all)) {
+      if (!Array.isArray(thread)) continue
+      for (const m of thread) {
+        if (m && m.own && m.status === 'sending') {
+          m.status = 'failed'
+          changed = true
+        }
+      }
+    }
+    if (changed) writeJson(this.threadsKey, all)
   }
 
   private save(thread: DmMessage[], peerId: string): void {
@@ -337,6 +363,49 @@ function normaliseEmoji(emoji: unknown): string | null {
   return trimmed
 }
 
+/** Bounded replay ledger for reactions (one stamp per emoji + actor pair). */
+const MAX_REACTION_TS = 64
+
+/**
+ * Apply one actor's stamped reaction op. `ts <= stored` is a replay or an
+ * out-of-order arrival: a late "add" must never undo a newer "remove".
+ * Shared by the local reactor and the inbound decoder so both write the same
+ * key and enforce the same rule.
+ */
+function applyReactionOp(
+  m: DmMessage,
+  emoji: string,
+  actor: string,
+  op: 'add' | 'remove',
+  ts: number,
+  em?: DmEmoteRef,
+): void {
+  const clean = normaliseEmoji(emoji)
+  if (!clean || !Number.isFinite(ts) || ts <= 0) return
+  const key = `${clean}|${actor}`
+  const stamps = { ...(m.reactionTs ?? {}) }
+  if (ts <= (stamps[key] ?? 0)) return
+  const set = new Set(m.reactions?.[clean] ?? [])
+  if (op === 'add') set.add(actor)
+  else set.delete(actor)
+  const next = { ...(m.reactions ?? {}) }
+  if (set.size) next[clean] = [...set]
+  else delete next[clean]
+  if (Object.keys(next).length) m.reactions = next
+  else delete m.reactions
+  stamps[key] = ts
+  const ordered = Object.keys(stamps).sort((a, b) => stamps[a] - stamps[b])
+  for (const old of ordered.slice(0, Math.max(0, ordered.length - MAX_REACTION_TS))) delete stamps[old]
+  if (Object.keys(stamps).length) m.reactionTs = stamps
+  else delete m.reactionTs
+  const ref = normaliseEmoteRef(em)
+  const hashes = { ...(m.reactionEmotes ?? {}) }
+  if (ref && set.size) hashes[clean] = ref.h
+  else delete hashes[clean]
+  if (Object.keys(hashes).length) m.reactionEmotes = hashes
+  else delete m.reactionEmotes
+}
+
 /** Sealed body kinds. `dm`/`dm_ack` predate the rest; every field stays
  * optional so an older client can keep decoding what it understands. */
 export type DmBody =
@@ -347,9 +416,48 @@ export type DmBody =
   | { t: 'dm_del'; id: string; ts: number; e?: string }
   | { t: 'dm_react'; id: string; emoji: string; op: 'add' | 'remove'; ts: number; e?: string; em?: DmEmoteRef }
   | { t: 'dm_typing'; at: number; e?: string }
+  | FeedingDmBody
+
+/**
+ * Feeding-challenge transitions ride the SAME sealed lane as DMs. The existing
+ * `t` field is the DM kind discriminator, so this family discriminates on `k`
+ * and keeps `t` for the transition id (the contract's field names). An older
+ * client decodes `t` as an unknown kind, gets `null`, and routes the envelope
+ * on untouched — never a chat row.
+ */
+export type FeedingBodyKind = 'fc_invite' | 'fc_accept' | 'fc_crop' | 'fc_answer' | 'fc_verdict' | 'fc_advance'
+
+interface FeedingWireBase {
+  k: FeedingBodyKind
+  /** Message id (not a match id). */
+  id: string
+  /** Match id. */
+  m: string
+  /** Idempotency transition id. */
+  t: string
+  /** Round the transition belongs to. */
+  r: number
+  /** Sender's rotating session handle. */
+  e?: string
+}
+
+export type FeedingDmBody =
+  | (FeedingWireBase & { k: 'fc_invite'; q: string })
+  | (FeedingWireBase & { k: 'fc_accept' })
+  | (FeedingWireBase & { k: 'fc_crop'; c: string; f: string })
+  | (FeedingWireBase & { k: 'fc_answer'; a: string })
+  | (FeedingWireBase & { k: 'fc_verdict'; v: FeedingVerdict })
+  | (FeedingWireBase & { k: 'fc_advance' })
 
 function epochField(epoch?: string): { e?: string } {
   return isEpoch(epoch) ? { e: epoch } : {}
+}
+
+/** One codec for all six transitions. The host's hidden answer is NOT a wire
+ * field: `a` is the guest's typed answer on `fc_answer` only. */
+export function encodeFeedingBody(body: FeedingDmBody): string {
+  const { e, ...wire } = body
+  return JSON.stringify({ ...wire, ...epochField(e) })
 }
 
 /** Body format for DM envelopes + receipts (all sealed end-to-end).
@@ -407,6 +515,50 @@ function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+const FEEDING_ID_RE = /^[A-Za-z0-9_.:-]+$/
+
+/** Strict boundary for the sealed feeding wire. Every field is bounded and
+ * typed; a bad body returns null so it is routed on (and dropped), never
+ * half-applied to a match. */
+function decodeFeedingBody(raw: Record<string, unknown>, epoch: { e?: string }): FeedingDmBody | null {
+  const k = raw.k
+  if (
+    k !== 'fc_invite' && k !== 'fc_accept' && k !== 'fc_crop' &&
+    k !== 'fc_answer' && k !== 'fc_verdict' && k !== 'fc_advance'
+  ) return null
+
+  const part = (v: unknown, max: number): string | null =>
+    typeof v === 'string' && v.length > 0 && v.length <= max && FEEDING_ID_RE.test(v) ? v : null
+  const text = (v: unknown, max: number): string | null =>
+    typeof v === 'string' && v.trim().length > 0 && v.length <= max ? v : null
+
+  const id = part(raw.id, FEEDING_LIMITS.id)
+  const m = part(raw.m, FEEDING_LIMITS.id)
+  const t = part(raw.t, FEEDING_LIMITS.transitionId)
+  const r = finite(raw.r)
+  if (!id || !m || !t || r === null || !Number.isInteger(r) || r < 1 || r > FEEDING_LIMITS.rounds) return null
+  const base: FeedingWireBase = { k, id, m, t, r, ...epoch }
+
+  if (k === 'fc_invite') {
+    const q = text(raw.q, FEEDING_LIMITS.question)
+    return q ? { ...base, k, q } : null
+  }
+  if (k === 'fc_crop') {
+    if (typeof raw.c !== 'string' || typeof raw.f !== 'string') return null
+    if (!isContentAddress(raw.c) || !isContentAddress(raw.f)) return null
+    return { ...base, k, c: raw.c.toLowerCase(), f: raw.f.toLowerCase() }
+  }
+  if (k === 'fc_answer') {
+    const a = text(raw.a, FEEDING_LIMITS.answer)
+    return a ? { ...base, k, a } : null
+  }
+  if (k === 'fc_verdict') {
+    return raw.v === 'right' || raw.v === 'wrong' ? { ...base, k, v: raw.v } : null
+  }
+  if (k === 'fc_accept') return { ...base, k }
+  return { ...base, k }
+}
+
 /**
  * Parse one sealed body. Unknown or malformed payloads return null so the
  * caller can route the envelope elsewhere (rooms, domination, signal) — a
@@ -424,6 +576,9 @@ export function decodeBody(json: string): DmBody | null {
   const t = parsed.t
   const e = typeof parsed.e === 'string' && isEpoch(parsed.e) ? parsed.e : undefined
   const base = e ? { e } : {}
+
+  // Feeding transitions discriminate on `k` (their `t` is the transition id).
+  if ('k' in parsed) return decodeFeedingBody(parsed, base)
 
   if (t === 'dm_typing') {
     const at = finite(parsed.at)
@@ -471,7 +626,7 @@ export function decodeBody(json: string): DmBody | null {
     const ts = finite(parsed.ts)
     const emoji = normaliseEmoji(parsed.emoji)
     const op = parsed.op === 'add' || parsed.op === 'remove' ? parsed.op : null
-    if (ts === null || !emoji || !op) return null
+    if (ts === null || ts <= 0 || !emoji || !op) return null
     const em = normaliseEmoteRef(parsed.em)
     return { t, id, emoji, op, ts, ...base, ...(em ? { em } : {}) }
   }
@@ -488,6 +643,8 @@ export interface DmManagerDeps {
   onIncoming?: (msg: DmMessage) => void
   /** A peer is typing (transient; never stored). */
   onTyping?: (peerId: string, at: number) => void
+  /** Sealed feeding-challenge transition. Consumed here, never a chat row. */
+  onFeeding?: (peerId: string, body: FeedingDmBody) => void
 }
 
 /** The subset of MailClient the manager needs (keeps tests free of sockets). */
@@ -558,10 +715,24 @@ export class DmManager {
     if (typeof document !== 'undefined' && !document.hidden) this.onRetrySignal()
   }
 
+  /**
+   * Failed rows whose send budget is not spent. An exhausted row stays `failed`
+   * (the honest state) but owes no further timer — the old chain re-armed
+   * itself every 5 minutes doing nothing.
+   */
+  private hasOwedRetry(): boolean {
+    return this.deps.store.threadsWithFailures().some((peer) =>
+      this.deps.store.thread(peer).some((m) =>
+        m.own && m.status === 'failed' && !m.deletedTs &&
+        (this.retryAttempts.get(`${peer}:${m.id}`) ?? 0) < RETRY_MAX_ATTEMPTS,
+      ),
+    )
+  }
+
   /** One timer, chained only while a failed row still owes a send. */
   private scheduleRetry(): void {
     if (this.disposed || typeof window === 'undefined' || this.retryTimer !== null) return
-    if (this.deps.store.threadsWithFailures().length === 0) return
+    if (!this.hasOwedRetry()) return
     const delay = this.retryDelay
     this.retryDelay = Math.min(delay * 2, RETRY_MAX_MS)
     this.retryTimer = setTimeout(() => {
@@ -606,6 +777,14 @@ export class DmManager {
         ...(exp ? { exp } : {}),
       },
     )
+  }
+
+  /** Send an already-encoded sealed challenge body over the SAME transport a
+   *  DM uses: `sendBody` resolves the peer's keys/box and calls the mail facade,
+   *  which copies the envelope to the mesh (SWARM_DM) and PUTs it to the
+   *  courier. No separate transport, no node route. */
+  sendFeedingBody(peerId: string, body: string, exp?: number): Promise<Envelope> {
+    return this.sendBody(peerId, body, exp)
   }
 
   /** Outgoing DM: optimistic append -> seal+PUT to courier via MailClient.
@@ -765,31 +944,20 @@ export class DmManager {
     const msg = this.deps.store.thread(peerId).find((m) => m.id === id)
     if (!msg || msg.deletedTs) return false
     const me = this.deps.identity.orbitId
-    const apply = (add: boolean) => {
-      this.deps.store.update(peerId, id, (m) => {
-        const set = new Set(m.reactions?.[clean] ?? [])
-        if (add) set.add(me)
-        else set.delete(me)
-        const next = { ...(m.reactions ?? {}) }
-        if (set.size) next[clean] = [...set]
-        else delete next[clean]
-        if (Object.keys(next).length) m.reactions = next
-        else delete m.reactions
-        const ref = normaliseEmoteRef(em)
-        const hashes = { ...(m.reactionEmotes ?? {}) }
-        if (ref && set.size) hashes[clean] = ref.h
-        else delete hashes[clean]
-        if (Object.keys(hashes).length) m.reactionEmotes = hashes
-        else delete m.reactionEmotes
-      })
+    // Strictly newer than any stamp this actor already used, so a same-ms
+    // second click still registers and a stale inbound op cannot undo it.
+    const ts = Math.max(Date.now(), (msg.reactionTs?.[`${clean}|${me}`] ?? 0) + 1)
+    const apply = (add: boolean, stamp: number) => {
+      this.deps.store.update(peerId, id, (m) => applyReactionOp(m, clean, me, add ? 'add' : 'remove', stamp, em))
       this.deps.onThreadChanged(peerId)
     }
-    apply(on)
+    apply(on, ts)
     try {
-      await this.sendBody(peerId, encodeReactBody(id, clean, on ? 'add' : 'remove', Date.now(), this.epochId(), em))
+      await this.sendBody(peerId, encodeReactBody(id, clean, on ? 'add' : 'remove', ts, this.epochId(), em))
       return true
     } catch {
-      apply(!on)
+      // The revert must outrank the optimistic op it withdraws.
+      apply(!on, ts + 1)
       return false
     }
   }
@@ -849,31 +1017,20 @@ export class DmManager {
     id: string,
     emoji: string,
     op: 'add' | 'remove',
+    ts: number,
     em?: DmEmoteRef,
   ): void {
     const clean = normaliseEmoji(emoji)
-    if (!clean) return
+    if (!clean || !Number.isFinite(ts) || ts <= 0) return
     const msg = this.deps.store.thread(peerId).find((m) => m.id === id)
     if (!msg || msg.deletedTs) return
-    this.deps.store.update(peerId, id, (m) => {
-      const set = new Set(m.reactions?.[clean] ?? [])
-      if (op === 'add') set.add(peerId)
-      else set.delete(peerId)
-      const next = { ...(m.reactions ?? {}) }
-      if (set.size) next[clean] = [...set]
-      else delete next[clean]
-      if (Object.keys(next).length) m.reactions = next
-      else delete m.reactions
-      const ref = normaliseEmoteRef(em)
-      const hashes = { ...(m.reactionEmotes ?? {}) }
-      // The code names OUR emote: a peer cannot re-point it at different bytes
-      // (or at a key this device never registered).
-      const local = ref ? loadEmotes(this.deps.identity.orbitId)[emoteCode(ref.k)] : undefined
-      if (ref && set.size && local?.hash === ref.h) hashes[clean] = ref.h
-      else delete hashes[clean]
-      if (Object.keys(hashes).length) m.reactionEmotes = hashes
-      else delete m.reactionEmotes
-    })
+    if (ts <= (msg.reactionTs?.[`${clean}|${peerId}`] ?? 0)) return
+    // The code names OUR emote: a peer cannot re-point it at different bytes
+    // (or at a key this device never registered).
+    const ref = normaliseEmoteRef(em)
+    const local = ref ? loadEmotes(this.deps.identity.orbitId)[emoteCode(ref.k)] : undefined
+    const verified = ref && local?.hash === ref.h ? ref : undefined
+    this.deps.store.update(peerId, id, (m) => applyReactionOp(m, clean, peerId, op, ts, verified))
     this.deps.onThreadChanged(peerId)
   }
 
@@ -895,6 +1052,14 @@ export class DmManager {
       // last known epoch when this body predates rotation.
       epoch: isEpoch(body.e) ? body.e : prior?.epoch,
     })
+
+    // Feeding transitions are not messages: route them to the game and stop.
+    // Returning true keeps them out of the room/signal chain and out of the
+    // DM thread (no row, no unread badge, no fabricated delivery state).
+    if ('k' in body) {
+      this.deps.onFeeding?.(peerId, body)
+      return true
+    }
 
     if (body.t === 'dm_ack') {
       const own = this.deps.store.thread(peerId).find((m) => m.id === body.id)
@@ -926,13 +1091,18 @@ export class DmManager {
     }
 
     if (body.t === 'dm_react') {
-      this.applyRemoteReaction(peerId, body.id, body.emoji, body.op, body.em)
+      this.applyRemoteReaction(peerId, body.id, body.emoji, body.op, body.ts, body.em)
       return true
     }
 
     // body.t === 'dm'
     if (this.deps.store.hasMessage(peerId, body.id)) {
-      // Already have it (our own echo, or a tombstone) — skip; ack only new.
+      // Already have it (our own echo, a tombstone, or a mesh+mailbox replay).
+      // Re-ack: the first ack may have been lost, and silence left the sender's
+      // row 'sent' forever instead of delivered. The ack is idempotent.
+      void this.sendBody(peerId, encodeAckBody(body.id, this.epochId())).catch(
+        () => { /* best-effort receipt */ },
+      )
       return true
     }
     const inbound: DmMessage = {
