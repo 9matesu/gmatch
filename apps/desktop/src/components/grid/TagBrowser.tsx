@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Images, Search, Tag } from 'lucide-react'
 import { useGame } from '../../game/store'
 import type { BooruPost } from '../../game/types'
@@ -40,15 +40,20 @@ const SOURCE_OPTIONS: { id: string; label: string }[] = [
  */
 export default function TagBrowser({ onClose }: { onClose?: () => void }) {
   const tags = useGame((s) => s.tags)
+  const addCustomTag = useGame((s) => s.addCustomTag)
   const owned = useMemo(() => tags.filter((t) => t.level > 0), [tags])
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [posts, setPosts] = useState<BooruPost[]>([])
-  const [status, setStatus] = useState('Pick tags to browse')
+  // One honest line per state: 'No tags picked' / 'Browsing…' / provenance /
+  // 'Sources offline'. No second "detail" line, no endless spinner.
+  const [status, setStatus] = useState('No tags picked')
   const [loading, setLoading] = useState(false)
   const [viewerId, setViewerId] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [source, setSource] = useState('')
+  const [draft, setDraft] = useState('')
+  const [addError, setAddError] = useState('')
 
   // Discards stale responses: a slow round must not overwrite a newer one.
   const requestRef = useRef(0)
@@ -64,25 +69,46 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
     })
   }
 
+  // Reuse the SAME store action the Tags tab uses: a valid, live-probed tag
+  // joins the picker at level 1, an invalid one reports the real reason.
+  const submitTag = async (e: FormEvent) => {
+    e.preventDefault()
+    const raw = draft.trim()
+    if (!raw) return
+    const result = await addCustomTag(raw)
+    if (result.added) {
+      setDraft('')
+      setAddError('')
+    } else {
+      setAddError(result.message)
+    }
+  }
+
   useEffect(() => {
     if (!query) {
       requestRef.current += 1
       setPosts([])
       setLoading(false)
-      setStatus('Pick tags to browse')
+      setStatus('No tags picked')
       return
     }
     const reqId = ++requestRef.current
+    // A new query never inherits the previous query's pictures: that stale
+    // grid under an offline label is the "opens but stuck" symptom.
+    setPosts([])
     setLoading(true)
+    setStatus('Browsing…')
     void fetchPosts({ tags: query, limit: PAGE_LIMIT, silent: true, source: source || undefined })
       .then((res) => {
         if (reqId !== requestRef.current) return // a newer query won
         const clean = dedupePosts(res.posts || [])
         setPosts(clean)
-        setStatus(provenanceLabel(res, clean.length))
+        // For silent calls fetchPosts collapses "nothing returned" and
+        // "transport failed" into offline:true. One honest line covers both.
+        setStatus(clean.length > 0 ? provenanceLabel(res, clean.length) : 'Sources offline')
       })
       .catch(() => {
-        if (reqId === requestRef.current) setStatus('Offline: tag search failed')
+        if (reqId === requestRef.current) setStatus('Sources offline')
       })
       .finally(() => {
         if (reqId === requestRef.current) setLoading(false)
@@ -119,9 +145,7 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
             <option key={s.id} value={s.id}>{s.label}</option>
           ))}
         </select>
-        {owned.length === 0 ? (
-          <p className={`${MUTED} text-xs`}>Own tags in the Tag Market first; they seed the picker.</p>
-        ) : (
+        {owned.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {owned.map((t) => {
               const on = selected.has(t.name)
@@ -145,26 +169,45 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      {/* Provenance line */}
-      <div className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-retro-muted">
-        {loading ? <span className="animate-pulse">Browsing {query}…</span> : <span>{status}</span>}
-        {!loading && query && status.startsWith('Offline') && (
-          <button type="button" className="ml-auto cursor-pointer underline hover:text-retro-fg" onClick={() => setRetry((n) => n + 1)}>
-            Retry
-          </button>
-        )}
-      </div>
+      {/* Provenance describes real results only; an empty grid gets ONE honest
+          state below instead of a second line of status copy. */}
+      {posts.length > 0 && !loading && (
+        <div className="shrink-0 px-3 py-2 text-xs text-retro-muted">{status}</div>
+      )}
 
-      {/* Results */}
+      {/* Results / a single honest dead-end state */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 styled-scrollbar">
         {posts.length === 0 ? (
           <EmptyState
-            icon={selected.size ? Search : Images}
-            title={selected.size ? 'Nothing to show' : 'No tags picked'}
-            description={
-              selected.size
-                ? 'No live results for this combination. Try fewer tags or a different one.'
-                : 'Select one or more owned tags above to browse what the providers have.'
+            icon={owned.length === 0 ? Tag : selected.size ? Search : Images}
+            title={owned.length === 0 ? 'No owned tags yet' : loading ? 'Browsing…' : status}
+            description={addError || undefined}
+            action={
+              owned.length === 0 ? (
+                <form onSubmit={(e) => void submitTag(e)} className="flex items-center gap-2">
+                  <input
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    aria-label="New tag"
+                    className="min-w-0 flex-1 rounded-md border border-edge bg-surface-raised px-2 py-1 text-xs text-retro-fg focus:border-retro-accent focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Add a tag"
+                    className="cursor-pointer rounded-md border border-edge bg-surface-raised px-2.5 py-1 text-xs font-semibold text-retro-fg hover:border-edge-strong"
+                  >
+                    Add a tag
+                  </button>
+                </form>
+              ) : !loading && status === 'Sources offline' ? (
+                <button
+                  type="button"
+                  onClick={() => setRetry((n) => n + 1)}
+                  className="cursor-pointer rounded-md border border-edge bg-surface-raised px-2.5 py-1 text-xs font-semibold text-retro-fg hover:border-edge-strong"
+                >
+                  Retry
+                </button>
+              ) : undefined
             }
             compact
           />

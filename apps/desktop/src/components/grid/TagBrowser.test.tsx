@@ -85,9 +85,32 @@ describe('TagBrowser', () => {
     })
     render(<TagBrowser />)
     fireEvent.click(screen.getByRole('button', { name: /wet_ass/i }))
-    expect(await screen.findByText('Offline: tag search failed')).toBeInTheDocument()
+    expect(await screen.findByText('Sources offline')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('1 from tbib')).toBeInTheDocument()
+  })
+
+  it('gives an empty picker ONE honest state and a working Add a tag action', async () => {
+    useGame.setState({ tags: [], addCustomTag: vi.fn(async () => ({ added: true, message: 'added' })) })
+    const addCustomTag = vi.mocked(useGame.getState().addCustomTag)
+    render(<TagBrowser />)
+    expect(screen.getByText('No owned tags yet')).toBeInTheDocument()
+    // No dead button: the one action runs the same validated store path the
+    // Tags tab uses, so the tag really joins the picker (or reports why not).
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'fresh_tag' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tag' }))
+    await waitFor(() => expect(addCustomTag).toHaveBeenCalledWith('fresh_tag'))
+  })
+
+  it('shows a single Sources offline state with Retry — not placeholders or a spinner', async () => {
+    fetchPostsMock.mockReset()
+    fetchPostsMock.mockResolvedValue({ posts: [], source: null, ok: false, offline: true })
+    render(<TagBrowser />)
+    fireEvent.click(screen.getByRole('button', { name: /wet_ass/i }))
+    expect(await screen.findByText('Sources offline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/showing placeholders/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/play a few rounds/i)).not.toBeInTheDocument()
   })
 
   it('drops a stale response so a slow round cannot overwrite a newer query', async () => {
@@ -109,7 +132,7 @@ describe('TagBrowser', () => {
   it('tells the player to own tags when the picker is empty', () => {
     useGame.setState({ tags: [ownedTag('offer_only', 0)] })
     render(<TagBrowser />)
-    expect(screen.getByText(/own tags in the tag market first/i)).toBeInTheDocument()
+    expect(screen.getByText(/no owned tags yet/i)).toBeInTheDocument()
   })
 
   it('plays the clip in the viewer, and only on hover in the grid', async () => {

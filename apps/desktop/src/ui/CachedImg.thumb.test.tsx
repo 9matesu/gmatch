@@ -49,3 +49,35 @@ describe('CachedImg thumbnails', () => {
     expect(container.querySelector('img')).toHaveAttribute('src', 'blob:full')
   })
 })
+
+describe('CachedImg terminal errors (no broken images)', () => {
+  it('calls onError once, stops painting the bad source, and never retries it', () => {
+    const onError = vi.fn()
+    const { container } = render(<CachedImg src="https://bad.example/x.jpg" alt="x" onError={onError} />)
+    expect(container.querySelector('img')).toHaveAttribute('src', 'https://bad.example/x.jpg')
+
+    fireEvent.error(container.querySelector('img')!)
+    expect(onError).toHaveBeenCalledTimes(1)
+    // The broken url is no longer painted, so no broken-image icon appears.
+    expect(container.querySelector('img')).not.toHaveAttribute('src')
+
+    // Another error event on the same source does not call onError again.
+    fireEvent.error(container.querySelector('img')!)
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses a non-broken fallback once instead of the dead source', () => {
+    const onError = vi.fn()
+    const { container } = render(
+      <CachedImg src="https://bad.example/x.jpg" alt="x" fallbackSrc="data:image/svg+xml,<svg/>" onError={onError} />,
+    )
+    fireEvent.error(container.querySelector('img')!)
+    expect(onError).not.toHaveBeenCalled()
+    expect(container.querySelector('img')).toHaveAttribute('src', 'data:image/svg+xml,<svg/>')
+
+    // The fallback fails too: terminal, no broken icon, one honest onError.
+    fireEvent.error(container.querySelector('img')!)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('img')).not.toHaveAttribute('src')
+  })
+})

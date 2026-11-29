@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { ROUTE_VIEWS, hashForView, isRoutedView, resolveInitialView, viewFromHash } from './routing'
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ROUTE_VIEWS,
+  hashForNavigation,
+  hashForView,
+  isRoutedView,
+  resolveInitialView,
+  viewFromHash,
+} from './routing'
 
 describe('view routing (hash <-> view)', () => {
   it('parses canonical hashes for every routed view', () => {
@@ -60,5 +68,45 @@ describe('view routing (hash <-> view)', () => {
     // Legacy messages alias normalises to rooms in both slots.
     expect(resolveInitialView('#/dm', null)).toBe('rooms')
     expect(resolveInitialView('', 'messages')).toBe('feed')
+  })
+})
+
+describe('internal navigation keeps browser history', () => {
+  it('pushState adds an entry; Back returns to the previous view and Forward returns to #/grid', async () => {
+    window.history.replaceState(null, '', '#/feed')
+    // One internal nav = one history entry (never replaceState).
+    window.history.pushState(null, '', hashForView('grid'))
+    expect(viewFromHash(window.location.hash)).toBe('grid')
+
+    window.history.back()
+    await vi.waitFor(() => expect(viewFromHash(window.location.hash)).toBe('feed'))
+    expect(window.location.hash).toBe('#/feed')
+
+    window.history.forward()
+    await vi.waitFor(() => expect(viewFromHash(window.location.hash)).toBe('grid'))
+    expect(window.location.hash).toBe('#/grid')
+  })
+
+  it('a deep link survives a round trip through #/grid', async () => {
+    const deep = '#/feed?post=p1&comment=c1'
+    window.history.replaceState(null, '', deep)
+    expect(viewFromHash(window.location.hash)).toBe('feed')
+
+    window.history.pushState(null, '', hashForView('grid'))
+    expect(viewFromHash(window.location.hash)).toBe('grid')
+
+    window.history.back()
+    await vi.waitFor(() => expect(window.location.hash).toBe(deep))
+    // The view AND both params come back from history — no second router and
+    // no fabricated deep-link state.
+    expect(window.location.hash).toBe('#/feed?post=p1&comment=c1')
+    expect(viewFromHash(window.location.hash)).toBe('feed')
+  })
+
+  it('hashForNavigation preserves a deep link only while staying on its view', () => {
+    const deep = '#/feed?post=p1&comment=c1'
+    expect(hashForNavigation('feed', deep)).toBe(deep)
+    expect(hashForNavigation('grid', deep)).toBe('#/grid')
+    expect(hashForNavigation('profile', '#/grid')).toBe('#/profile')
   })
 })

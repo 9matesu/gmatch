@@ -1,17 +1,28 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { ClickerCacheView } from './ClickerCacheView'
-import { listCachedPictures } from '../../services/imageCache'
+import { clearImageCache, isCacheAvailable, listCachedPictures, onCacheUpdated } from '../../services/imageCache'
 import { useGame } from '../../game/store'
 import type { CachedPicture } from '../../types/gmatch-bridge'
 
 vi.mock('../../services/imageCache', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../../services/imageCache')>()
-  return { ...mod, listCachedPictures: vi.fn(async () => []) }
+  return {
+    ...mod,
+    listCachedPictures: vi.fn(async () => []),
+    onCacheUpdated: vi.fn(() => () => {}),
+    // preload.cjs maps clearCache -> ipcRenderer.invoke('cache:clear'). The
+    // viewer can only reach that channel through this service method.
+    clearImageCache: vi.fn(async () => ({ files: 0, bytes: 0, backend: 'disk' as const })),
+    isCacheAvailable: vi.fn(() => true),
+  }
 })
 
 const mockedList = vi.mocked(listCachedPictures)
+const mockedSubscribe = vi.mocked(onCacheUpdated)
+const mockedClear = vi.mocked(clearImageCache)
+const mockedAvailable = vi.mocked(isCacheAvailable)
 
 function pic(url: string, mime = 'image/jpeg'): CachedPicture {
   return { url, local: `gmcache://f/${url.slice(-8)}`, mime, bytes: 1024, ts: Date.now() }
@@ -22,13 +33,52 @@ describe('ClickerCacheView', () => {
     vi.restoreAllMocks()
     mockedList.mockReset()
     mockedList.mockResolvedValue([])
+    mockedSubscribe.mockReset()
+    mockedSubscribe.mockImplementation(() => () => {})
+    mockedClear.mockReset()
+    mockedClear.mockResolvedValue({ files: 0, bytes: 0, backend: 'disk' })
+    mockedAvailable.mockReset()
+    mockedAvailable.mockReturnValue(true)
     useGame.setState({ gallery: [] })
   })
 
-  it('says the temporary cache is empty without implying keepsakes are missing', async () => {
+  it('shows one honest empty line with a Refresh action', async () => {
     render(<ClickerCacheView />)
-    await waitFor(() => expect(screen.getByText(/Nothing in the temporary picture cache/i)).toBeTruthy())
-    expect(screen.getByText(/keepsakes you saved are in the Gallery/i)).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('No cached pictures on this device')).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Refresh cache list' })).toBeTruthy()
+    expect(screen.queryByText(/play a few rounds/i)).toBeNull()
+    expect(screen.queryByText(/keepsakes you saved are in the Gallery/i)).toBeNull()
+  })
+
+  it('says the cache is unavailable in browser dev instead of showing a fake empty grid', async () => {
+    mockedAvailable.mockReturnValue(false)
+    render(<ClickerCacheView />)
+    expect(await screen.findByText('Cache unavailable in browser dev')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Refresh cache list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Clear picture cache' })).toBeNull()
+  })
+
+  it('keeps Refresh and Clear as 32px controls with a 44px invisible hit box', async () => {
+    render(<ClickerCacheView />)
+    await screen.findByText('No cached pictures on this device')
+    for (const name of ['Refresh cache list', 'Clear picture cache']) {
+      const btn = screen.getByRole('button', { name }) as HTMLButtonElement
+      expect(btn.className).toContain('size-8')
+      expect(btn.className).toContain('after:-inset-[6px]')
+      expect(btn.className).toContain('after:content-[""]')
+      expect(btn.querySelector('svg')).toBeTruthy()
+    }
+  })
+
+  it('Clear calls the cache:clear route and reloads the list', async () => {
+    mockedList.mockResolvedValueOnce([pic('https://x/a.jpg')]).mockResolvedValue([])
+    render(<ClickerCacheView />)
+    await waitFor(() => expect(screen.getByLabelText('Save to gallery: https://x/a.jpg')).toBeTruthy())
+    expect(mockedList).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear picture cache' }))
+    await waitFor(() => expect(mockedClear).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('No cached pictures on this device')).toBeTruthy()
   })
 
   it('lists the cached pictures', async () => {
@@ -61,5 +111,27 @@ describe('ClickerCacheView', () => {
     await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByLabelText('Refresh cache list'))
     await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2))
+  })
+
+  it('re-lists once on cache:updated and unsubscribes on unmount', async () => {
+    let notify: (() => void) | undefined
+    const unsubscribe = vi.fn(() => { notify = undefined }) // like removeListener
+    mockedSubscribe.mockImplementation((cb) => {
+      notify = cb
+      return unsubscribe
+    })
+    const { unmount } = render(<ClickerCacheView />)
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(1))
+    expect(mockedSubscribe).toHaveBeenCalledTimes(1)
+
+    // The event only re-LISTS: no second data source, no download.
+    act(() => { notify?.() })
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2))
+
+    unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    act(() => { notify?.() })
+    await Promise.resolve()
+    expect(mockedList).toHaveBeenCalledTimes(2)
   })
 })

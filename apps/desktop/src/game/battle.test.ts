@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { FOE_HP_BASE, foeMaxHp, killBonusPoints } from './battle'
 
 describe('foeMaxHp', () => {
-  it('starts at base HP', () => {
-    expect(foeMaxHp(0)).toBe(FOE_HP_BASE)
+  it('starts at base HP with the tuned first values', () => {
+    expect(FOE_HP_BASE).toBe(3)
+    expect(foeMaxHp(0)).toBe(3)
+    expect(foeMaxHp(1)).toBe(4)
+    expect(foeMaxHp(10)).toBe(13)
   })
 
-  it('grows strictly with every KO', () => {
+  it('grows monotonically with every KO', () => {
     let prev = foeMaxHp(0)
     for (let k = 1; k <= 30; k++) {
       const hp = foeMaxHp(k)
-      expect(hp).toBeGreaterThan(prev)
+      expect(hp).toBeGreaterThanOrEqual(prev)
       prev = hp
     }
   })

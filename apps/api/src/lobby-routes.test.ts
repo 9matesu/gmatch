@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import app from './index'
 import { createTestIdentity, signRequestHeaders, createMockEnv } from './test-utils'
 import type { TestIdentity } from './test-utils'
@@ -275,5 +275,115 @@ describe('Lobby HTTP API', () => {
     }, env)
     const body: any = await res.json()
     expect(body.ok).toBe(false)
+  })
+})
+
+describe('GET /api/lobby online roster carries real cards', () => {
+  let rosterEnv: Awaited<ReturnType<typeof createMockEnv>>
+  let viewer: TestIdentity
+  const nowIso = () => new Date().toISOString()
+
+  beforeAll(async () => {
+    rosterEnv = await createMockEnv()
+    viewer = createTestIdentity()
+    await registerOn(viewer)
+    // Three online users: one with four active cards, one with a single card,
+    // one with none. A banned card must never inflate the count.
+    for (const [id, name] of [
+      ['card-owner-a', 'Card Owner A'],
+      ['card-owner-b', 'Card Owner B'],
+      ['card-owner-empty', 'No Cards'],
+    ] as const) {
+      await rosterEnv._client.execute(
+        'INSERT INTO Users (id, public_key, display_name, last_seen) VALUES (?, ?, ?, ?)',
+        [id, `pk-${id}`, name, nowIso()],
+      )
+    }
+    const cards: Array<[string, string, string, string, number]> = [
+      ['card-a1', 'card-owner-a', 'First', 'common', 'chrome', 10],
+      ['card-a2', 'card-owner-a', 'Second', 'silver', 'chrome', 600],
+      ['card-a3', 'card-owner-a', 'Third', 'gold', 'gold-frame', 1500],
+      ['card-a4', 'card-owner-a', 'Fourth', 'diamond', 'diamond-frame', 6000],
+      ['card-b1', 'card-owner-b', 'Only', 'copper', 'chrome', 200],
+      ['card-banned', 'card-owner-b', 'Banned', 'common', 'chrome', 9999],
+    ]
+    for (const [id, owner, name, rarity, frame, value] of cards) {
+      const moderation = id === 'card-banned' ? 'banned' : 'active'
+      await rosterEnv._client.execute(
+        `INSERT INTO Cards (id, creator_id, media_object_id, name, rarity, frame, value, market_status, moderation_state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'none', ?)`,
+        [id, owner, `media-${id}`, name, rarity, frame, value, moderation],
+      )
+      await rosterEnv._client.execute(
+        'INSERT INTO CardOwnership (card_id, owner_id) VALUES (?, ?)', [id, owner],
+      )
+    }
+  })
+
+  async function registerOn(identity: TestIdentity) {
+    await app.request('/api/users', {
+      headers: signRequestHeaders(identity, 'GET', '/api/users'),
+    }, rosterEnv)
+  }
+
+  it('returns each online user\'s real owned cards (bounded preview + full count) in ONE batched query', async () => {
+    const prepare = vi.spyOn(rosterEnv.DB, 'prepare')
+    const res = await app.request('/api/lobby', {
+      headers: auth(viewer, 'GET', '/api/lobby'),
+    }, rosterEnv)
+    const prepareCalls = prepare.mock.calls.slice()
+    prepare.mockRestore()
+    expect(res.status).toBe(200)
+    const body: any = await res.json()
+    const byId = new Map<string, any>((body.online_users || []).map((u: any) => [u.id, u]))
+
+    const a = byId.get('card-owner-a')
+    expect(a).toBeDefined()
+    expect(a.card_count).toBe(4)
+    expect(a.cards.map((c: any) => c.id)).toEqual(['card-a4', 'card-a3', 'card-a2'])
+    expect(a.cards[0]).toMatchObject({
+      name: 'Fourth', rarity: 'diamond', frame: 'diamond-frame', value: 6000,
+    })
+
+    const b = byId.get('card-owner-b')
+    expect(b.card_count).toBe(1) // banned card excluded
+    expect(b.cards.map((c: any) => c.id)).toEqual(['card-b1'])
+
+    const empty = byId.get('card-owner-empty')
+    expect(empty.card_count).toBe(0)
+    expect(empty.cards).toEqual([])
+
+    // The roster must never fan out one card query per user. Exactly one SQL
+    // statement touches CardOwnership, and it is an IN (...) batch, not a
+    // per-owner equality lookup.
+    const cardQueries = prepareCalls.filter(([sql]) => /\bCardOwnership\b/i.test(String(sql)))
+    expect(cardQueries).toHaveLength(1)
+    expect(String(cardQueries[0][0])).toMatch(/IN\s*\(/)
+    expect(String(cardQueries[0][0])).not.toMatch(/owner_id\s*=\s*\?/i)
+  })
+
+  it('uses the 5-minute roster window: 4-min ago listed, 6-min ago not', async () => {
+    const fourMinAgo = new Date(Date.now() - 4 * 60 * 1000).toISOString()
+    const sixMinAgo = new Date(Date.now() - 6 * 60 * 1000).toISOString()
+    await rosterEnv._client.execute(
+      'INSERT INTO Users (id, public_key, display_name, last_seen) VALUES (?, ?, ?, ?)',
+      ['recent-peer', 'pk-recent-peer', 'Recent Peer', fourMinAgo],
+    )
+    await rosterEnv._client.execute(
+      'INSERT INTO Users (id, public_key, display_name, last_seen) VALUES (?, ?, ?, ?)',
+      ['stale-peer', 'pk-stale-peer', 'Stale Peer', sixMinAgo],
+    )
+
+    const res = await app.request('/api/lobby', {
+      headers: auth(viewer, 'GET', '/api/lobby'),
+    }, rosterEnv)
+    expect(res.status).toBe(200)
+    const body: any = await res.json()
+    const ids = new Set<string>((body.online_users || []).map((u: any) => u.id))
+    expect(ids.has('recent-peer')).toBe(true)
+    expect(ids.has('stale-peer')).toBe(false)
+
+    // Cleanup keeps later roster/batched-card assertions isolated.
+    await rosterEnv._client.execute('DELETE FROM Users WHERE id IN (?, ?)', ['recent-peer', 'stale-peer'])
   })
 })

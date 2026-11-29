@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import GoonPanel from './GoonPanel'
 import { useGame } from '../game/store'
 import type { BooruPost, GridCell } from '../game/types'
+import type { CardDrop } from '../game/cardDrop'
 
 vi.mock('../services/booru', () => ({
   searchPosts: vi.fn(async () => []),
@@ -17,12 +20,20 @@ vi.mock('./CachedImg', () => ({
 vi.mock('../utils/sound', () => ({ playHit: vi.fn() }))
 vi.mock('../utils/sounds', () => ({ playHit: vi.fn(), playPress: vi.fn() }))
 
+// Card drops are random and unit-tested in game/cardDrop.test.ts; here we only
+// assert the WIRING: one roll per KO, one ticket on a hit, none on a miss.
+const dropRoll = vi.hoisted(() => ({
+  rollCardDrop: vi.fn<() => CardDrop | null>(() => null),
+}))
+vi.mock('../game/cardDrop', () => ({
+  CARD_DROP_RATE: 0.2,
+  rollCardDrop: dropRoll.rollCardDrop,
+}))
+
 const mocks = vi.hoisted(() => ({
-  redeemShards: vi.fn(),
   getCurrentIdentity: vi.fn(),
   cachedImageFor: vi.fn<(url: string) => string | undefined>(() => undefined),
 }))
-vi.mock('../services/shardRedeem', () => ({ redeemShards: mocks.redeemShards }))
 vi.mock('../hooks/useIdentity', () => ({ getCurrentIdentity: mocks.getCurrentIdentity }))
 vi.mock('../services/imageCache', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../services/imageCache')>()
@@ -35,6 +46,9 @@ vi.mock('../services/imageCache', async (importOriginal) => {
 })
 
 beforeEach(() => {
+  // One roll per KO, defaulting to a miss; the mint suite opts into a drop.
+  dropRoll.rollCardDrop.mockReset()
+  dropRoll.rollCardDrop.mockReturnValue(null)
   // useReducedMotion reads matchMedia; jsdom ships none.
   vi.stubGlobal(
     'matchMedia',
@@ -95,31 +109,34 @@ describe('GoonPanel click feedback', () => {
     expect(container.querySelector('video')).toBe(video)
   })
 
-  it('right-click unmutes a motion foe and right-click again mutes it', () => {
+  it('honours the controlled motionMuted prop and never purges on right-click', () => {
     useGame.setState({ viewMode: '1x1', current: post('foe-1', 'video'), foeHp: 100, foeMaxHp: 100, imageReady: true } as never)
-    const { container } = render(<GoonPanel />)
+    const { container, rerender } = render(<GoonPanel motionMuted={false} />)
     const video = container.querySelector('video')!
     const attack = screen.getByLabelText('Attack the current foe')
 
-    expect(video.muted).toBe(true)
-    fireEvent.contextMenu(attack)
     expect(video.muted).toBe(false)
     fireEvent.contextMenu(attack)
-    expect(video.muted).toBe(true)
+    // The toggle lives in the sidebar; a right-click here changes nothing.
+    expect(video.muted).toBe(false)
+    expect(screen.getByLabelText('Attack the current foe')).toBeTruthy()
+    rerender(<GoonPanel motionMuted />)
+    expect(container.querySelector('video')!.muted).toBe(true)
   })
 
-  it('a right-click on a motion grid square toggles sound, not a purge', () => {
+  it('a right-click on a motion grid square never purges it; mute follows the prop', () => {
     const motionCell = { post: post('g-video', 'video'), hp: 100, maxHp: 100, clicks: 0 } as GridCell
     seedGrid([motionCell, cell('g-2', 100, 100), cell('g-3', 100, 100), cell('g-4', 100, 100)])
-    const { container } = render(<GoonPanel />)
+    const { container } = render(<GoonPanel motionMuted={false} />)
     const video = container.querySelector('video')!
-    expect(video.muted).toBe(true)
+    expect(video.muted).toBe(false)
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /Foe 1:/ }))
-    expect(video.muted).toBe(false)
-    // Still-image squares keep saying purge; only motion squares toggle sound.
-    expect(screen.getByRole('button', { name: /Foe 2:/ }).getAttribute('aria-label')).toContain('right-click to purge')
+    // The motion square is still on the board.
+    expect(screen.getByRole('button', { name: /Foe 1:/ })).toBeTruthy()
     expect(container.querySelector('video')).toBe(video)
+    // Still-image squares keep purge on right-click.
+    expect(screen.getByRole('button', { name: /Foe 2:/ }).getAttribute('aria-label')).toContain('right-click to purge')
     seedSingle(100, 100)
   })
 
@@ -141,9 +158,6 @@ describe('GoonPanel click feedback', () => {
     const img = tile.querySelector('img')!
 
     fireEvent.click(tile)
-
-    // The grid tile key is `${cell.post.id}:${i}` — no shake component. Clicking
-    // the same tile repeatedly must keep the same DOM nodes.
     fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
     fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
 
@@ -214,8 +228,6 @@ describe('GoonPanel click feedback', () => {
     // URL was assigned, so the first click or two of every picture scored
     // against a frame that had not been drawn yet.
     seedSingle(100, 100)
-    // The store is module-level and shared across these tests, so start from a
-    // known click count rather than whatever ran before.
     useGame.setState({ clicks: 0, crits: 0, foeClicks: 0 } as never)
     const { container } = render(<GoonPanel />)
     const stage = container.querySelector('button[aria-label="Attack the current foe"]')!
@@ -233,7 +245,6 @@ describe('GoonPanel click feedback', () => {
     fireEvent.click(stage)
     expect(useGame.getState().clicks).toBe(1)
   })
-
 
   it('scores on press, ignores the follow-up click, and keeps keyboard activation', () => {
     seedSingle(100, 100)
@@ -255,9 +266,38 @@ describe('GoonPanel click feedback', () => {
     expect(useGame.getState().clicks).toBe(2)
   })
 
+  // THE BUG (real browser): the absolutely-positioned <img> painted AFTER the
+  // attack button, so elementFromPoint over the art returned the IMG and a real
+  // click scored 0. The press layer must be pointer-events-auto ABOVE the art
+  // and the decorative overlays, while the art itself is transparent to input.
+  it('scores once from a press at a coordinate over the art, and once on Enter', () => {
+    seedSingle(100, 100)
+    useGame.setState({ clicks: 0, foeClicks: 0 } as never)
+    const { container } = render(<GoonPanel />)
+    const img = container.querySelector('img[alt="goon feed"]')!
+    fireEvent.load(img)
+    const attack = screen.getByRole('button', { name: 'Attack the current foe' })
+
+    expect(attack.className).toContain('pointer-events-auto')
+    expect(attack.className).toMatch(/\bz-20\b/)
+    expect(img.className).toContain('pointer-events-none')
+
+    // A pointerdown anywhere on the picture — including a coordinate over the
+    // image element — reaches the press layer and scores exactly once.
+    attack.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 420, clientY: 300 }))
+    expect(useGame.getState().clicks).toBe(1)
+    // The follow-up mouse click (detail > 0) does not double-count.
+    attack.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 420, clientY: 300 }))
+    expect(useGame.getState().clicks).toBe(1)
+
+    // Enter on the focused button becomes a click with detail 0 in the browser.
+    fireEvent.keyDown(attack, { key: 'Enter', code: 'Enter' })
+    attack.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+    expect(useGame.getState().clicks).toBe(2)
+  })
+
   // The stage is a BOX, not a button: it holds <video controls> and the
-  // prev/next/purge buttons, and interactive content must never nest inside a
-  // button. The click target is a real button layered over the media.
+  // overlay nav buttons, and interactive content must never nest in a button.
   it('layers the click target over the stage instead of nesting it', () => {
     useGame.setState({ viewMode: '1x1', current: post('foe-1', 'video'), foeHp: 100, foeMaxHp: 100, imageReady: true } as never)
     const { container } = render(<GoonPanel />)
@@ -269,6 +309,7 @@ describe('GoonPanel click feedback', () => {
     expect(video).toBeTruthy()
     expect(video!.closest('button')).toBeNull()
   })
+
   it('applies a damage wash per grid tile based on that tile own HP', () => {
     seedGrid([cell('g1', 100, 100), cell('g2', 10, 100), cell('g3', 100, 100), cell('g4', 100, 100)])
     render(<GoonPanel />)
@@ -285,6 +326,22 @@ describe('GoonPanel click feedback', () => {
     expect(washIn(fresh)).toHaveLength(0)
     expect(Math.max(0, ...washIn(hurt))).toBeGreaterThan(0.5)
   })
+
+  // THE BUG: the window keydown handler attacked the foe on Space even when a
+  // real control had focus, so Space both scored a foe AND fired the button.
+  it('does not hijack Space when a button is focused', () => {
+    useGame.setState({ clicks: 0, foeHp: 100, foeMaxHp: 100 } as never)
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    const next = screen.getByLabelText('Next image')
+    next.focus()
+    expect(document.activeElement).toBe(next)
+
+    fireEvent.keyDown(next, { code: 'Space', key: ' ' })
+
+    // No foe was attacked — Space belongs to the focused control.
+    expect(useGame.getState().clicks).toBe(0)
+  })
 })
 
 /** A real press on the stage (scores on pointerdown, per SPEC §7). */
@@ -296,7 +353,6 @@ function press(el: Element) {
 
 describe('GoonPanel gacha hit sequence', () => {
   beforeEach(() => {
-    mocks.redeemShards.mockReset()
     mocks.getCurrentIdentity.mockReset()
     mocks.cachedImageFor.mockReset()
     vi.stubGlobal(
@@ -321,8 +377,6 @@ describe('GoonPanel gacha hit sequence', () => {
       tags: [],
       userExcludes: [],
       pendingDrops: [],
-      heatStreak: 0,
-      lastClickAt: 0,
       feedOffline: false,
       fetching: false,
       queue: [],
@@ -415,22 +469,26 @@ describe('GoonPanel gacha hit sequence', () => {
     expect(dissolve.getAttribute('referrerpolicy')).toBe('no-referrer')
   })
 
-  it('uses the gold rarity token on a Gold chip', () => {
-    useGame.setState({ current: post('gold-foe'), foeHp: 100, foeMaxHp: 100, gallery: [], foeClicks: 0 } as never)
-    render(<GoonPanel />)
-    const chip = screen.getByTestId('foe-rarity')
-    expect(chip.textContent).toBe('Gold')
-    expect(chip.className).toContain('text-rarity-gold')
+  it('uses the gold rarity token on the KO reveal for a Gold foe', () => {
+    useGame.setState({ current: post('gold-foe'), foeHp: 1, foeMaxHp: 100, gallery: [], foeClicks: 0 } as never)
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+    const reveal = screen.getByTestId('gacha-reveal')
+    expect(reveal.textContent).toContain('Gold FOE')
+    expect(reveal.querySelector('.text-rarity-gold')).toBeTruthy()
   })
 
   it('banks the KO click in the displayed rarity at a tier boundary', () => {
     // 'foe-1' has base 478: 478+1021 = 1499 (Silver), +1 = 1500 (Gold).
-    useGame.setState({ current: post('foe-1'), foeHp: 100, foeMaxHp: 100, gallery: [], foeClicks: 1021 } as never)
-    render(<GoonPanel />)
-    expect(screen.getByTestId('foe-rarity').textContent).toBe('Gold')
+    useGame.setState({ viewMode: '1x1', current: post('foe-1'), foeHp: 1, foeMaxHp: 100, gallery: [], foeClicks: 1021 } as never)
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+    expect(screen.getByTestId('gacha-reveal').textContent).toContain('Gold FOE')
   })
 
-  it('gives every grid square its own boss name, rarity chip and aligned HP bar', () => {
+  it('gives every grid square its own HP bar and no on-art chips', () => {
     const named = (id: string): BooruPost => ({ ...post(id), tags: ['blonde_girl'] })
     useGame.setState({
       viewMode: '1x2',
@@ -440,44 +498,39 @@ describe('GoonPanel gacha hit sequence', () => {
         { post: named('b2'), hp: 25, maxHp: 100, clicks: 0 },
       ] as never,
     } as never)
-    render(<GoonPanel />)
+    const { container } = render(<GoonPanel />)
     const first = screen.getByRole('button', { name: /Foe 1:/ })
     const second = screen.getByRole('button', { name: /Foe 2:/ })
-    expect(first.querySelector('[data-testid="foe-name"]')!.textContent).toBe('blonde girl')
-    expect(first.querySelector('[data-testid="foe-rarity"]')!.textContent).toMatch(
-      /Common|Copper|Silver|Gold|Diamond/,
-    )
+    // Name and rarity are accessible text on the square, not visible chips.
+    expect(first.getAttribute('aria-label')).toContain('blonde girl')
+    expect(first.getAttribute('aria-label')).toMatch(/Common|Copper|Silver|Gold|Diamond/)
+    expect(container.querySelector('[data-testid="foe-name"]')).toBeNull()
+    expect(container.querySelector('[data-testid="foe-rarity"]')).toBeNull()
+    expect(container.querySelector('[data-testid="current-tag"]')).toBeNull()
     const fill = (b: HTMLElement) =>
-      (b.querySelector('[data-testid="foe-hp-fill"]') as HTMLElement).style.width
-    expect(fill(first)).toBe('100%')
-    expect(fill(second)).toBe('25%')
+      (b.querySelector('[data-testid="foe-hp-fill"]') as HTMLElement).style.transform
+    expect(fill(first)).toBe('scaleX(1)')
+    expect(fill(second)).toBe('scaleX(0.25)')
+    // Growth is composited scaleX, never a width change that relayouts.
+    expect((second.querySelector('[data-testid="foe-hp-fill"]') as HTMLElement).className).toContain('hp-hairline-fill')
   })
 
-  it('shows a compact HUD read from real points, shards and heat', () => {
+  it('renders no counter cluster anywhere in the stage', () => {
     useGame.setState({ points: 999, shards: 7, heatStreak: 12, lastClickAt: Date.now() } as never)
-    render(<GoonPanel />)
-    const hud = screen.getByTestId('clicker-hud')
-    expect(hud.textContent).toContain('999')
-    expect(hud.textContent).toContain('7 shards')
-    expect(hud.textContent).toContain('x1.25')
+    const { container } = render(<GoonPanel />)
+    expect(screen.queryByTestId('clicker-hud')).toBeNull()
+    expect(screen.queryByTestId('counter-cluster')).toBeNull()
+    expect(container.textContent).not.toContain('999 pts')
+    expect(container.textContent).not.toContain('7 shards')
   })
 
-  it('renders one large foe card with the current tag', () => {
+  it('keeps the media and the attack target in the one stage-media box', () => {
     useGame.setState({ viewMode: '1x1', current: post('card-foe'), foeHp: 100, foeMaxHp: 100, gallery: [], foeClicks: 0 } as never)
     const { container } = render(<GoonPanel />)
-    const card = screen.getByTestId('gacha-stage-card')
-    expect(card).toContainElement(container.querySelector('img[alt="goon feed"]')!)
-    expect(card).toContainElement(screen.getByRole('button', { name: 'Attack the current foe' }))
-    expect(screen.getByTestId('current-tag').textContent).toBe('ahegao')
-  })
-
-  it('offers real cap purchases in one compact row', () => {
-    useGame.setState({ points: 200, caps: [], capsUsed: [] } as never)
-    render(<GoonPanel />)
-    const buy = screen.getByRole('button', { name: /Buy E-Girl Spit/ })
-    fireEvent.click(buy)
-    expect(useGame.getState().points).toBe(50)
-    expect(useGame.getState().caps).toHaveLength(1)
+    const media = container.querySelector('.stage-media')!
+    expect(media).toContainElement(container.querySelector('img[alt="goon feed"]')!)
+    expect(media).toContainElement(screen.getByRole('button', { name: 'Attack the current foe' }))
+    expect(screen.queryByTestId('current-tag')).toBeNull()
   })
 
   it('skips all hit animation under prefers-reduced-motion but still scores', () => {
@@ -527,30 +580,575 @@ describe('GoonPanel gacha hit sequence', () => {
     expect(useGame.getState().clicks).toBe(1)
   })
 
-  it('spends only the shards the node took and reports the real g$ grant', async () => {
-    useGame.setState({ shards: 2000 } as never)
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.redeemShards.mockResolvedValueOnce({
-      ok: true, grantedG: 7, shardsSpent: 1000, balance: 7, remaining24h: 4, nextRedeemAt: 'later',
+  // THE BUG: after a KO the foe is gone and the offline strip sat where the
+  // picture was, with `+pts` floating over it. The reveal must keep the drained
+  // image mounted and suppress the strip until its stamp clears.
+  it('keeps the KO reveal and suppresses the offline strip until the stamp clears', () => {
+    useGame.setState({
+      foeHp: 1,
+      foeMaxHp: 100,
+      feedOffline: false,
+      current: post('payoff-foe'),
+      queue: [],
+    } as never)
+    const { container } = render(<GoonPanel />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    // The reveal and the defeated image are mounted.
+    expect(screen.getByTestId('gacha-reveal')).toBeTruthy()
+    expect(container.querySelector('[data-testid="gacha-dissolve"]')).toBeTruthy()
+
+    // The foe is now gone and the feed reads offline.
+    act(() => {
+      useGame.setState({ feedOffline: true, current: null } as never)
     })
-    render(<GoonPanel />)
-    await act(async () => { fireEvent.click(screen.getByTestId('redeem-shards')) })
-    expect(mocks.redeemShards).toHaveBeenCalledWith({ orbitId: 'me' }, 1000)
-    expect(useGame.getState().shards).toBe(1000)
-    expect(useGame.getState().toasts.at(-1)?.msg).toContain('+7 g$ credited')
+
+    // The reveal still owns the stage; the offline diagnostic strip is hidden.
+    expect(screen.getByTestId('gacha-reveal')).toBeTruthy()
+    expect(screen.queryByText('Sources offline. Check your connection.')).toBeNull()
   })
 
-  it('never spends shards on a cooldown and shows the real reason', async () => {
-    useGame.setState({ shards: 1000 } as never)
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.redeemShards.mockResolvedValueOnce({
-      ok: false, grantedG: 0, shardsSpent: 0, balance: 0, remaining24h: 0,
-      nextRedeemAt: 'later', error: 'Shard redemption is cooling down', retryAfterMs: 5000,
+  // THE BUG (follow-up): the defeated image used gg-gacha-ko (fade to opacity 0
+  // in 150ms) while the reveal ran to 950ms, so from ~150ms the player saw a
+  // dark empty stage. The picture must stay at FULL opacity for the whole stamp
+  // and no `+1` float may sit stray above the reveal chip.
+  it('keeps the defeated image opaque behind the reveal (no fade-out) with no stray float', () => {
+    vi.useFakeTimers()
+    try {
+      useGame.setState({
+        foeHp: 1,
+        foeMaxHp: 100,
+        feedOffline: false,
+        current: post('payoff-foe'),
+        queue: [],
+      } as never)
+      const { container } = render(<GoonPanel />)
+      fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+      press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+      const dissolve = container.querySelector('[data-testid="gacha-dissolve"]') as HTMLElement
+      expect(dissolve).toBeTruthy()
+      // No fade-out / opacity-0 class on the picture itself.
+      expect(dissolve.className).not.toMatch(/gg-gacha-ko/)
+      expect(dissolve.className).not.toMatch(/opacity-0/)
+
+      // Advance PAST the old 150ms fade-out point: the picture is still mounted
+      // (same node) and the reveal still owns the stage.
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(container.querySelector('[data-testid="gacha-dissolve"]')).toBe(dissolve)
+      expect(screen.getByTestId('gacha-reveal')).toBeTruthy()
+
+      // No stray float outside the reveal slot while the stamp is up.
+      expect(container.querySelector('[data-testid="goon-float"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('GoonPanel mint hook', () => {
+  const drop: CardDrop = { rarity: 'Diamond', frame: 'holo', name: 'Diamond Holo Find' }
+  beforeEach(() => {
+    dropRoll.rollCardDrop.mockReset()
+    dropRoll.rollCardDrop.mockReturnValue(null)
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation(() => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    )
+    useGame.setState({
+      viewMode: '1x1',
+      current: post('mint-foe'),
+      foeHp: 1,
+      foeMaxHp: 100,
+      foeClicks: 0,
+      grid: [],
+      clicks: 0,
+      crits: 0,
+      points: 0,
+      shards: 0,
+      gallery: [],
+      tags: [],
+      userExcludes: [],
+      pendingDrops: [],
+      feedOffline: false,
+      fetching: false,
+      queue: [],
+      defeated: 0,
+      imageReady: true,
+    } as never)
+  })
+
+  it('rolls once per KO and mints one ticket carrying the drop, with a unique id', () => {
+    dropRoll.rollCardDrop.mockReturnValue(drop)
+    const onMint = vi.fn()
+    const onKo = vi.fn()
+    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
+    expect(onMint).toHaveBeenCalledTimes(1)
+    const ticket = onMint.mock.calls[0][0]
+    expect(ticket.id).toBe('mint-foe:1')
+    expect(ticket.rarity).toBe('Diamond')
+    expect(ticket.source).toBe('https://cdn.test/mint-foe.jpg')
+    expect(ticket.drop).toEqual(drop)
+    // The reward toast keeps the foe's OWN pre-KO tier, not the card's rarity.
+    expect(screen.getByTestId('gacha-reveal').textContent).toMatch(/Common|Copper|Silver|Gold|Diamond/)
+    // A minted card resets the dry streak in the shell (nextDryKos(d, true)).
+    expect(onKo).toHaveBeenCalledWith(true)
+  })
+
+  it('never mints when the roll misses, but still reports the dry KO', () => {
+    dropRoll.rollCardDrop.mockReturnValue(null)
+    const onMint = vi.fn()
+    const onKo = vi.fn()
+    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
+    expect(onMint).not.toHaveBeenCalled()
+    expect(onKo).toHaveBeenCalledWith(false)
+  })
+
+  it('does not roll or fire onMint/onKo on a non-KO click', () => {
+    dropRoll.rollCardDrop.mockReturnValue(drop)
+    useGame.setState({ foeHp: 100 } as never)
+    const onMint = vi.fn()
+    const onKo = vi.fn()
+    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    expect(dropRoll.rollCardDrop).not.toHaveBeenCalled()
+    expect(onMint).not.toHaveBeenCalled()
+    expect(onKo).not.toHaveBeenCalled()
+  })
+
+  it('rolls once per KO in the grid and mints one ticket keyed by the click counter', () => {
+    dropRoll.rollCardDrop.mockReturnValue(drop)
+    useGame.setState({
+      viewMode: '1x2',
+      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
+      current: post('mint-foe'),
+    } as never)
+    const onMint = vi.fn()
+    const onKo = vi.fn()
+    render(<GoonPanel onMint={onMint} onKo={onKo} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
+
+    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
+    expect(onMint).toHaveBeenCalledTimes(1)
+    // clicks starts at 0, so the first KO's id is `g1:1` (clicks + 1).
+    expect(onMint).toHaveBeenCalledWith(expect.objectContaining({ id: 'g1:1', rarity: 'Diamond', drop }))
+    expect(onKo).toHaveBeenCalledWith(true)
+  })
+
+  it('reports a dry grid KO when the roll misses', () => {
+    dropRoll.rollCardDrop.mockReturnValue(null)
+    useGame.setState({
+      viewMode: '1x2',
+      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
+      current: post('mint-foe'),
+    } as never)
+    const onMint = vi.fn()
+    const onKo = vi.fn()
+    render(<GoonPanel onMint={onMint} onKo={onKo} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
+
+    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
+    expect(onMint).not.toHaveBeenCalled()
+    expect(onKo).toHaveBeenCalledWith(false)
+  })
+
+  it('gives Undo + KO of the same square a fresh ticket id (no collision)', () => {
+    dropRoll.rollCardDrop.mockReturnValue(drop)
+    // A full queue keeps the board topped up so no async refill races the test.
+    useGame.setState({
+      viewMode: '1x2',
+      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
+      queue: [post('q1'), post('q2')],
+      current: post('mint-foe'),
+      clicks: 0,
+    } as never)
+    const onMint = vi.fn()
+    const { container } = render(<GoonPanel onMint={onMint} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
+    // Undo brings the SAME foe back at index 0 (as undoGrid would).
+    act(() => {
+      useGame.setState({
+        grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
+        queue: [post('q1'), post('q2')],
+      } as never)
     })
+    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
+
+    const ids = onMint.mock.calls.map((c) => c[0].id as string)
+    expect(ids).toEqual(['g1:1', 'g1:2'])
+    expect(new Set(ids).size).toBe(2)
+    expect(container).toBeTruthy()
+  })
+
+  it('still mints exactly once under prefers-reduced-motion', () => {
+    // Every other mint test stubs matchMedia to false; the roll must fire once
+    // even when motion is reduced (only the visuals are suppressed).
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation(() => ({
+        matches: true,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    )
+    dropRoll.rollCardDrop.mockReturnValue(drop)
+    const onMint = vi.fn()
+    const { container } = render(<GoonPanel onMint={onMint} />)
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+
+    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+
+    expect(onMint).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GoonPanel stage contract', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation(() => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    )
+    useGame.setState({
+      viewMode: '1x1',
+      current: post('shell-foe'),
+      foeHp: 50,
+      foeMaxHp: 100,
+      foeClicks: 0,
+      grid: [],
+      imageReady: true,
+      points: 3218,
+      shards: 983,
+      gallery: [],
+      tags: [],
+      userExcludes: [],
+      pendingDrops: [],
+      feedOffline: false,
+      fetching: false,
+      queue: [],
+      clicks: 0,
+      crits: 0,
+      defeated: 0,
+    } as never)
+  })
+
+  // The picture is the hero: it is shown WHOLE with object-contain, never
+  // cropped to fill the fixed column.
+  it('shows the whole 1x1 picture with object-contain, never cover', () => {
+    const { container } = render(<GoonPanel />)
+    const img = container.querySelector('img[alt="goon feed"]')!
+    expect(img.className).toMatch(/object-contain/)
+    expect(img.className).not.toMatch(/object-cover/)
+    // Contain is unconditional: there is no fit state/prop left to flip it.
+    const cssPath = [
+      resolve(process.cwd(), 'src/ui/clicker.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
+    ].find((p) => existsSync(p))
+    expect(cssPath, 'clicker.css must resolve from the workspace or repo root').toBeTruthy()
+    const css = readFileSync(cssPath!, 'utf8')
+    expect(css).toMatch(/\.stage-media\s*>\s*:is\(img,\s*video\)\s*\{[^}]*object-fit:\s*contain/s)
+    expect(css).not.toMatch(/object-fit:\s*cover/)
+  })
+
+  it('emits a single-row stage with the HP hairline inside the media', () => {
+    const { container } = render(<GoonPanel />)
+    const stage = container.querySelector('.stage')!
+    const media = stage.querySelector('.stage-media') as HTMLElement
+    expect(stage.tagName).toBe('SECTION')
+    // ONE row: the media owns the whole stage; HP is painted inside it.
+    expect(Array.from(stage.children)).toEqual([media])
+    expect(container.querySelector('.stage-hp')).toBeNull()
+    const overlay = media.querySelector('[data-testid="hp-overlay"]') as HTMLElement
+    expect(media).toContainElement(overlay)
+    expect(overlay.querySelector('[data-testid="hp-hairline-fill"]')).toBeTruthy()
+    expect(overlay.querySelector('[data-testid="hp-readout"]')!.textContent).toMatch(/^\d+%$/)
+    // Layout lives in clicker.css's grid, never in Tailwind flex utilities.
+    // A `flex` on the stage used to beat the grid on CSS order and starve the
+    // picture; `h-full`/`flex-1` on the media did the same.
+    const stageCls = stage.getAttribute('class') ?? ''
+    expect(stageCls).not.toMatch(/\bflex(?:-col|-row|-1|-auto)?\b/)
+    expect(stageCls).not.toMatch(/\bh-full\b/)
+    const mediaCls = media.getAttribute('class') ?? ''
+    expect(mediaCls).not.toMatch(/\bflex-1\b|\bh-full\b/)
+    // No frame, no padding, no border, no radius on the stage or the media.
+    for (const el of [stage, media]) {
+      const cls = el.getAttribute('class') ?? ''
+      expect(cls).not.toMatch(/p-\d|px-\d|py-\d|rounded|border/)
+    }
+  })
+
+  it('pins one full-height media row with no HP track in clicker.css', () => {
+    const cssPath = [
+      resolve(process.cwd(), 'src/ui/clicker.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
+    ].find((p) => existsSync(p))
+    expect(cssPath, 'clicker.css must resolve from the workspace or repo root').toBeTruthy()
+    const css = readFileSync(cssPath!, 'utf8')
+    // Both the shell wrapper and the panel own ONE track: no second row exists.
+    expect(css).toMatch(/\.stage\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)\s*;/s)
+    expect(css).not.toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)\s+24px/)
+    expect(css).not.toMatch(/\.stage-hp\s*\{/)
+    expect(css).not.toMatch(/height:\s*24px/)
+    expect(css).toMatch(/\.clicker\s*>\s*\.stage\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)\s*;/s)
+  })
+
+  it('imports clicker.css only once — grid-animations.css is keyframes only', () => {
+    const animPath = [
+      resolve(process.cwd(), 'src/ui/grid-animations.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/grid-animations.css'),
+    ].find((p) => existsSync(p))
+    expect(animPath, 'grid-animations.css must resolve from the workspace or repo root').toBeTruthy()
+    const anim = readFileSync(animPath!, 'utf8')
+    expect(anim).not.toMatch(/@import\s+["']\.\/clicker\.css["']/)
+    expect(anim).toMatch(/@keyframes\s+gg-/)
+  })
+
+  it('uses SOLID canvas surfaces on the clicker, sidebar and stage — no glass', () => {
+    const cssPath = [
+      resolve(process.cwd(), 'src/ui/clicker.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
+    ].find((p) => existsSync(p))
+    expect(cssPath, 'clicker.css must resolve from the workspace or repo root').toBeTruthy()
+    const css = readFileSync(cssPath!, 'utf8')
+    const rules = [
+      css.match(/\.clicker\s*\{[^}]*\}/s)?.[0] ?? '',
+      css.match(/\.sidebar\s*\{[^}]*\}/s)?.[0] ?? '',
+      css.match(/\.stage-media\s*\{[^}]*\}/s)?.[0] ?? '',
+    ]
+    // The alpha-driven raised tier drops to 0.35 when the player lowers opacity,
+    // so a wallpaper bleeds through it. Every big clicker surface is SOLID.
+    for (const rule of rules) {
+      expect(rule).toMatch(/background:\s*var\(--color-surface-canvas\)/)
+      expect(rule).not.toMatch(/background:[^;]*(?:rgba|surface-raised|color-glass|black|transparent)/i)
+    }
+    expect(css).not.toMatch(/rgba\s*\(|panel-alpha|glass|backdrop/i)
+    const { container } = render(<GoonPanel />)
+    const mediaCls = container.querySelector('.stage-media')!.getAttribute('class') ?? ''
+    expect(mediaCls).not.toMatch(/\bbg-(?:black|transparent|glass-\w+)\b/)
+    expect(mediaCls).not.toMatch(/backdrop-blur/)
+  })
+
+  it('draws the HP as a colored 2px on-media hairline with a MONO readout', () => {
+    const { container } = render(<GoonPanel />)
+    const overlay = screen.getByTestId('hp-overlay')
+    expect(overlay.className).toContain('pointer-events-none')
+    expect(overlay.className).toContain('absolute')
+    expect(container.querySelector('.stage-media')).toContainElement(overlay)
+    const track = screen.getByTestId('hp-hairline')
+    expect(track.className).toContain('h-0.5')
+    expect(track.className).toContain('w-full')
+    const fill = screen.getByTestId('hp-hairline-fill') as HTMLElement
+    // Colored via a theme token, never a raw hex or a one-off palette colour.
+    expect(fill.className).toContain('bg-success')
+    expect(fill.className).not.toMatch(/bg-retro-accent|bg-pink|bg-emerald-500|#/)
+    // Grows via a composited scaleX, never a width change that relayouts.
+    expect(fill.style.transform).toBe('scaleX(0.5)')
+    expect(fill.style.width).toBe('')
+    const readout = screen.getByTestId('hp-readout')
+    expect(readout.className).toContain('font-mono')
+    expect(readout.className).toContain('tabular-nums')
+    expect(readout.className).toContain('bg-surface-canvas') // SOLID on-media chip
+    expect(readout.className).not.toContain('bg-black/60')
+    expect(readout.textContent).toBe('50%')
+    // Low HP flips to the warning token — no new colour, no new bar.
+    act(() => { useGame.setState({ foeHp: 20 } as never) })
+    expect(screen.getByTestId('hp-hairline-fill').className).toContain('bg-warning')
+  })
+
+  it('animates the HP fill with a composited scaleX and a reduced-motion guard', () => {
+    const cssPath = [
+      resolve(process.cwd(), 'src/ui/clicker.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
+    ].find((p) => existsSync(p))
+    expect(cssPath, 'clicker.css must resolve from the workspace or repo root').toBeTruthy()
+    const css = readFileSync(cssPath!, 'utf8')
+    const fillRule = css.match(/\.hp-hairline-fill\s*\{[^}]*\}/s)?.[0] ?? ''
+    expect(fillRule).toMatch(/transform-origin:\s*left/)
+    expect(fillRule).toMatch(/transition:\s*transform 160ms ease-out/)
+    expect(fillRule).not.toMatch(/transition:\s*width/i)
+    // One-shot damage pulse: opacity/scaleY only, 160ms, never an infinite loop.
+    expect(css).toMatch(/@keyframes gg-hp-pulse-a\s*\{[^}]*scaleY/)
+    expect(css).toMatch(/@keyframes gg-hp-pulse-b\s*\{[^}]*scaleY/)
+    expect(css).toMatch(/\.hp-pulse-a\s*\{[^}]*animation:\s*gg-hp-pulse-a 160ms/)
+    expect(css).toMatch(/\.hp-pulse-b\s*\{[^}]*animation:\s*gg-hp-pulse-b 160ms/)
+    expect(css).not.toMatch(/gg-hp-pulse[\s\S]*?infinite/)
+    // Reduced motion disables BOTH the transition and the pulse.
+    const reduced = css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/s)?.[1] ?? ''
+    expect(reduced).toMatch(/\.hp-hairline-fill\s*\{\s*transition:\s*none;?\s*\}/)
+    expect(reduced).toMatch(/\.hp-pulse-a,\s*\.hp-pulse-b\s*\{\s*animation:\s*none;?\s*\}/)
+  })
+
+  it('throbs the hairline once per damaging hit, alternating without a remount', () => {
+    // A huge pool keeps the foe alive across two presses so the hairline stays
+    // mounted (the store's power can be large from earlier tests).
+    seedSingle(1e9, 1e9)
+    const { container } = render(<GoonPanel />)
+    // jsdom never decodes images; fire the load the browser would so scoring
+    // (and therefore the HP change the pulse is keyed to) is unlocked.
+    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    const fill = screen.getByTestId('hp-hairline-fill')
+    expect(screen.getByTestId('hp-hairline-fill').parentElement!.className).not.toMatch(/hp-pulse-/)
+
+    const attack = container.querySelector('button[aria-label="Attack the current foe"]')!
+    press(attack)
+    expect(useGame.getState().clicks).toBeGreaterThan(0)
+    const first = screen.getByTestId('hp-hairline-fill').parentElement!.className
+    expect(first).toMatch(/hp-pulse-[ab]/)
+    // A second hit alternates the animation NAME, restarting it in place — the
+    // fill node stays put so its transform transition is never discarded.
+    press(attack)
+    expect(screen.getByTestId('hp-hairline-fill').parentElement!.className).not.toBe(first)
+    expect(screen.getByTestId('hp-hairline-fill')).toBe(fill)
+  })
+
+  it('puts a 32px prev on the LEFT edge and a 32px next on the RIGHT edge', () => {
+    const { container } = render(<GoonPanel />)
+    const media = container.querySelector('.stage-media')!
+    const prev = screen.getByLabelText('Previous image')
+    const next = screen.getByLabelText('Next image')
+    expect(media).toContainElement(prev)
+    expect(media).toContainElement(next)
+    // The CSS selectors are `.stage-nav.prev` / `.stage-nav.next`, so the JSX
+    // must carry the `prev`/`next` tokens — `stage-prev`/`stage-next` never
+    // matched and both arrows stacked at the left edge.
+    expect(prev.className.split(/\s+/)).toContain('stage-nav')
+    expect(prev.className.split(/\s+/)).toContain('prev')
+    expect(prev.className.split(/\s+/)).toContain('size-8')
+    expect(prev.className).not.toMatch(/stage-prev/)
+    expect(next.className.split(/\s+/)).toContain('stage-nav')
+    expect(next.className.split(/\s+/)).toContain('next')
+    expect(next.className.split(/\s+/)).toContain('size-8')
+    expect(next.className).not.toMatch(/stage-next/)
+    // The two selectors must actually pin opposite edges in clicker.css.
+    const cssPath = [
+      resolve(process.cwd(), 'src/ui/clicker.css'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
+    ].find((p) => existsSync(p))
+    expect(cssPath, 'clicker.css must resolve from the workspace or repo root').toBeTruthy()
+    const css = readFileSync(cssPath!, 'utf8')
+    expect(css).toMatch(/\.stage-nav\.prev\s*\{[^}]*left:\s*8px[^}]*\}/s)
+    expect(css).toMatch(/\.stage-nav\.next\s*\{[^}]*right:\s*8px[^}]*\}/s)
+    // 32px glyph button with a 44px invisible tap target; hidden until hover/focus.
+    expect(css).toMatch(/\.stage-nav\s*\{[^}]*width:\s*32px[^}]*height:\s*32px/s)
+    expect(css).toMatch(/\.stage-nav::after\s*\{[^}]*width:\s*var\(--tap-target\)[^}]*height:\s*var\(--tap-target\)/s)
+    expect(css).toMatch(/\.stage-nav\s*\{[^}]*opacity:\s*0/s)
+    expect(css).toMatch(/\.stage-nav:hover[\s\S]*?opacity:\s*1/)
+    // Phosphor icons, never unicode glyphs.
+    expect(prev.querySelector('svg')).toBeTruthy()
+    expect(next.querySelector('svg')).toBeTruthy()
+    expect((prev.textContent ?? '') + (next.textContent ?? '')).toBe('')
+  })
+
+  it('navigates with the overlay buttons without a footer row', () => {
+    useGame.setState({ past: [post('past-foe')] } as never)
     render(<GoonPanel />)
-    await act(async () => { fireEvent.click(screen.getByTestId('redeem-shards')) })
-    expect(useGame.getState().shards).toBe(1000)
-    expect(useGame.getState().toasts.at(-1)?.msg).toContain('cooling down')
-    expect(useGame.getState().toasts.at(-1)?.msg).toContain('Retry in 5s')
+    expect(screen.queryByTestId('clicker-buy-row')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Previous image'))
+    expect(useGame.getState().current?.id).toBe('past-foe')
+  })
+
+  it('renders no counters, chips, caps, ban picker or drop tray in the stage', () => {
+    useGame.setState({ dryKos: 7, points: 200 } as never)
+    const { container } = render(<GoonPanel dryKos={7} />)
+    for (const id of [
+      'clicker-hud',
+      'counter-cluster',
+      'goon-icon-row',
+      'clicker-buy-row',
+      'foe-name',
+      'foe-rarity',
+      'current-tag',
+      'redeem-shards',
+      'cap-row',
+    ]) {
+      expect(screen.queryByTestId(id)).toBeNull()
+    }
+    expect(screen.queryByLabelText('Ban tags from this image')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Buy E-Girl Spit/ })).toBeNull()
+    expect(container.textContent).not.toContain('983 shards')
+    expect(container.textContent).not.toContain('dry 7')
+  })
+
+  it('uses opaque surfaces only — no glass fills and no backdrop blur', () => {
+    const { container } = render(<GoonPanel />)
+    const names = Array.from(container.querySelectorAll('[class]'))
+      .flatMap((el) => (el.getAttribute('class') ?? '').split(/\s+/))
+    expect(names.some((name) => name.startsWith('bg-glass-'))).toBe(false)
+    expect(names.some((name) => name.includes('backdrop-blur'))).toBe(false)
+  })
+
+  it('keeps the stage a fixed box that never takes its size from the picture', () => {
+    const { container } = render(<GoonPanel />)
+    const stage = container.querySelector('.stage') as HTMLElement
+    const media = container.querySelector('.stage-media') as HTMLElement
+    // Both sizes come from clicker.css's grid, not from utility classes.
+    expect(stage.className).not.toMatch(/\bflex\b|\bflex-col\b|\bflex-1\b/)
+    expect(media.className).toMatch(/w-full/)
+    expect(media.className).not.toMatch(/\bh-full\b|\bflex-1\b|\baspect-/)
+    expect(media.getAttribute('style')).toBeNull()
+  })
+
+  // The fit control was fake: `data-fit` had no CSS rule and contain was
+  // unconditional. There is no fit prop, no data-fit and no fit state left.
+  it('exposes no fit prop or data-fit attribute — contain is unconditional', () => {
+    const srcPath = [
+      resolve(process.cwd(), 'src/ui/GoonPanel.tsx'),
+      resolve(process.cwd(), 'apps/desktop/src/ui/GoonPanel.tsx'),
+    ].find((p) => existsSync(p))
+    expect(srcPath, 'GoonPanel.tsx must resolve from the workspace or repo root').toBeTruthy()
+    const src = readFileSync(srcPath!, 'utf8')
+    expect(src).not.toMatch(/\bfit\??:\s*boolean/)
+    expect(src).not.toMatch(/\bdata-fit\b/)
+
+    const { container } = render(<GoonPanel />)
+    const stage = container.querySelector('.stage')!
+    expect(stage.hasAttribute('data-fit')).toBe(false)
+    expect(screen.getByLabelText('Attack the current foe')).toBeTruthy()
+    const img = container.querySelector('img[alt="goon feed"]')!
+    expect(img.className).toMatch(/object-contain/)
+    expect(img.className).not.toMatch(/object-cover/)
+  })
+
+  it('honours the controlled blurMedia prop on the stage media', () => {
+    const { container, rerender } = render(<GoonPanel blurMedia />)
+    expect(container.querySelector('img[alt="goon feed"]')!.className).toMatch(/blur-sm/)
+    rerender(<GoonPanel blurMedia={false} />)
+    expect(container.querySelector('img[alt="goon feed"]')!.className).not.toMatch(/blur-sm/)
+  })
+
+  it('honours the controlled motionMuted prop on a motion foe', () => {
+    useGame.setState({ current: post('mute-foe', 'video') } as never)
+    const { container, rerender } = render(<GoonPanel motionMuted={false} />)
+    expect(container.querySelector('video')!.muted).toBe(false)
+    rerender(<GoonPanel motionMuted />)
+    expect(container.querySelector('video')!.muted).toBe(true)
   })
 })

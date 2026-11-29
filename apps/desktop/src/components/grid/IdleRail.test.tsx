@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import IdleRail from './IdleRail'
 import { useGame } from '../../game/store'
 import type { BooruPost } from '../../game/types'
@@ -14,6 +14,13 @@ vi.mock('../../services/imageCache', () => ({
   clearImageCache: vi.fn(async () => {}),
 }))
 vi.mock('../../ui/StatsPanel', () => ({ default: () => <div data-testid="full-stats-body" /> }))
+
+const mocks = vi.hoisted(() => ({
+  redeemShards: vi.fn(),
+  getCurrentIdentity: vi.fn(),
+}))
+vi.mock('../../services/shardRedeem', () => ({ redeemShards: mocks.redeemShards }))
+vi.mock('../../hooks/useIdentity', () => ({ getCurrentIdentity: mocks.getCurrentIdentity }))
 
 const foe: BooruPost = {
   id: 'rail-foe',
@@ -35,6 +42,7 @@ beforeEach(() => {
     capsUsed: [],
     xp: 0,
     points: 0,
+    shards: 0,
     allowReal: true,
     allowHentai: true,
     achievements: [],
@@ -48,17 +56,25 @@ describe('IdleRail', () => {
     expect(screen.queryByRole('group', { name: 'Feed layout' })).toBeNull()
   })
 
-  it('opens with every action reachable in one place', () => {
+  it('opens with only the actions that are not on the pinned sidebar', () => {
     render(<IdleRail open onClose={() => {}} />)
     expect(screen.getByRole('group', { name: 'Feed layout' })).toBeInTheDocument()
     for (const mode of ['1×1', '1×2', '2×2', '3×3']) {
       expect(screen.getByRole('button', { name: mode })).toBeInTheDocument()
     }
     expect(screen.getByRole('button', { name: 'Save current image to keepsakes' })).toBeInTheDocument()
-    for (const tab of ['Tags', 'Caps', 'Prestige']) {
-      expect(screen.getByRole('tab', { name: new RegExp(tab) })).toBeInTheDocument()
-    }
+    expect(screen.getByTestId('redeem-shards')).toBeInTheDocument()
     expect(screen.getByText('Full stats')).toBeInTheDocument()
+  })
+
+  it('does not duplicate the sidebar tags, caps or navigation', () => {
+    render(<IdleRail open onClose={() => {}} />)
+    expect(screen.queryByRole('tab', { name: /Tags/i })).toBeNull()
+    expect(screen.queryByRole('tab', { name: /Caps/i })).toBeNull()
+    expect(screen.queryByRole('tab', { name: /Prestige/i })).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Buy / })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add Tag/i })).toBeNull()
   })
 
   it('switches to 3x3 from the rail and back to the single card', () => {
@@ -78,6 +94,21 @@ describe('IdleRail', () => {
     render(<IdleRail open onClose={() => {}} />)
     fireEvent.click(screen.getByTestId('rail-save-image'))
     expect(save).toHaveBeenCalledWith(foe.url, foe.tags)
+  })
+
+  it('owns shard redemption (moved out of the primary status row)', async () => {
+    useGame.setState({ shards: 2000 } as never)
+    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
+    mocks.redeemShards.mockResolvedValueOnce({
+      ok: true, grantedG: 7, shardsSpent: 1000, balance: 7, remaining24h: 4, nextRedeemAt: 'later',
+    })
+    render(<IdleRail open onClose={() => {}} />)
+    const redeem = screen.getByTestId('redeem-shards')
+    expect(redeem.className).toMatch(/min-h-11/)
+    await act(async () => { fireEvent.click(redeem) })
+    expect(mocks.redeemShards).toHaveBeenCalledWith({ orbitId: 'me' }, 1000)
+    expect(useGame.getState().shards).toBe(1000)
+    expect(useGame.getState().toasts.at(-1)?.msg).toContain('+7 g$ credited')
   })
 
   it('closes on the backdrop, its close button and Escape', () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PlayerRoster } from './PlayerRoster';
 
@@ -89,5 +89,75 @@ describe('PlayerRoster profile pictures', () => {
     const img = container.querySelector('img');
     expect(img).not.toBeNull();
     expect(img?.getAttribute('src')).toBe('https://example.com/self.jpg');
+  });
+});
+
+describe('PlayerRoster card strip', () => {
+  const player = (over: Record<string, unknown> = {}) => ({
+    id: 'peer-1',
+    display_name: 'Peer One',
+    pfp_url: null,
+    tags: [],
+    queueStatus: 'online' as const,
+    ...over,
+  });
+
+  it('shows a peer\'s real cards as a compact rarity-coded strip', () => {
+    const { container } = render(
+      <PlayerRoster
+        players={[player({ cards: [
+          { id: 'card-1', name: 'Golden Trophy', rarity: 'gold', frame: 'gold-frame', value: 1500 },
+        ], card_count: 1 })]}
+        selfId="self-id"
+        spectateRequesting={null}
+      />,
+    );
+    const strip = container.querySelector('[data-testid="player-cards"]');
+    expect(strip).not.toBeNull();
+    const chip = container.querySelector('[data-testid="player-card"]');
+    expect(chip?.getAttribute('title')).toContain('Golden Trophy');
+    expect(chip?.className).toContain('text-rarity-gold');
+  });
+
+  it('includes the self row in the card strip', () => {
+    const { container } = render(
+      <PlayerRoster
+        players={[player({ id: 'self-id', cards: [
+          { id: 'card-self', name: 'Mine', rarity: 'common', frame: 'chrome', value: 4 },
+        ], card_count: 1 })]}
+        selfId="self-id"
+        spectateRequesting={null}
+      />,
+    );
+    expect(container.querySelector('[data-testid="player-card"]')?.getAttribute('title')).toContain('Mine');
+  });
+
+  it('renders no strip for a user with no cards', () => {
+    const { queryByTestId } = render(
+      <PlayerRoster
+        players={[player({ cards: [], card_count: 0 }), player({ id: 'peer-2', display_name: 'Peer Two' })]}
+        selfId="self-id"
+        spectateRequesting={null}
+      />,
+    );
+    expect(queryByTestId('player-cards')).toBeNull();
+    expect(queryByTestId('player-card')).toBeNull();
+    expect(screen.getByText('Peer One')).toBeTruthy();
+  });
+
+  it('caps the strip at three chips and shows the remaining count', () => {
+    const { container } = render(
+      <PlayerRoster
+        players={[player({ cards: [
+          { id: 'c1', name: 'One', rarity: 'common', frame: 'chrome', value: 1 },
+          { id: 'c2', name: 'Two', rarity: 'copper', frame: 'chrome', value: 100 },
+          { id: 'c3', name: 'Three', rarity: 'silver', frame: 'chrome', value: 500 },
+        ], card_count: 7 })]}
+        selfId="self-id"
+        spectateRequesting={null}
+      />,
+    );
+    expect(container.querySelectorAll('[data-testid="player-card"]')).toHaveLength(3);
+    expect(container.querySelector('[data-testid="player-card-count"]')?.textContent).toContain('4');
   });
 });

@@ -119,10 +119,22 @@
   --z-picker: 65;
   --z-toast: 70;
   --z-system: 80;
+  /* The ban tag picker is portaled to document.body and must paint over EVERY
+     shell overlay — gallery/browser/viewer modals, lightboxes, the media
+     picker, toasts and system layers — or a ban opened above the gallery is
+     trapped underneath it. The shell (`app-glass`) is a stacking context at
+     z-10, so a body-level portal here wins; kept in this fixed scale, no raw
+     numeric z-index in a component. */
+  --z-ban: 90;
 
-  /* Vertical clearance for the floating command island (bottom-5 + pill).
-     Side rails and tall modals stop above it so the pill bar is never covered. */
-  --island-clearance: 76px;
+  /* ONE vertical budget for the shell: the 36px header plus the dock band.
+     The clicker fills 100dvh minus both; every other view keeps its old
+     clearance through the alias, so no second literal may be introduced. */
+  --header-h: 36px;
+  /* Reserved band for the PINNED dock: bottom-5 inset + pill + breathing room.
+     A loose dock sets this to 0 and floats over the content instead. */
+  --dock-h: 76px;
+  --island-clearance: var(--dock-h);
 
   /* Brand lockup (ui/tokens.ts LOGO): the shipped icon.png is the mark, the
      name stays live text. One gap, one clear-space and a floor width/size so
@@ -330,6 +342,10 @@
   html, body {
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
+    /* The shell is the only scroll owner (its main is 100dvh + hidden). No
+       document scrollbar may appear beside the floating dock. */
+    height: 100%;
+    overflow: hidden;
   }
 
   *:focus-visible {
@@ -803,16 +819,31 @@
   border-color: rgba(255, 255, 255, 0.25);
 }
 
-/* Watch tab: the island recedes to a faint sliver; hover (or keyboard
-   focus inside it) brings it fully back. Nothing else hides it.
-   (opacity only — the pill is positioned with `translate`, and stacking a
-   `transform` here would double-shift it.) */
+/* Recessed island: a faint sliver until hover / keyboard focus brings it
+   fully back. This is the ONE reveal mechanism — a loose (unpinned) dock
+   reuses it instead of adding a second hide rule. Opacity only: the pill is
+   positioned with `translate`, and a transform here would double-shift it. */
 .command-island.island-recessed {
   opacity: 0.08;
 }
 .command-island.island-recessed:hover,
 .command-island.island-recessed:focus-within {
   opacity: 1;
+}
+
+/* The header is one fixed row: everything below it budgets from --header-h.
+   (The native bar keeps its own h-9 class; this pins the real 36px in CSS.) */
+.app-glass > header {
+  height: var(--header-h);
+  flex: 0 0 var(--header-h);
+}
+
+/* Loose dock: reserve NO band — the clicker fills down to the viewport edge —
+   and let the pill float over the content. App sets this attribute from the
+   same condition that applies `island-recessed` to the dock, so the reveal on
+   hover above is the only thing that hides/shows it. */
+#main-content[data-dock-mode='loose'] {
+  --dock-h: 0px;
 }
 
 

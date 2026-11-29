@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useGame } from '../game/store'
 import { CRIT_MULT, clickPower } from '../game/economy'
-import { clearImageCache, imageCacheStats, type ImageCacheStats } from '../services/imageCache'
+import { clearImageCache, imageCacheStats, onCacheUpdated, type ImageCacheStats } from '../services/imageCache'
 import { formatNum } from './format'
 import { MONO, PLATE } from './styles'
 import { Skeleton } from '../components/Skeleton'
@@ -44,6 +44,10 @@ export default function StatsPanel() {
   useEffect(() => {
     refreshCache()
   }, [refreshCache])
+
+  // New pictures land in the disk cache as the player clicks; the stats line
+  // must follow without a clear or a manual reload.
+  useEffect(() => onCacheUpdated(() => { refreshCache() }), [refreshCache])
 
   const handleClearCache = async () => {
     playPress(600)

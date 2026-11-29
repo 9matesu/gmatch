@@ -108,12 +108,71 @@ lobby.get('/', orbitAuth, async (c) => {
   const nameMeta = await c.env.DB.prepare("SELECT value FROM SystemMeta WHERE key = 'lobby_name'").first<{ value: string }>()
   const lobbyName = nameMeta?.value || null
 
-  // All recently-seen users (online in the last 60s, matching /api/users threshold)
-  // Exclude bots (id LIKE 'bot_%') and admins (is_admin = 1) from the online users list
-  const onlineCutoff = new Date(now - 60 * 1000).toISOString()
+  // Arena roster liveness is a bounded 5-minute window, not 60s: a signed-in
+  // player browsing another page stops refreshing Users.last_seen (the presence
+  // contract in middleware/auth.ts), so a 60s cutoff dropped real players from
+  // the arena. The wider documented window keeps them listed without any
+  // renderer heartbeat. Exclude bots (id LIKE 'bot_%') and admins (is_admin = 1).
+  const onlineCutoff = new Date(now - 5 * 60 * 1000).toISOString()
   const onlineUsers = await c.env.DB.prepare(
     `SELECT id, display_name, pfp_url, tags FROM Users WHERE last_seen IS NOT NULL AND datetime(last_seen) >= datetime(?) AND id NOT LIKE 'bot_%' AND COALESCE(is_admin, 0) = 0 ORDER BY last_seen DESC LIMIT 100`
   ).bind(onlineCutoff).all<{ id: string; display_name: string | null; pfp_url: string | null; tags: string | null }>()
+
+  // The arena roster shows each logged-in player WITH their real cards. One
+  // batched query over the returned ids (never one query per user): a window
+  // ranks owned cards per player, the outer SELECT caps the preview at three,
+  // and the window COUNT still reports the full collection size. A player with
+  // no cards gets an empty list and count 0 — nothing is invented. The same
+  // chat/story/avatar/public exclusion as CardService.getMine keeps a media
+  // row that is not a card out of the strip (LEFT JOIN: a missing object is
+  // not automatically chat-backed).
+  interface RosterCardPreview {
+    id: string
+    name: string | null
+    rarity: string
+    frame: string
+    value: number
+  }
+  const previews = new Map<string, { cards: RosterCardPreview[]; card_count: number }>()
+  const onlineIds = onlineUsers.results.map((u) => u.id)
+  if (onlineIds.length > 0) {
+    const placeholders = onlineIds.map(() => '?').join(',')
+    const cardRows = await c.env.DB.prepare(
+      `WITH ranked AS (
+         SELECT co.owner_id AS owner_id, c.id, c.name, c.rarity, c.frame, c.value,
+                ROW_NUMBER() OVER (PARTITION BY co.owner_id ORDER BY c.value DESC, c.created_at ASC) AS rn,
+                COUNT(*) OVER (PARTITION BY co.owner_id) AS card_count
+         FROM CardOwnership co
+         JOIN Cards c ON c.id = co.card_id
+         LEFT JOIN Objects o ON o.id = c.media_object_id
+         WHERE co.owner_id IN (${placeholders})
+           AND c.moderation_state = 'active'
+           AND NOT (
+             o.id IS NOT NULL AND (
+               COALESCE(o.is_chat, 0) = 1 OR COALESCE(o.is_public, 0) = 1
+               OR COALESCE(o.is_story, 0) = 1 OR COALESCE(o.is_avatar, 0) = 1
+             )
+           )
+       )
+       SELECT owner_id, id, name, rarity, frame, value, card_count
+       FROM ranked WHERE rn <= 3`
+    ).bind(...onlineIds).all<RosterCardPreview & { owner_id: string; card_count: number }>()
+
+    for (const row of cardRows.results) {
+      let entry = previews.get(row.owner_id)
+      if (!entry) {
+        entry = { cards: [], card_count: Number(row.card_count) || 0 }
+        previews.set(row.owner_id, entry)
+      }
+      entry.cards.push({
+        id: row.id,
+        name: row.name,
+        rarity: row.rarity,
+        frame: row.frame,
+        value: Number(row.value) || 0,
+      })
+    }
+  }
 
   const safeOnlineUsers = onlineUsers.results.map(u => {
     let parsedTags: string[] = []
@@ -125,7 +184,8 @@ lobby.get('/', orbitAuth, async (c) => {
         parsedTags = typeof u.tags === 'string' ? u.tags.split(',').map((s: string) => s.trim()).filter(Boolean) : []
       }
     }
-    return { ...u, tags: parsedTags }
+    const preview = previews.get(u.id) || { cards: [], card_count: 0 }
+    return { ...u, tags: parsedTags, cards: preview.cards, card_count: preview.card_count }
   })
 
   return c.json({ ...state, lobby_name: lobbyName, online_users: safeOnlineUsers })

@@ -61,6 +61,14 @@ let feed = {}
 let indexPath = null
 /** The index is a cache, not an archive: keep the newest entries only. */
 const INDEX_MAX_ENTRIES = 2000
+// A hit refreshes recency in RAM on every view; persisting the whole index on
+// every prefetch hit would be a disk write per picture. One write per URL per
+// few seconds is enough for newest-first ordering to reflect actual use.
+const TOUCH_SAVE_MS = 5000
+const lastTouchSave = new Map()
+/** Renderer webContents, injected by cache:image's IPC handler. May be null in
+ *  tests / non-Electron runs. */
+let updatePublisher = null
 
 function fnv1a(str) {
   let h = 0x811c9dc5
@@ -165,10 +173,37 @@ function init(userDataPath, userAgent, storageKeyHex) {
   indexPath = path.join(userDataPath, 'imgcache', 'index.json')
   loadIndex()
   feed = {}
+  lastTouchSave.clear()
 }
 
 function stats() {
   return { files: mem.size(), bytes: mem.totalBytes() }
+}
+
+/**
+ * Inject the renderer that should hear about a real cache write. The IPC
+ * handler passes `event.sender` on cache:image; nothing else can emit, and a
+ * main-process-only run (tests) simply has no publisher.
+ */
+function setWebContents(wc) {
+  updatePublisher = wc || null
+}
+
+/**
+ * Announce a new picture to the open viewer/stats panel.
+ *
+ * Emitted ONLY after `saveIndex()` succeeded on a real write — never on a hit,
+ * never on a failed fetch, and never with invented counts: the payload is the
+ * current disk LRU stats, read straight from the store.
+ */
+function emitCacheUpdated() {
+  if (!updatePublisher) return
+  try {
+    if (typeof updatePublisher.isDestroyed === 'function' && updatePublisher.isDestroyed()) return
+    updatePublisher.send('cache:updated', stats())
+  } catch {
+    /* the window may have gone away mid-write */
+  }
 }
 
 /**
@@ -342,7 +377,18 @@ async function cacheImage(url) {
   try {
     if (!url) return null
     const hit = meta[url]
-    if (hit && mem.get(hit.key)) return `${SCHEME}://f/${hit.key}`
+    if (hit && mem.get(hit.key)) {
+      // A re-view is real use: move it to the top of the viewer. Throttle the
+      // index WRITE (not the in-memory ts) so a prefetch sweep cannot turn
+      // into a storm of full-index rewrites.
+      const now = Date.now()
+      hit.ts = now
+      if (now - (lastTouchSave.get(url) || 0) >= TOUCH_SAVE_MS) {
+        lastTouchSave.set(url, now)
+        saveIndex()
+      }
+      return `${SCHEME}://f/${hit.key}`
+    }
 
     const urlsToTry = [url]
     if (url.includes('realbooru.com/images/')) {
@@ -383,6 +429,7 @@ async function cacheImage(url) {
       ts: Date.now(),
     }
     saveIndex()
+    emitCacheUpdated()
     return `${SCHEME}://f/${stored.key}`
   } catch {
     return null
@@ -393,6 +440,7 @@ function clear() {
   mem.clear()
   meta = {}
   feed = {}
+  lastTouchSave.clear()
   // The index lives INSIDE the cache dir, so mem.clear() already removed it;
   // write an empty one so the next boot does not read a stale file.
   saveIndex()
@@ -617,6 +665,7 @@ module.exports = {
   SCHEME,
   init,
   fetchBinary,
+  setWebContents,
   cacheImage,
   cacheStats: stats,
   list,

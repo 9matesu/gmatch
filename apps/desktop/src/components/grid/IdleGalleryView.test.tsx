@@ -772,6 +772,54 @@ describe('IdleGalleryView', () => {
     expect(persistKeepsake).not.toHaveBeenCalled()
   })
 
+  it('opens ONE viewer over the whole sorted gallery; arrows step through every keep', async () => {
+    const images = makeGalleryImages(4)
+    useGame.setState({ gallery: images })
+    render(<IdleGalleryView />)
+
+    const firstTile = screen.getAllByRole('button', { name: /^View /i })[0]
+    await userEvent.click(firstTile)
+    // Newest first: img-4, then img-3, img-2, img-1.
+    const panel = () => screen.getByRole('dialog', { name: 'Keepsake viewer' })
+    const shownId = () => panel().querySelector('[data-keepsake-id]')?.getAttribute('data-keepsake-id')
+    // Compact viewer controls keep their visual size but expose a 44px tap
+    // layer; the marker lets the parent browse modal stand down on Escape.
+    expect(panel()).toHaveAttribute('data-gmatch-nested-viewer')
+    for (const name of ['Previous keepsake', 'Next keepsake', 'Close viewer']) {
+      const control = screen.getByRole('button', { name })
+      expect(control).toHaveAttribute('data-hit', '44')
+      expect(control.className).toContain('after:-inset-2')
+      expect(control.className).toMatch(name === 'Close viewer' ? /h-7 w-7/ : /h-8 w-8/)
+    }
+    expect(shownId()).toBe('img-4')
+    expect(panel().textContent).toContain('1/4')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Next keepsake' }))
+    expect(screen.getAllByRole('dialog')).toHaveLength(1) // still the SAME panel
+    expect(shownId()).toBe('img-3')
+    expect(panel().textContent).toContain('2/4')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Previous keepsake' }))
+    expect(shownId()).toBe('img-4')
+
+    // Arrows wrap, so a single panel traverses all keepsakes without ever
+    // mounting a second, differently-filled one.
+    await userEvent.click(screen.getByRole('button', { name: 'Previous keepsake' }))
+    expect(shownId()).toBe('img-1')
+    expect(panel().textContent).toContain('4/4')
+  })
+
+  it('viewer Escape closes the panel and returns focus to the tile that opened it', async () => {
+    useGame.setState({ gallery: makeGalleryImages(3) })
+    render(<IdleGalleryView />)
+    const tile = screen.getAllByRole('button', { name: /^View /i })[0]
+    await userEvent.click(tile)
+    expect(screen.getByRole('dialog', { name: 'Keepsake viewer' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keepsake viewer' })).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(tile)
+  })
+
   it('a manual view writes the permanent vault once and reports the real outcome', async () => {
     const img: GalleryImage = {
       id: 'k-manual', url: 'https://example.com/clip.mp4', tags: ['t'], rarityBase: 1,

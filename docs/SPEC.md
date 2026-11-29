@@ -116,9 +116,14 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
 
 ## 1. Core loop
 
-1. An image fills the center "Goon Panel" (fetched from a booru by owned tags).
+1. An image fills the clicker stage (fetched from a booru by owned tags); it is
+   shown whole with `object-contain` and the foe's HP is a colored hairline over
+   the picture. A foe starts at 3 HP and HP grows x1.15 per lifetime KO
+   (`game/battle.ts`).
 2. Click it → +clickPower pts, splat animation, +XP. Every 25th click is a
-   **CRIT** ("cumshot flash") worth x10.
+   **CRIT** ("cumshot flash") worth x3 (`game/economy.ts`). KOs have a disclosed
+   20% chance to drop a random card; cards are redeemed in a one-shot 5s QTE
+   (Accept / Edit / Decline), never in a persistent rack.
 3. Spend pts in the Tag Market / Image Shop / GoonCap Vending Machine.
 4. Owned tags bias which images appear, and decide what the market offers.
 5. Reach Pornification tier thresholds → new titles, UI accents, unlocks.

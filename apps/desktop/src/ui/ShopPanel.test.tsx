@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import ShopPanel from './ShopPanel'
+import ShopPanel, { TagsMini, TagsTab } from './ShopPanel'
 import { useGame } from '../game/store'
 
 vi.mock('../services/booru', () => ({
@@ -83,5 +83,67 @@ describe('ShopPanel category separation tags (REAL / HENTAI)', () => {
     expect(screen.getByText(/Market Discoveries \(1\)/)).toBeInTheDocument()
     fireEvent.click(screen.getByText(/Market Discoveries \(1\)/))
     expect(details.open).toBe(true)
+  })
+})
+
+describe('TagsMini is the sidebar\'s one-line tag owner', () => {
+  it('shows only the pool selector, active count and Add — no market or custom field', () => {
+    useGame.setState({
+      allowReal: true,
+      allowHentai: true,
+      tags: [
+        { name: 'milf', level: 1, base: 10, income: 1, weight: 1, selected: true },
+        { name: 'cyberpunk', level: 0, base: 10, income: 1, weight: 1 },
+      ],
+    })
+    const { container } = render(<TagsMini onAdd={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: /^REAL$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^HENTAI$/ })).toBeInTheDocument()
+    expect(screen.getByTestId('active-tags-count')).toHaveTextContent('Active Tags (1)')
+    expect(screen.getByRole('button', { name: /Add Tag/i })).toBeInTheDocument()
+    expect(screen.queryByTestId('tag-market-discoveries')).toBeNull()
+    expect(screen.queryByLabelText('Search a custom tag')).toBeNull()
+    expect(container.querySelectorAll('button')).toHaveLength(3)
+  })
+
+  it('toggles the pools in place and delegates Add to the modal opener', async () => {
+    const onAdd = vi.fn()
+    useGame.setState({ allowReal: true, allowHentai: true, tags: [] })
+    render(<TagsMini onAdd={onAdd} />)
+
+    await userEvent.click(screen.getByRole('button', { name: /^REAL$/ }))
+    expect(useGame.getState().allowReal).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: /Add Tag/i }))
+    expect(onAdd).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('TagsTab is the single owner of the tag panel', () => {
+  it('lays out selector → active tags → tag market → custom input with no inner tabs', () => {
+    useGame.setState({
+      allowReal: true,
+      allowHentai: true,
+      points: 1000,
+      tags: [
+        { name: 'milf', level: 1, base: 10, income: 1, weight: 1, selected: true },
+        { name: 'cyberpunk', level: 0, base: 10, income: 1, weight: 1 },
+      ],
+    })
+    const { container } = render(<TagsTab />)
+
+    expect(container.querySelector('[role="tablist"]')).toBeNull()
+    const real = screen.getByRole('button', { name: /^REAL$/ })
+    const hentai = screen.getByRole('button', { name: /^HENTAI$/ })
+    const active = screen.getByText(/Active Tags/)
+    const market = screen.getByTestId('tag-market-discoveries')
+    fireEvent.click(screen.getByRole('button', { name: /Add Tag/i }))
+    const input = screen.getByLabelText('Search a custom tag')
+
+    const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(real, hentai)).toBe(true)
+    expect(follows(hentai, active)).toBe(true)
+    expect(follows(active, market)).toBe(true)
+    expect(follows(market, input)).toBe(true)
   })
 })

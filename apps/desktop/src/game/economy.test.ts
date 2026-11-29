@@ -30,10 +30,10 @@ describe('crits (SPEC §1)', () => {
     expect(isCrit(0)).toBe(false)
   })
 
-  it('crit pays x10 click power', () => {
+  it('crit pays x3 click power', () => {
     const input = { ...base }
     expect(clickGain(input, 24, NOW)).toBe(BASE_CLICK)
-    expect(clickGain(input, 25, NOW)).toBe(BASE_CLICK * 10)
+    expect(clickGain(input, 25, NOW)).toBe(BASE_CLICK * 3)
   })
 })
 
@@ -118,8 +118,8 @@ describe('heat combo', () => {
   })
 
   it('clickGain multiplies heat on top of crit', () => {
-    // base click 1; streak 25 -> x1.5; click 25 is also a crit (x10)
-    expect(clickGain(base, 25, NOW, 25)).toBeCloseTo(15)
+    // base click 1; streak 25 -> x1.5; click 25 is also a crit (x3)
+    expect(clickGain(base, 25, NOW, 25)).toBeCloseTo(4.5)
     expect(clickGain(base, 24, NOW, 24)).toBeCloseTo(1.5)
     expect(clickGain(base, 24, NOW, 0)).toBe(1)
   })

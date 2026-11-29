@@ -39,7 +39,8 @@ import { useGame as useIdleGame, syncIdleSaveSlotToIdentity } from "./game/store
 import { mapLimit } from "./services/booru";
 import { vaultPin, vaultHttpUrl } from "./services/vault";
 import { devFetchable } from "./services/imageCache";
-import { hashForView, resolveInitialView, viewFromHash } from "./utils/routing";
+import { hashForNavigation, hashForView, resolveInitialView, viewFromHash } from "./utils/routing";
+import { useGlobalOverlayEscape } from "./hooks/useGlobalOverlayEscape";
 import { playPress } from "./utils/sounds";
 import { useLobby } from "./hooks/useLobby";
 import { UserProfileModal, profilePostsForAuthor } from "./components/UserProfileModal";
@@ -130,6 +131,34 @@ const STORY_PREFETCH_CONCURRENCY = 3;
 const MAX_PROFILE_PICS_IN_MEMORY = 120;
 
 const desktopChatOnLoad = () => false;
+
+/**
+ * The shell viewer has two pieces of state (the open item and an optional
+ * one-shot spectate/post array). They are cleared in ONE place so a stale
+ * single-item array can never be reused by a later, unrelated open.
+ */
+export function clearViewerState(
+  setExpandedItemId: (id: string | null) => void,
+  setSpectateViewerItems: (items: OrbitObject[] | null) => void,
+): void {
+  setExpandedItemId(null);
+  setSpectateViewerItems(null);
+}
+
+/**
+ * A spectate array is only valid while it still addresses the open item. A
+ * close site that forgot to clear it (or a deep link / auto-open that moved to
+ * another id) must fall through to the full library, not show an old picture.
+ */
+export function viewerItemsFor<T extends { id: string }>(
+  expandedItemId: string | null,
+  spectateViewerItems: T[] | null,
+  allViewerItems: T[],
+): T[] {
+  return expandedItemId != null && spectateViewerItems?.some((i) => i.id === expandedItemId)
+    ? spectateViewerItems
+    : allViewerItems;
+}
 
 /**
  * One bounded background reconcile wave (peer online / foreground / interval).
@@ -596,6 +625,20 @@ export default function Home() {
   const [groupPickerOpen, setGroupPickerOpen] = useState(false)
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null)
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+  const [spectateViewerItems, setSpectateViewerItems] = useState<OrbitObject[] | null>(null);
+  // ONE owner for closing the root viewer. Every close path (including the
+  // ones owned by extracted views) routes through here, so the next open
+  // cannot inherit the previous post's one-item array.
+  const closeViewer = useCallback(
+    () => clearViewerState(setExpandedItemId, setSpectateViewerItems),
+    [],
+  );
+  // Views receive this instead of the raw setter: a `null` from any of them
+  // is a close, never just "hide the current item".
+  const setViewerItem = useCallback((id: string | null) => {
+    if (id === null) closeViewer();
+    else setExpandedItemId(id);
+  }, [closeViewer]);
   // Clicking a post opens the fullscreen ImageViewer with JUST that post (not
   // the whole vault), named from the post's author.
   useEffect(() => {
@@ -621,7 +664,6 @@ export default function Home() {
     return () => window.removeEventListener('gmatch-open-image', onOpen);
   }, []);
   const [storyViewerUserId, setStoryViewerUserId] = useState<string | null>(null);
-  const [spectateViewerItems, setSpectateViewerItems] = useState<OrbitObject[] | null>(null);
   const [viewerMessage, setViewerMessage] = useState<ChatMessage | null>(null);
   const [friendsIds, setFriendsIds] = useState<string[]>(() => {
     if (typeof window === 'undefined') return []
@@ -671,8 +713,10 @@ export default function Home() {
     }
     if (targetView === 'games') setGamesSubTab('duel');
     setMainView(targetView);
-    // Keep the URL in sync (pushState so back/forward navigate views).
-    const want = hashForView(targetView);
+    // Keep the URL in sync (pushState so Back/Forward step through views;
+    // never replaceState — that would erase the page we came from). A deep
+    // link's ?post=&comment= survives a nav that stays on the same view.
+    const want = hashForNavigation(targetView, window.location.hash);
     if (window.location.hash !== want) window.history.pushState(null, '', want);
   }, [mainView]);
 
@@ -776,7 +820,7 @@ export default function Home() {
 
   const openCreateCardModal = () => openForge({ needed: Math.max(0, MIN_GAME_CARDS - myCards.length) })
 
-  const openCreateCardWithMedia = (media: { url: string; tags: string[]; name: string; clicker?: boolean }) => openForge({ prefill: media })
+  const openCreateCardWithMedia = (media: { url: string; tags: string[]; name: string; clicker?: boolean; ticketId?: string }) => openForge({ prefill: media })
 
   // Resolve a gallery object to its canonical card id so card detail (and
   // cashout) opens for the user's own cards.
@@ -1311,8 +1355,8 @@ export default function Home() {
   // the lightbox, so the two never stack (and the profile can sit on the
     // shared modal layer instead of floating above the whole app).
   useEffect(() => {
-    if (selectedProfileUser) setExpandedItemId(null)
-  }, [selectedProfileUser])
+    if (selectedProfileUser) closeViewer()
+  }, [selectedProfileUser, closeViewer])
   const [selectedProfilePosts, setSelectedProfilePosts] = useState<FeedPost[]>([])
   const [pmPeer, setPmPeer] = useState<ChatPeer | null>(null)
   /** Normalized partner id; '' when no conversation is open. */
@@ -1367,6 +1411,34 @@ export default function Home() {
   const [transferProgress, setTransferProgress] = useState<string | null>(null);
   const [showStoryModal, setShowStoryModal] = useState(false)
   const { isOpen: showCreateCardModal, needed: createCardNeeded, prefill: cardPrefill, file: forgeFile, openForge, closeForge, updateForge } = useCardForge()
+
+  // The clicker's Edit path registers a one-shot callback here. If the creator
+  // closes WITHOUT creating a card, that callback releases the ticket's busy
+  // flag so Accept/Decline work again. A created card consumes the registration
+  // instead and is announced with the ticket id it came from.
+  const forgeCloseHandlerRef = useRef<(() => void) | null>(null)
+  const registerForgeClose = useCallback((onClosed: () => void) => {
+    forgeCloseHandlerRef.current = onClosed
+    return () => {
+      if (forgeCloseHandlerRef.current === onClosed) forgeCloseHandlerRef.current = null
+    }
+  }, [])
+  const handleCreateCardModalClose = useCallback(() => {
+    const onClosed = forgeCloseHandlerRef.current
+    forgeCloseHandlerRef.current = null
+    closeForge()
+    onClosed?.()
+  }, [closeForge])
+
+  // The app-level overlays that have no Escape owner of their own (kit modals
+  // keep theirs). ONE document-bubble listener closes only the top layer and
+  // gives focus back to whatever opened it; the underlying view is never left
+  // inert. Kit's window-capture owner wins first, so Escape never closes two.
+  useGlobalOverlayEscape(notifOpen, () => setNotifOpen(false));
+  useGlobalOverlayEscape(adminModalOpen, () => setAdminModalOpen(false));
+  useGlobalOverlayEscape(Boolean(lobbyLightboxUrl), () => setLobbyLightboxUrl(null));
+  useGlobalOverlayEscape(showCreatePostModal, () => setShowCreatePostModal(false));
+  useGlobalOverlayEscape(showStoryModal, () => setShowStoryModal(false));
   const [dragAnchorId, setDragAnchorId] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   // Root card-detail host (plan §12): any view dispatches 'gmatch:open-card'
@@ -3632,7 +3704,7 @@ export default function Home() {
   const onPingAttention = useStableCallback(() => { void pingAttention(); });
   const onAddStory = useStableCallback(() => setShowStoryModal(true));
   const onOpenStory = useStableCallback((userId: string) => {
-    setExpandedItemId(null);
+    closeViewer();
     setMainView('feed');
     setStoryViewerUserId(userId);
   });
@@ -3785,8 +3857,13 @@ export default function Home() {
 
   const myPostTags = identity ? deriveProfileTags(feed.serverPosts.filter(p => p.author_id === identity.orbitId), []) : []
 
+  // The dock is loose only while the Watch theater owns the whole viewport:
+  // CSS drops --dock-h to 0 there and the island reuses its recessed reveal.
+  // No new state — one derivation drives both the reservation and the pill.
+  const dockLoose = mainView === 'watch' && watchExplicitFullscreen;
+
   return (
-    <main id="main-content" className="h-[100dvh] max-h-[100dvh] min-h-0 w-full flex flex-col items-center justify-start relative overflow-hidden">
+    <main id="main-content" data-dock-mode={dockLoose ? 'loose' : 'pinned'} className="h-[100dvh] max-h-[100dvh] min-h-0 w-full flex flex-col items-center justify-start relative overflow-hidden">
       <WallpaperBackground
         wallpaperBg={wallpaperBg}
         wallpaperFit={settings.wallpaperFit}
@@ -3800,7 +3877,7 @@ export default function Home() {
 
       {/* Guided tour removed: first login opens the Help modal once. */}
 
-      <div className={hideUiForWallpaper ? "opacity-0 pointer-events-none transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center" : spaceUiDimmed ? "opacity-[0.15] pointer-events-none transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center" : "transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center"}>
+      <div data-gmatch-underlay className={hideUiForWallpaper ? "opacity-0 pointer-events-none transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center" : spaceUiDimmed ? "opacity-[0.15] pointer-events-none transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center" : "transition-opacity duration-150 w-full h-full min-h-0 flex flex-col items-center"}>
         {!identity ? (
           <ErrorBoundary>
             <OnboardingFlow
@@ -4023,7 +4100,7 @@ export default function Home() {
                       toast={toast}
                       setShowSettingsModal={setShowSettingsModal}
                       setFollowersModalState={setFollowersModalState}
-                      setExpandedItemId={setExpandedItemId}
+                      setExpandedItemId={setViewerItem}
                       setMyProfile={setMyProfile}
                       setProfilePics={setProfilePics}
                       loadUsers={loadUsers}
@@ -4063,7 +4140,7 @@ export default function Home() {
                       toast={toast}
                       setSelectedProfileUser={setSelectedProfileUser}
                       setLobbyLightboxUrl={setLobbyLightboxUrl}
-                      setExpandedItemId={setExpandedItemId}
+                      setExpandedItemId={setViewerItem}
                       setPmPeer={setPmPeer}
                       setDmMinimized={setDmMinimized}
                       setMainView={setMainView}
@@ -4227,6 +4304,7 @@ export default function Home() {
                         onAddToStory={(m) => void shareMediaAs(m, 'story')}
                         onCreateCard={openCreateCardWithMedia}
                         onSetWallpaper={handleSetWallpaper}
+                        onCloseForge={registerForgeClose}
                       />
                     </div>
                   )}
@@ -4283,7 +4361,7 @@ export default function Home() {
                       onSetWallpaper={handleSetWallpaper}
                       users={users}
                       identity={identity!}
-                      setExpandedItemId={setExpandedItemId}
+                      setExpandedItemId={setViewerItem}
                       posts={feedPosts}
                       toast={toast}
                       cardByMedia={cardByMedia}
@@ -4322,7 +4400,7 @@ export default function Home() {
                       loadUsers={loadUsers}
                       sendP2PItem={sendP2PItem}
                       setLobbyLightboxUrl={setLobbyLightboxUrl}
-                      setExpandedItemId={setExpandedItemId}
+                      setExpandedItemId={setViewerItem}
                       setSelectedProfileUser={setSelectedProfileUser}
                       setSpectateViewerItems={setSpectateViewerItems}
                       openCreateCardModal={openCreateCardModal}
@@ -4398,9 +4476,9 @@ export default function Home() {
                 {expandedItemId && (
                   <ImageViewer
                     itemId={expandedItemId}
-                    items={spectateViewerItems ?? allViewerItems}
+                    items={viewerItemsFor(expandedItemId, spectateViewerItems, allViewerItems)}
                     identity={identity}
-                    onClose={() => { setExpandedItemId(null); setSpectateViewerItems(null) }}
+                    onClose={closeViewer}
                     onNavigate={(id) => setExpandedItemId(id)}
                     onDelete={handleDelete}
                     onSetWallpaper={handleSetWallpaper}
@@ -4473,7 +4551,7 @@ export default function Home() {
                     onClose={() => setSelectedProfileUser(null)}
                     onOpenStories={(userId) => {
                       setSelectedProfileUser(null);
-                      setExpandedItemId(null);
+                      closeViewer();
                       setMainView('feed');
                       setStoryViewerUserId(userId);
                     }}
@@ -4635,7 +4713,7 @@ export default function Home() {
                 setPmPeer={setPmPeer}
                 setSelectedProfileUser={setSelectedProfileUser}
                 setSelectedIds={setSelectedIds}
-                setExpandedItemId={setExpandedItemId}
+                onCloseViewer={closeViewer}
                 setStoryViewerUserId={setStoryViewerUserId}
                 loadUsers={loadUsers}
                 loadGallery={loadGallery}
@@ -4764,7 +4842,7 @@ export default function Home() {
               roster={roster}
               onRetryPeer={retryPeerTransport}
               selfId={identity?.orbitId}
-              recessed={mainView === 'watch' && watchExplicitFullscreen}
+              recessed={dockLoose}
               displayName={myProfile.displayName || myUser?.display_name || 'You'}
               profilePic={profilePics[identity?.orbitId || ''] || myProfile.pfpUrl}
               onOpenCreatePost={() => { setChatOpen(false); setShowCreatePostModal(true); }}
@@ -4832,8 +4910,19 @@ export default function Home() {
           cardsNeeded={createCardNeeded}
           initialMedia={cardPrefill}
           initialFile={forgeFile}
-          onClose={closeForge}
-          onCreated={() => {
+          onClose={handleCreateCardModalClose}
+          onCreated={(card) => {
+            // Created, not cancelled: the edit ticket is consumed only by an
+            // event that names the very ticket/object this forge came from.
+            const ticketId = (cardPrefill as unknown as { ticketId?: string } | null)?.ticketId
+            forgeCloseHandlerRef.current = null
+            window.dispatchEvent(new CustomEvent('orbit-cards-refresh', {
+              detail: {
+                ticketId,
+                cardId: card.id,
+                mediaObjectId: (card as unknown as { media_object_id?: string }).media_object_id,
+              },
+            }))
             updateForge({ needed: Math.max(0, MIN_GAME_CARDS - (myCards.length + 1)), file: null })
             toast('Card created.', 'success')
           }}
@@ -4869,7 +4958,7 @@ export default function Home() {
         }}
         onSendPm={(user) => setPmPeer(toChatPeer(user))}
         onBlockUser={blockUser}
-        onOpenLightbox={(id) => setExpandedItemId(id)}
+        onOpenLightbox={(id) => setViewerItem(id)}
         onDownloadItem={async (item) => {
           try {
             const res = await orbitFetch(`/api/objects/${item.id}`, {}, identity)

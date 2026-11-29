@@ -4,7 +4,7 @@ import type { ActiveCap, GalleryImage, OwnedTag } from './types'
 
 export const BASE_CLICK = 1
 export const CRIT_EVERY = 25
-export const CRIT_MULT = 10
+export const CRIT_MULT = 3
 export const SHARD_MULT = 0.1
 
 /** Every 25th click is a CRIT (SPEC §1). clickNumber is 1-based. */
@@ -75,7 +75,7 @@ export function clickPower(input: EconomyInput, now: number): number {
   )
 }
 
-/** pts gained by click #clickNumber (applies x10 crit and the heat combo). */
+/** pts gained by click #clickNumber (applies x3 crit and the heat combo). */
 export function clickGain(input: EconomyInput, clickNumber: number, now: number, heatStreak = 0): number {
   return clickPower(input, now) * (isCrit(clickNumber) ? CRIT_MULT : 1) * heatMultiplier(heatStreak)
 }

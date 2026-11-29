@@ -7,6 +7,37 @@ import { createCardFromMedia } from '../utils/cardCollection'
 import { subscribeOrbitWebSocket } from '../utils/orbitWebSocket'
 import { logger } from '../utils/logger';
 import { getStoredActiveDeckId } from '../components/games/DeckBuilder';
+import type { PlayerCardPreview } from '../components/lobby/PlayerRoster';
+
+/** One row of the arena's online roster, including the real-card preview. */
+export interface OnlineUser {
+  id: string
+  display_name: string | null
+  pfp_url: string | null
+  tags: string[]
+  cards?: PlayerCardPreview[]
+  card_count?: number
+}
+
+/**
+ * Dedupe key for the roster snapshot. Card ids AND the full collection count
+ * are part of it: a changed card list (or a count changing while the three
+ * preview ids stay the same) must still update the roster. A plain id/name
+ * signature used to swallow exactly that change.
+ */
+export function onlineUsersSignature(users: OnlineUser[]): string {
+  return users.map((u) => {
+    const cards = u.cards || []
+    return [
+      u.id,
+      u.display_name ?? '',
+      u.pfp_url ?? '',
+      (u.tags || []).join(','),
+      cards.map((c) => c.id).join(','),
+      u.card_count ?? cards.length,
+    ].join(':')
+  }).join(';')
+}
 
 interface OrbitIdentity {
   orbitId: string
@@ -60,7 +91,7 @@ export function useLobby({
   const [loading, setLoading] = useState(true)
   const [specialMatches, setSpecialMatches] = useState<SpecialMatchesResponse>({ active: [], recent: [] })
   const [lobbyName, setLobbyNameState] = useState<string | null>(null)
-  const [onlineUsers, setOnlineUsers] = useState<Array<{ id: string; display_name: string | null; pfp_url: string | null; tags: string[] }>>([])
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([])
   const [spectatingMatchId, setSpectatingMatchId] = useState<string | null>(null)
   const [spectatingSnapshot, setSpectatingSnapshot] = useState<MatchSnapshot | null>(null)
   const [matchChats, setMatchChats] = useState<Record<string, ChatMessage[]>>({})
@@ -161,10 +192,11 @@ export function useLobby({
             setLobbyNameState(data.lobby_name ?? null)
           }
           if (Array.isArray(data.online_users)) {
-            const onlineSig = JSON.stringify(data.online_users)
+            const roster = data.online_users as OnlineUser[]
+            const onlineSig = onlineUsersSignature(roster)
             if (onlineSig !== onlineSigRef.current) {
               onlineSigRef.current = onlineSig
-              setOnlineUsers(data.online_users)
+              setOnlineUsers(roster)
             }
           }
         }
@@ -400,6 +432,10 @@ export function useLobby({
       const now = Date.now()
       if (now - last < 15_000) return
       last = now
+      // Notifications only. Arena roster liveness is server-side: GET /api/lobby
+      // uses a bounded 5-minute Users.last_seen window (routes/lobby.ts), so no
+      // renderer heartbeat POST is needed here. A hidden window never pins
+      // itself online.
       void refreshNotifications()
     }
     const onVisible = () => { if (document.visibilityState === 'visible') pull() }

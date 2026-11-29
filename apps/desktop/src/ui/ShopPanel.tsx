@@ -37,11 +37,12 @@ function loadSavedTab(): ShopTab {
   return 'tags'
 }
 
-/** Tag search / filter input — Cyber-Slate styling. */
+/** Tag search / filter input — one compact field, opaque fill. */
 const TAG_INPUT =
-  'min-w-0 flex-1 rounded-xl border border-edge bg-black/40 px-3 py-1.5 text-xs text-retro-fg outline-none placeholder:text-retro-muted focus:border-retro-accent/60 transition-colors font-mono'
+  'min-w-0 flex-1 rounded-lg border border-edge bg-surface-canvas px-3 py-1.5 text-xs text-retro-fg outline-none placeholder:text-retro-muted focus:border-retro-accent transition-colors font-mono'
 
-function TagsTab() {
+/** Exported so the clicker's green region renders the ONE real tag UI. */
+export function TagsTab() {
   const tags = useGame((s) => s.tags)
   const points = useGame((s) => s.points)
   const fetching = useGame((s) => s.fetching)
@@ -92,8 +93,8 @@ function TagsTab() {
             on
               ? 'border-retro-accent/50 bg-retro-accent/15 text-retro-fg'
               : isOwned
-                ? 'border-edge bg-glass-w5 text-retro-muted hover:text-retro-fg hover:border-edge-strong'
-                : 'border-dashed border-edge-strong bg-transparent text-retro-muted hover:border-retro-accent/40 hover:text-retro-fg'
+                ? 'border-edge bg-surface-canvas text-retro-muted hover:text-retro-fg hover:border-edge-strong'
+                : 'border-dashed border-edge-strong bg-surface-canvas text-retro-muted hover:border-retro-accent hover:text-retro-fg'
           } ${!isOwned && !afford ? 'opacity-40' : ''} ${mergeSel === t.name ? 'ring-1 ring-retro-accent' : ''}`}
         >
           <button
@@ -126,10 +127,10 @@ function TagsTab() {
                 on
                   ? 'bg-success'
                   : isOwned
-                    ? 'bg-glass-w20'
+                    ? 'bg-surface-interactive'
                     : afford
                       ? 'bg-retro-accent'
-                      : 'bg-glass-w20'
+                      : 'bg-surface-interactive'
               }`}
               aria-hidden="true"
             />
@@ -160,8 +161,8 @@ function TagsTab() {
             onClick={() => { playPress(760); toggleFeedCategory('real'); }}
             className={`px-3 py-1 rounded-full text-xs font-mono font-bold tracking-wider transition duration-150 cursor-pointer border ${
               allowReal
-                ? 'border-retro-accent/60 bg-retro-accent/20 text-retro-fg'
-                : 'border-edge bg-glass-w5 text-retro-muted hover:text-retro-fg hover:border-edge-strong'
+                ? 'border-retro-accent bg-retro-accent/20 text-retro-fg'
+                : 'border-edge bg-surface-canvas text-retro-muted hover:text-retro-fg hover:border-edge-strong'
             }`}
             title={allowReal ? 'Real sources active (click to toggle)' : 'Real sources disabled (click to enable)'}
           >
@@ -172,8 +173,8 @@ function TagsTab() {
             onClick={() => { playPress(760); toggleFeedCategory('hentai'); }}
             className={`px-3 py-1 rounded-full text-xs font-mono font-bold tracking-wider transition duration-150 cursor-pointer border ${
               allowHentai
-                ? 'border-retro-accent/60 bg-retro-accent/20 text-retro-fg'
-                : 'border-edge bg-glass-w5 text-retro-muted hover:text-retro-fg hover:border-edge-strong'
+                ? 'border-retro-accent bg-retro-accent/20 text-retro-fg'
+                : 'border-edge bg-surface-canvas text-retro-muted hover:text-retro-fg hover:border-edge-strong'
             }`}
             title={allowHentai ? 'Hentai sources active (click to toggle)' : 'Hentai sources disabled (click to enable)'}
           >
@@ -193,16 +194,48 @@ function TagsTab() {
         <button
           type="button"
           onClick={() => { playPress(720); setSearchOpen((v) => !v); }}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-edge bg-glass-w5 hover:bg-glass-w10 text-xs font-medium text-retro-muted hover:text-retro-fg transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-edge bg-surface-canvas hover:bg-surface-raised text-xs font-medium text-retro-muted hover:text-retro-fg transition-colors cursor-pointer"
         >
           {searchOpen ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
           <span>{searchOpen ? 'Close' : 'Add Tag'}</span>
         </button>
       </div>
 
-      {/* Custom Tag Search Input Box */}
+      {/* Market refresh skeleton */}
+      {fetching && (
+        <div className="flex gap-1.5" role="status" aria-label="Refreshing tag market">
+          <Skeleton className="h-6 w-20 rounded-full" />
+          <Skeleton className="h-6 w-24 rounded-full" />
+        </div>
+      )}
+
+      {/* Owned Tags Pills */}
+      {ownedTags.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto styled-scrollbar pr-0.5">
+          {ownedTags.map(renderTagPill)}
+        </div>
+      ) : (
+        <div className={`${MONO} text-2xs py-2 ${'text-retro-muted'}`} title="Add a custom tag to start a feed">
+          No tags
+        </div>
+      )}
+
+      {/* Market Offers — one more layer, opened only when asked for. */}
+      {marketTags.length > 0 && (
+        <details data-testid="tag-market-discoveries" className="pt-2 border-t border-edge">
+          <summary className={`${MONO} cursor-pointer text-2xs font-bold uppercase tracking-wider text-retro-muted`}>
+            Market Discoveries ({marketTags.length})
+          </summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto styled-scrollbar pr-0.5">
+            {marketTags.map(renderTagPill)}
+          </div>
+        </details>
+      )}
+
+      {/* Custom Tag Search Input — the LAST step: selector, active, market,
+          then the input. Logic is unchanged; only its placement moved. */}
       {searchOpen && (
-        <div className="space-y-2 rounded-xl border border-edge bg-black/40 p-2.5 shadow-inner">
+        <div className="space-y-2 rounded-lg border border-edge bg-surface-canvas p-2.5">
           <div className="flex items-center gap-1.5">
             <input
               className={TAG_INPUT}
@@ -222,7 +255,7 @@ function TagsTab() {
               type="button"
               disabled={fetching || !custom.trim()}
               onClick={submitCustom}
-              className="px-3 py-1.5 rounded-lg border border-retro-accent/40 bg-retro-accent/20 hover:bg-retro-accent/30 text-retro-fg text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-retro-accent bg-retro-accent/20 hover:bg-retro-accent/30 text-retro-fg text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
             >
               Add
             </button>
@@ -230,7 +263,7 @@ function TagsTab() {
               type="button"
               disabled={fetching}
               onClick={() => { playPress(700); void refreshTagMarket(); }}
-              className="p-1.5 rounded-xl border border-edge bg-glass-w5 hover:bg-glass-w10 text-retro-muted hover:text-retro-fg transition-colors cursor-pointer disabled:opacity-40"
+              className="p-1.5 rounded-lg border border-edge bg-surface-canvas hover:bg-surface-raised text-retro-muted hover:text-retro-fg transition-colors cursor-pointer disabled:opacity-40"
               title="Refresh market offers"
             >
               <ArrowClockwise className="w-3.5 h-3.5" />
@@ -239,37 +272,61 @@ function TagsTab() {
           {note && <div className="text-xs text-retro-muted px-1">{note}</div>}
         </div>
       )}
+    </div>
+  )
+}
 
-      {/* Market refresh skeleton */}
-      {fetching && (
-        <div className="flex gap-1.5" role="status" aria-label="Refreshing tag market">
-          <Skeleton className="h-6 w-20 rounded-full" />
-          <Skeleton className="h-6 w-24 rounded-full" />
-        </div>
-      )}
+/**
+ * The sidebar's ONE compact tag line: pool selector, active-tag count and an
+ * Add button. The tag market and the custom-tag field are NOT duplicated here —
+ * they stay in the full `TagsTab` behind the clicker's Tags modal.
+ */
+export function TagsMini({ onAdd }: { onAdd: () => void }) {
+  const tags = useGame((s) => s.tags)
+  const allowReal = useGame((s) => s.allowReal)
+  const allowHentai = useGame((s) => s.allowHentai)
+  const toggleFeedCategory = useGame((s) => s.toggleFeedCategory)
+  const owned = tags.filter((t) => t.level > 0).length
 
-      {/* Owned Tags Pills */}
-      {ownedTags.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto styled-scrollbar pr-0.5">
-          {ownedTags.map(renderTagPill)}
-        </div>
-      ) : (
-        <div className="text-xs text-retro-muted italic py-2">
-          No tags unlocked yet. Tap Add Tag or buy from the market below.
-        </div>
-      )}
+  const chip = (active: boolean) =>
+    `shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-2xs font-mono font-bold tracking-wider transition-colors ${
+      active
+        ? 'border-retro-accent bg-retro-accent/20 text-retro-fg'
+        : 'border-edge bg-surface-canvas text-retro-muted hover:text-retro-fg hover:border-edge-strong'
+    }`
 
-      {/* Market Offers — one more layer, opened only when asked for. */}
-      {marketTags.length > 0 && (
-        <details data-testid="tag-market-discoveries" className="pt-2 border-t border-edge">
-          <summary className={`${MONO} cursor-pointer text-2xs font-bold uppercase tracking-wider text-retro-muted`}>
-            Market Discoveries ({marketTags.length})
-          </summary>
-          <div className="mt-1.5 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto styled-scrollbar pr-0.5">
-            {marketTags.map(renderTagPill)}
-          </div>
-        </details>
-      )}
+  return (
+    <div data-testid="tags-mini" className="flex min-w-0 items-center justify-between gap-2 py-1">
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => { playPress(760); toggleFeedCategory('real') }}
+          className={chip(allowReal)}
+          title={allowReal ? 'Real sources active (click to toggle)' : 'Real sources disabled (click to enable)'}
+        >
+          REAL
+        </button>
+        <button
+          type="button"
+          onClick={() => { playPress(760); toggleFeedCategory('hentai') }}
+          className={chip(allowHentai)}
+          title={allowHentai ? 'Hentai sources active (click to toggle)' : 'Hentai sources disabled (click to enable)'}
+        >
+          HENTAI
+        </button>
+      </div>
+      <span data-testid="active-tags-count" className="min-w-0 truncate text-2xs font-mono uppercase text-retro-muted">
+        Active Tags ({owned})
+      </span>
+      <button
+        type="button"
+        data-testid="tags-add"
+        onClick={() => { playPress(720); onAdd() }}
+        title="Open the Tags panel to manage the tag market and custom tags"
+        className="shrink-0 cursor-pointer rounded-lg border border-edge bg-surface-canvas px-2 py-0.5 text-2xs font-bold text-retro-muted transition-colors hover:text-retro-fg hover:border-edge-strong"
+      >
+        Add Tag
+      </button>
     </div>
   )
 }
@@ -378,16 +435,20 @@ function PrestigeTab() {
         {/* Reset vs Keep Rules */}
         <div className="grid grid-cols-2 gap-2 text-2xs bg-black/40 rounded-xl p-2 border border-edge">
           <div className="space-y-1">
-            <div className="font-bold text-danger-fg flex items-center gap-1">
+            <div
+              className="font-bold text-danger-fg flex items-center gap-1"
+              title="Points, XP, tags and caps reset"
+            >
               <WarningCircle className="w-3 h-3" /> Resets
             </div>
-            <div className="text-retro-muted">Points, XP, Tags, Caps</div>
           </div>
           <div className="space-y-1">
-            <div className="font-bold text-success-fg flex items-center gap-1">
+            <div
+              className="font-bold text-success-fg flex items-center gap-1"
+              title="Keepsakes, shards and trophies stay"
+            >
               <CheckCircle className="w-3 h-3" /> Keeps
             </div>
-            <div className="text-retro-muted">Keepsakes, Shards, Trophies</div>
           </div>
         </div>
 

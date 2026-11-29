@@ -341,10 +341,10 @@ describe('popCap stacking', () => {
 })
 
 describe('clickCell / dropCell edges', () => {
-  it('a crit click on a square lands x10 damage', () => {
+  it('a crit click on a square lands x3 damage', () => {
     useGame.setState({ queue: dozen(), grid: [], clicks: 24 })
     useGame.getState().setViewMode('grid')
-    // Toughen the first square so the x10 crit damages instead of KOs.
+    // Toughen the first square so the x3 crit damages instead of KOs.
     useGame.setState({
       grid: useGame.getState().grid.map((c, i) => (i === 0 ? { ...c, hp: 100, maxHp: 100 } : c)),
     })
@@ -353,7 +353,7 @@ describe('clickCell / dropCell edges', () => {
     expect(r.crit).toBe(true)
     expect(useGame.getState().crits).toBe(1)
     expect(before - useGame.getState().grid[0].hp).toBe(r.gain)
-    expect(r.gain).toBe(10)
+    expect(r.gain).toBe(3)
   })
 
   it('a crit click that KOs a square pays the kill bonus', () => {

@@ -1,0 +1,137 @@
+/* Replaced old clicker layout: the legacy `.goon-panel` / `.goon-image` plates
+   from goongrid.css and the scattered `.clicker` / `.stage` / `.sidebar` /
+   `.feed` sizing. One image-first grid lives here. The layout keyframes stay in
+   grid-animations.css; only the HP pulse keyframes live beside the fill they
+   animate. Literal 8px/24px are the --space-2/--space-6 steps. */
+
+/* Floating tab: 12px of breathing room on ALL four edges. The 24px subtracted
+   from the height is the two vertical margins, so the card never spills past
+   the viewport (no document scroll) in either dock mode. The surface is the
+   SOLID canvas token — never the alpha-driven raised tier — so a desktop
+   wallpaper can never bleed through the clicker. */
+.clicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  margin: 12px;
+  height: calc(100dvh - var(--header-h, 36px) - var(--dock-h, 0px) - 24px);
+  overflow: hidden;
+  background: var(--color-surface-canvas);
+}
+.clicker.sidebar-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
+/* The shell wraps GoonPanel in ONE .stage cell, and the panel's stage is ONE
+   full-height media row: no second track, no gap, no padding. The HP hairline
+   is painted INSIDE .stage-media, over the picture, so it costs no layout. */
+.clicker > .stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+/* A contained picture leaves side bands; they are the STAGE surface, not a
+   hole a desktop wallpaper can show through. One SOLID theme token — the
+   alpha-driven raised tier drops to 0.35 when the player lowers opacity, so it
+   cannot be used here. The media (object-fit: contain) paints above it. No
+   derived colour variable is set on this surface, so the token is the whole
+   answer — no JS/state needed. */
+.stage-media {
+  position: relative;
+  min-height: 0;
+  background: var(--color-surface-canvas);
+}
+.stage-media > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--color-surface-canvas);
+}
+.sidebar .feed { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 32px edge controls: hidden until the media or the button is engaged. */
+.stage-nav {
+  position: absolute;
+  top: 50%;
+  /* Above the z-20 scoring layer: the arrows stay clickable while the rest
+     of the media is one press target. */
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--color-surface-canvas);
+  color: var(--color-retro-fg);
+  opacity: 0;
+  translate: 0 -50%;
+  transition: opacity var(--motion-duration-micro) var(--motion-ease-fade);
+}
+.stage-nav.prev { left: 8px; }
+.stage-nav.next { right: 8px; }
+/* 44px invisible hit box (--tap-target): compact glyph, platform-size target. */
+.stage-nav::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--tap-target);
+  height: var(--tap-target);
+  translate: -50% -50%;
+}
+.stage-nav:hover,
+.stage-nav:focus-visible,
+.stage-media:hover .stage-nav,
+.stage-media:focus-visible .stage-nav,
+.stage-media:focus-within .stage-nav { opacity: 1; }
+
+/* Stats read as aligned numerals, never a drifting column. The HP readout is
+   MONO (tabular-nums) in the JSX chip, so no extra rule is needed here. */
+.clicker .stats { font-variant-numeric: tabular-nums; }
+
+/* HP hairline: the fill GROWS via a composited scaleX, never by animating
+   `width` (which relayouts the overlay on every hit). The inline style carries
+   `scaleX(pct/100)`; origin-left makes a drain read as a bar shrinking toward
+   the left edge, and the short transition smooths each step. */
+.hp-hairline-fill {
+  transform-origin: left center;
+  transition: transform 160ms ease-out;
+}
+
+/* One-shot damage throb on the hairline: opacity + scaleY only, 160ms, no
+   loop. Two byte-identical keyframes, alternating by hit parity, restart the
+   pulse IN PLACE — no remount, so the scaled fill keeps its own transition. */
+@keyframes gg-hp-pulse-a {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  45% { opacity: 0.35; transform: scaleY(0.35); }
+}
+@keyframes gg-hp-pulse-b {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  45% { opacity: 0.35; transform: scaleY(0.35); }
+}
+.hp-pulse-a { animation: gg-hp-pulse-a 160ms ease-out; }
+.hp-pulse-b { animation: gg-hp-pulse-b 160ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-nav { transition: none; }
+  .hp-hairline-fill { transition: none; }
+  .hp-pulse-a, .hp-pulse-b { animation: none; }
+}

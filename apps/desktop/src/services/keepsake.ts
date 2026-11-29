@@ -2,8 +2,10 @@
 
 import { mediaUrlToCachedFile } from '../utils/cacheMedia';
 import { registerLocalObject, getLocalObject, sha256HexBlob } from '../utils/p2pSwarm';
-import { vaultPin, vaultGet } from './vault';
-import type { PermanentMediaDeps } from '../utils/mediaVault';
+import { vaultPin, vaultGet, vaultProbe, vaultHttpUrl } from './vault';
+import type { VaultProbe } from './vault';
+import { cachedImageFor } from '../services/imageCache';
+import { permanentRefFor, type PermanentMediaDeps } from '../utils/mediaVault';
 import type { GalleryImage } from '../game/types';
 
 export interface KeepsakePersistResult {
@@ -431,4 +433,116 @@ export function resolveKeepsakeLocal(
       // Legacy record: never verified, recovery not yet attempted.
       return { kind: 'missing', legacy: true };
   }
+}
+
+/**
+ * The ONE honest media resolver for a gallery keep / card (CardRack, gallery).
+ * It returns a PLAYABLE LOCAL url or null — never a provider hotlink, never a
+ * broken `blob:` string, never a spinner that outlives the lookup.
+ *
+ * Ladder, strict precedence:
+ *   1. encrypted vault by content ref (`vault://f/<hash>`), converted to the
+ *      Windows loopback http URL the <img>/<video> can actually load;
+ *   2. durable object store (IndexedDB via getLocalObject);
+ *   3. encrypted disk cache (gmcache:// via cachedImageFor);
+ *   4. LAST, only for an http(s) source: fetch the bytes and persist them
+ *      durably (persistKeepsake, which reads back + hashes), then hand back the
+ *      LOCAL url of the persisted bytes — not the remote URL.
+ *
+ * Every layer that misses falls through; if none holds bytes the result is
+ * null and the caller DELETES the row and paints a solid empty slot
+ * (`removeGalleryImage`). No broken image ever reaches the screen.
+ */
+export interface ResolvedKeepsakeBytes {
+  url: string
+  source: 'vault' | 'idb' | 'gmcache' | 'booru'
+}
+
+/** Injectable steps; the defaults are the repo's existing helpers. */
+export interface KeepsakeBytesDeps {
+  probe: (ref: string) => Promise<VaultProbe>
+  httpUrl: (url: string) => Promise<string | null>
+  object: (id: string) => Promise<Blob | null>
+  cached: (url: string) => string | undefined
+  ensure: (url: string, kind: 'image' | 'video') => Promise<KeepsakePersistResult>
+}
+
+const defaultBytesDeps: KeepsakeBytesDeps = {
+  probe: (ref) => vaultProbe(ref),
+  httpUrl: (url) => vaultHttpUrl(url),
+  object: (id) => getLocalObject(id),
+  cached: (url) => cachedImageFor(url),
+  ensure: (url, kind) => persistKeepsake(url, {}, kind),
+}
+
+function mintLocalUrl(blob: Blob): string {
+  const url = URL.createObjectURL(blob)
+  trackLocalUrl(url)
+  return url
+}
+
+export async function resolveKeepsakeBytes(
+  img: GalleryImage,
+  deps: Partial<KeepsakeBytesDeps> = {},
+): Promise<ResolvedKeepsakeBytes | null> {
+  const d = { ...defaultBytesDeps, ...deps }
+  const key = String(img.url || '').trim()
+  const ref = String(img.localRef || '').trim()
+  const addr = permanentRefFor(key) || ''
+  const kind = img.kind === 'video' ? 'video' : 'image'
+
+  // 1. Encrypted vault. The keep's own content ref is tried first, then the
+  //    address inside a descriptor url, then a legacy vault:// source, then
+  //    the source url itself (legacy rows keyed by url).
+  try {
+    const candidates = [
+      ref ? `vault://f/${ref}` : '',
+      addr ? `vault://f/${addr}` : '',
+      /^vault:\/\//i.test(key) ? key : '',
+      key,
+    ].filter(Boolean)
+    for (const candidate of candidates) {
+      const hit = await d.probe(candidate)
+      if (hit.state !== 'local') continue
+      const local = hit.local.startsWith('vault://')
+        ? (await d.httpUrl(hit.local)) || hit.local
+        : hit.local
+      if (isLocalValue(local, key)) return { url: local, source: 'vault' }
+    }
+  } catch { /* vault unavailable: fall through */ }
+
+  // 2. Durable object store (IndexedDB, vault-backed content store).
+  try {
+    for (const id of [ref, addr, key]) {
+      if (!id) continue
+      const blob = await d.object(id)
+      if (blob && blob.size > 0) return { url: mintLocalUrl(blob), source: 'idb' }
+    }
+  } catch { /* store unavailable: fall through */ }
+
+  // 3. Encrypted disk cache (session-resolved gmcache:// url).
+  try {
+    if (key) {
+      const local = d.cached(key)
+      if (isLocalValue(local, key)) return { url: local as string, source: 'gmcache' }
+    }
+  } catch { /* cache unavailable: fall through */ }
+
+  // 4. Booru is the LAST layer and only for an http(s) link. Fetch + persist
+  //    + read-back happen inside persistKeepsake; nothing is returned as a
+  //    hotlink. The url handed back points at the persisted bytes.
+  if (/^https?:\/\//i.test(key)) {
+    try {
+      const result = await d.ensure(key, kind)
+      if (result.status === 'local' && result.ref) {
+        const http = await d.httpUrl(`vault://f/${result.ref}`).catch(() => null)
+        if (http && isLocalValue(http, key)) return { url: http, source: 'booru' }
+        const blob = await d.object(result.ref).catch(() => null)
+        if (blob && blob.size > 0) return { url: mintLocalUrl(blob), source: 'booru' }
+      }
+    } catch { /* nothing was persisted */ }
+  }
+
+  // Nothing holds the bytes: the caller removes the row. Never a broken image.
+  return null
 }

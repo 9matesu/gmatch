@@ -285,7 +285,7 @@ describe('feed battle', () => {
     expect(s.defeated).toBe(1)
     expect(s.points).toBeGreaterThan(0) // click pts + kill bonus
     expect(s.current?.id).toBe('b2') // next foe steps up at full scaled HP
-    expect(s.foeMaxHp).toBeGreaterThan(8)
+    expect(s.foeMaxHp).toBeGreaterThan(3)
     expect(s.foeHp).toBe(s.foeMaxHp)
   })
 

@@ -1,7 +1,7 @@
-/* gMatch idle — keyframes only (all component styling lives in Tailwind
-   utilities on the JSX). Imported by GridWorkspace; referenced via Tailwind
-   arbitrary animate-[...] utilities. Game semantics (crit, float numbers, HP-low)
-   are retained with crisp telemetry highlights. */
+/* gMatch clicker — keyframes only. Layout lives in clicker.css, which replaces
+   the old `.goon-panel` / `.goon-image` plates and the scattered Tailwind sizing
+   on `.clicker` / `.stage` / `.sidebar` / `.feed`. Referenced via Tailwind
+   arbitrary animate-[...] utilities; only keyframes still in use are kept. */
 
 @keyframes gg-dot-spin {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -81,17 +81,6 @@
   }
 }
 
-/* Affordable highlight — crisp monochrome zinc highlight */
-@keyframes gg-pulse {
-  0%,
-  100% {
-    border-color: rgba(255, 255, 255, 0.3);
-  }
-  50% {
-    border-color: rgba(255, 255, 255, 0.85);
-  }
-}
-
 /* ── Gacha hit sequence ──────────────────────────────────────────────────────
    All four are transform/opacity only. The a/b pairs are byte-identical:
    alternating the animation NAME restarts the effect in place, so the media
@@ -104,12 +93,6 @@
 @keyframes gg-white-flash-b {
   0% { opacity: var(--gg-flash-peak, 0.5); }
   100% { opacity: 0; }
-}
-
-/* Death dissolve: the drained foe melts away over the incoming one. */
-@keyframes gg-gacha-ko {
-  0% { opacity: 1; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1.06); }
 }
 
 /* Reward card reveal — one authored entrance, easing out from visible. */

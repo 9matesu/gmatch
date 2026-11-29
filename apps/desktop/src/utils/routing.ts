@@ -50,9 +50,23 @@ export function viewFromHash(hash: string): RoutedView | null {
   return isRoutedView(v) ? v : null
 }
 
-/** Canonical hash for a view. */
-export function hashForView(view: RoutedView): string {
-  return `#/${view}`
+/** Canonical hash for a view. An optional query keeps deep links
+ *  (`#/feed?post=<id>&comment=<id>`) intact when a nav stays on the same view. */
+export function hashForView(view: RoutedView, query?: string): string {
+  const q = query ? `?${query.replace(/^\?/, '')}` : ''
+  return `#/${view}${q}`
+}
+
+/**
+ * Hash for an internal navigation. Every internal nav pushes this hash, so the
+ * browser's own Back/Forward walks the view history. A deep-link query belongs
+ * to its view: keep it when the nav stays there, drop it when the view changes
+ * (a later Back restores the original entry, query included).
+ */
+export function hashForNavigation(target: RoutedView, currentHash: string): string {
+  const current = viewFromHash(currentHash)
+  const query = current === target ? currentHash.split('?')[1]?.split('#')[0] : undefined
+  return hashForView(target, query)
 }
 
 /**

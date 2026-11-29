@@ -240,6 +240,21 @@ describe('CommandIsland styling & layout compliance', () => {
     expect(nav.className).not.toContain('flex-1');
   });
 
+  it('a loose dock only adds the shared recessed class — still fixed, still in the same z layer', () => {
+    const { rerender } = render(<CommandIsland mainView="feed" setMainView={vi.fn()} />);
+    const nav = screen.getByRole('navigation', { name: 'Command Island' });
+    expect(nav.className).not.toContain('island-recessed');
+
+    rerender(<CommandIsland mainView="watch" setMainView={vi.fn()} recessed />);
+    expect(nav.className).toContain('island-recessed');
+    // The reveal is CSS opacity on this very element (hover / focus-within):
+    // no hidden attribute, no second wrapper, no moved or resized pill.
+    expect(nav.className).toContain('fixed bottom-5');
+    expect(nav.className).toContain('z-[var(--z-dropdown)]');
+    expect(nav).not.toHaveAttribute('hidden');
+    expect(nav.parentElement?.querySelector('.island-recessed')).toBe(nav);
+  });
+
   it('servers button is uncolored and does not have text-retro-online green', async () => {
     render(<CommandIsland mainView="feed" setMainView={vi.fn()} />);
     openMore();

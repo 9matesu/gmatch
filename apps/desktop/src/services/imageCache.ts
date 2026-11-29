@@ -33,6 +33,7 @@ interface Bridge {
   clearCache?: () => Promise<{ files: number; bytes: number }>
   clearFeedCache?: () => Promise<void>
   evictImage?: (url: string) => Promise<{ ok: boolean }>
+  onCacheUpdated?: (cb: () => void) => () => void
 }
 
 function bridge(): Bridge | null {
@@ -227,6 +228,18 @@ export async function resolveImageNow(url: string): Promise<string> {
  * index, so it survives a relaunch — the bytes live in the encrypted disk LRU
  * and each row carries the local (gmcache://) url that serves them.
  */
+/**
+ * True only when the Electron bridge exposes the real on-disk cache.
+ *
+ * `listCachedPictures()` returns [] for BOTH a fresh cache and a browser dev
+ * build with no bridge, so the viewer needs this to tell the two apart: an
+ * honest "unavailable" line instead of a grid that implies the device holds
+ * nothing. No fabricated rows, no offline SVG stand-ins.
+ */
+export function isCacheAvailable(): boolean {
+  return Boolean(bridge()?.cacheList)
+}
+
 export async function listCachedPictures(): Promise<CachedPicture[]> {
   const b = bridge()
   if (!b?.cacheList) return []
@@ -235,6 +248,23 @@ export async function listCachedPictures(): Promise<CachedPicture[]> {
     return Array.isArray(res?.items) ? res.items : []
   } catch {
     return []
+  }
+}
+
+/**
+ * Subscribe to real cache writes from the main process.
+ *
+ * The event means "new bytes are on disk and the index was saved" — a viewer
+ * or stats panel should RE-READ, not fetch anything. Returns an unsubscribe
+ * function; a browser dev build with no bridge gets a harmless no-op.
+ */
+export function onCacheUpdated(cb: () => void): () => void {
+  const b = bridge()
+  if (!b?.onCacheUpdated) return () => {}
+  try {
+    return b.onCacheUpdated(() => { try { cb() } catch {} })
+  } catch {
+    return () => {}
   }
 }
 

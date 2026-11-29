@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearImageCache, devFetchable, imageCacheStats, prefetchImages, resolveImage, resolveImageNow, _test } from './imageCache'
+import { clearImageCache, devFetchable, imageCacheStats, isCacheAvailable, prefetchImages, resolveImage, resolveImageNow, _test } from './imageCache'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -91,7 +91,25 @@ describe('imageCache (no backends)', () => {
     vi.stubGlobal('window', undefined)
     vi.stubGlobal('indexedDB', undefined)
     await expect(imageCacheStats()).resolves.toEqual({ files: 0, bytes: 0, backend: 'none' })
+    expect(isCacheAvailable()).toBe(false)
     await expect(clearImageCache()).resolves.toEqual({ files: 0, bytes: 0, backend: 'disk' })
+  })
+
+  it('reveals a bridge-less browser dev build so the viewer can say so', () => {
+    vi.stubGlobal('window', { gmatch: {} })
+    expect(isCacheAvailable()).toBe(false)
+    vi.stubGlobal('window', { gmatch: { cacheList: vi.fn(async () => ({ items: [] })) } })
+    expect(isCacheAvailable()).toBe(true)
+  })
+
+  it('Clear invokes the preload clearCache method wired to cache:clear', async () => {
+    // preload.cjs: clearCache: () => ipcRenderer.invoke('cache:clear'). The
+    // renderer can only reach that channel through this bridge method, so a
+    // Clear button that does not call it is a dead control.
+    const clearCache = vi.fn(async () => ({ files: 0, bytes: 0 }))
+    vi.stubGlobal('window', { gmatch: { clearCache } })
+    await clearImageCache()
+    expect(clearCache).toHaveBeenCalledTimes(1)
   })
 
   it('uses the Electron memory bridge when present', async () => {

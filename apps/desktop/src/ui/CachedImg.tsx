@@ -60,12 +60,22 @@ export default function CachedImg({ src: rawSrc, fallbackSrc, onError, onLoading
     thumb && inView && display && !cacheThumbed && isThumbEligible(display) && generated.pending,
   )
   const [thumbFailed, setThumbFailed] = useState(false)
+  // A source that terminally failed is remembered so the same bad url can
+  // never be retried (no loop) and is no longer painted (no broken-image icon).
+  const failedSources = useRef<Set<string>>(new Set())
+  const [hidden, setHidden] = useState(false)
+  const [fallbackActive, setFallbackActive] = useState(false)
   useEffect(() => {
     // Reset on a different SOURCE, never on the painted url: resetting when the
     // paint changes would re-arm the failed thumbnail and loop forever.
     setThumbFailed(false)
+    setHidden(false)
+    setFallbackActive(false)
+    failedSources.current.clear()
   }, [display])
-  const finalSrc = thumbFailed ? display : paintSrc
+  const chosen = thumbFailed ? display : paintSrc
+  const shownSrc = fallbackActive && fallbackSrc ? fallbackSrc : chosen
+  const finalSrc = hidden ? undefined : shownSrc
 
   // Consumers (the story ring avatars) need to know "still decoding" vs
   // "painted" — without this a caller literally cannot tell an empty box from a
@@ -137,11 +147,21 @@ export default function CachedImg({ src: rawSrc, fallbackSrc, onError, onLoading
           setThumbFailed(true)
           return
         }
+        const bad = finalSrc
+        // A source we already declared dead never fires another callback or
+        // gets another chance: no retry storm, no repeated onError.
+        if (!bad || failedSources.current.has(bad)) return
+        failedSources.current.add(bad)
         notifyRef.current?.(false)
-        if (fallbackSrc && e.currentTarget.src !== fallbackSrc) {
-          e.currentTarget.src = fallbackSrc
+        // One fallback attempt with a DIFFERENT source (the offline SVG).
+        if (fallbackSrc && fallbackSrc !== bad && !failedSources.current.has(fallbackSrc) && !fallbackActive) {
+          setFallbackActive(true)
           return
         }
+        // Terminal: stop painting the broken source and tell the caller once.
+        // The caller removes the row and paints a solid slot; no broken image
+        // icon is ever shown to the player.
+        setHidden(true)
         onError?.(e)
       }}
     />

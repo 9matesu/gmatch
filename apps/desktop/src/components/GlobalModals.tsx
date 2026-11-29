@@ -68,7 +68,9 @@ export interface GlobalModalsProps {
   setPmPeer: (peer: ChatPeer | null) => void;
   setSelectedProfileUser: (user: User | null) => void;
   setSelectedIds: (ids: Set<string>) => void;
-  setExpandedItemId: (id: string | null) => void;
+  /** The shell's single viewer-close path: clears the item AND its one-shot
+   *  spectate/post array, so a later open cannot inherit a stale picture. */
+  onCloseViewer: () => void;
   setStoryViewerUserId: (id: string | null) => void;
 
   loadUsers: () => any;
@@ -89,7 +91,7 @@ export interface GlobalModalsProps {
 }
 
 export function GlobalModals(props: GlobalModalsProps) {
-  const { identity, users, profilePics, settings, updateSettings, setMyProfile, stories, activeVirusHack, setActiveHacks, followingIds, items, identityModalMode, setIdentityModalMode, exportIdentity, loginWithExportedId, clearIdentity, handleFullConfigDownload, handleFullConfigRestore, showHelpModal, setShowHelpModal, showFlashModal, setShowFlashModal, showSettingsModal, setShowSettingsModal, settingsInitialTab = 'preferences', showCreatePostModal, setShowCreatePostModal, createPostInitialData, setCreatePostInitialData, showStoryModal, setShowStoryModal, followersModalState, setFollowersModalState, showCoffee, manualCoffeeOpen, triggerReason, dismissCoffee, setManualCoffeeOpen, handleSetMainView, setMainView, setDmMinimized, setPmPeer, setSelectedProfileUser, setSelectedIds, setExpandedItemId, setStoryViewerUserId, loadUsers, loadGallery, loadStories, loadServerFeed, toggleFollowUser, toast, lobby } = props;
+  const { identity, users, profilePics, settings, updateSettings, setMyProfile, stories, activeVirusHack, setActiveHacks, followingIds, items, identityModalMode, setIdentityModalMode, exportIdentity, loginWithExportedId, clearIdentity, handleFullConfigDownload, handleFullConfigRestore, showHelpModal, setShowHelpModal, showFlashModal, setShowFlashModal, showSettingsModal, setShowSettingsModal, settingsInitialTab = 'preferences', showCreatePostModal, setShowCreatePostModal, createPostInitialData, setCreatePostInitialData, showStoryModal, setShowStoryModal, followersModalState, setFollowersModalState, showCoffee, manualCoffeeOpen, triggerReason, dismissCoffee, setManualCoffeeOpen, handleSetMainView, setMainView, setDmMinimized, setPmPeer, setSelectedProfileUser, setSelectedIds, onCloseViewer, setStoryViewerUserId, loadUsers, loadGallery, loadStories, loadServerFeed, toggleFollowUser, toast, lobby } = props;
 
 
 
@@ -235,7 +237,7 @@ export function GlobalModals(props: GlobalModalsProps) {
             if (target) setSelectedProfileUser(target);
           }}
           onOpenStory={(uId) => {
-            setExpandedItemId(null);
+            onCloseViewer();
             setMainView('feed');
             setStoryViewerUserId(uId);
           }}

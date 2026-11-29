@@ -1,10 +1,21 @@
 "use client"
 
 import { useMemo } from 'react'
+import { Layers } from 'lucide-react'
 import { parseTags, type User } from '@orbit/shared'
 import { isUserOnline } from '../../utils/presence'
 import { usePresence } from '../../game/presenceStore'
 import { Avatar } from '../Avatar'
+import { RARITY } from '../../ui/tokens'
+
+/** Bounded real-card preview from the lobby roster (no cards are invented). */
+export interface PlayerCardPreview {
+  id: string
+  name: string | null
+  rarity: string
+  frame: string
+  value: number
+}
 
 interface PlayerInfo {
   id: string
@@ -14,6 +25,8 @@ interface PlayerInfo {
   queueStatus: 'in_match' | 'in_queue' | 'idle' | 'online'
   activeMatchId?: string
   matchRound?: number
+  cards?: PlayerCardPreview[]
+  card_count?: number
 }
 
 type Segment =
@@ -30,6 +43,42 @@ export interface PlayerRosterProps {
   onSpectate?: (matchId: string) => void
   loading?: boolean
   state?: unknown
+}
+
+function CardStrip({ cards, cardCount }: { cards?: PlayerCardPreview[]; cardCount?: number }) {
+  if (!cards || cards.length === 0) return null
+  const remaining = Math.max(0, (cardCount ?? cards.length) - cards.length)
+  return (
+    <div
+      data-testid="player-cards"
+      className="flex items-center gap-1 min-w-0 mt-0.5"
+      aria-label={`${cardCount ?? cards.length} cards`}
+    >
+      {cards.slice(0, 3).map((card) => {
+        const rarity = RARITY[card.rarity as keyof typeof RARITY] || RARITY.common
+        return (
+          <span
+            key={card.id}
+            data-testid="player-card"
+            title={`${card.name?.trim() || 'Card'} · ${card.rarity || 'common'}`}
+            className={`inline-flex items-center gap-0.5 min-w-0 max-w-[72px] px-1 py-0.5 rounded border border-edge bg-surface-raised text-2xs ${rarity}`}
+          >
+            <Layers className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{card.name?.trim() || 'Card'}</span>
+          </span>
+        )
+      })}
+      {remaining > 0 && (
+        <span
+          data-testid="player-card-count"
+          title={`${remaining} more cards`}
+          className="shrink-0 font-mono text-2xs text-retro-muted"
+        >
+          +{remaining}
+        </span>
+      )}
+    </div>
+  )
 }
 
 function PlayerTile({
@@ -156,6 +205,7 @@ function PlayerTile({
             {player.display_name?.trim() || 'Unknown User'}
           </span>
         </button>
+        <CardStrip cards={player.cards} cardCount={player.card_count} />
         <div className="flex items-center gap-1 min-w-0 mt-0.5">
           {(() => {
             const tags = parseTags(player.tags)

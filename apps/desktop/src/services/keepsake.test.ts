@@ -3,7 +3,7 @@ import type { GalleryImage } from '../game/types';
 import {
   persistKeepsake, resolveFreshLocalUrl, resolveKeepsakeLocal, resolveLocalMedia,
   releaseLocalUrl, retainLocalUrl, _resetLocalUrls, _resetLocalLookups, keepsakeLocalSettled,
-  saveMediaAsKeepsake,
+  saveMediaAsKeepsake, resolveKeepsakeBytes,
 } from './keepsake';
 import { _resetPermanentMedia, type PermanentMediaDeps } from '../utils/mediaVault';
 import { sha256HexBlob } from '../utils/p2pSwarm';
@@ -356,6 +356,112 @@ describe('local lookup settlement (tile status)', () => {
     expect(keepsakeLocalSettled('https://provider/x.jpg')).toBe(false)
   })
 });
+
+describe('resolveKeepsakeBytes (one honest ladder, no broken images)', () => {
+  const REF = 'a'.repeat(64)
+  const makeImg = (over: Partial<GalleryImage> = {}): GalleryImage => ({
+    id: 'k1', url: 'https://booru.example/pic.jpg', tags: [], rarityBase: 0, clicks: 0,
+    rarity: 'Common', kind: 'image', ...over,
+  })
+  const absent = async () => ({ state: 'absent' as const })
+  const persisted = { status: 'local' as const, ref: REF, via: 'idb' as const, bytes: 10 }
+  const failed = { status: 'failed' as const, reason: 'fetch' }
+
+  /** All four layers wired to fakes; the test turns each on/off explicitly. */
+  function ladder(over: Record<string, unknown> = {}) {
+    return {
+      probe: vi.fn(absent),
+      httpUrl: vi.fn(async (u: string) => (u.startsWith(`vault://f/${REF}`) ? `http://127.0.0.1:9/f/${REF}.jpg` : null)),
+      object: vi.fn(async () => null),
+      cached: vi.fn(() => undefined),
+      ensure: vi.fn(async () => failed),
+      ...over,
+    }
+  }
+
+  beforeEach(() => {
+    _resetLocalUrls()
+    URL.createObjectURL = vi.fn(() => 'blob:resolved')
+  })
+  afterEach(() => {
+    _resetLocalUrls()
+    vi.restoreAllMocks()
+  })
+
+  it('layer 1: the encrypted vault wins and is handed out as a loopback URL', async () => {
+    const d = ladder({
+      probe: vi.fn(async (u: string) =>
+        u === `vault://f/${REF}` ? { state: 'local', local: `vault://f/${REF}.jpg` } : absent(),
+      ),
+      object: vi.fn(async () => new Blob(['x'])),
+      cached: vi.fn(() => 'gmcache://f/pic.jpg'),
+      ensure: vi.fn(async () => persisted),
+    })
+    await expect(resolveKeepsakeBytes(makeImg({ localRef: REF }), d)).resolves.toEqual({
+      url: `http://127.0.0.1:9/f/${REF}.jpg`, source: 'vault',
+    })
+    expect(d.object).not.toHaveBeenCalled()
+    expect(d.cached).not.toHaveBeenCalled()
+    expect(d.ensure).not.toHaveBeenCalled()
+  })
+
+  it('layer 2: durable IDB bytes win over gmcache and booru', async () => {
+    const d = ladder({
+      object: vi.fn(async () => new Blob(['bytes'], { type: 'image/jpeg' })),
+      cached: vi.fn(() => 'gmcache://f/pic.jpg'),
+      ensure: vi.fn(async () => persisted),
+    })
+    await expect(resolveKeepsakeBytes(makeImg(), d)).resolves.toEqual({ url: 'blob:resolved', source: 'idb' })
+    expect(d.cached).not.toHaveBeenCalled()
+    expect(d.ensure).not.toHaveBeenCalled()
+  })
+
+  it('layer 3: gmcache wins over the booru fallback', async () => {
+    const d = ladder({
+      cached: vi.fn(() => 'gmcache://f/pic.jpg'),
+      ensure: vi.fn(async () => persisted),
+    })
+    await expect(resolveKeepsakeBytes(makeImg(), d)).resolves.toEqual({ url: 'gmcache://f/pic.jpg', source: 'gmcache' })
+    expect(d.ensure).not.toHaveBeenCalled()
+  })
+
+  it('layer 4: booru is last — fetch+persist, and the returned URL is local, never the hotlink', async () => {
+    const d = ladder({ ensure: vi.fn(async () => persisted) })
+    const out = await resolveKeepsakeBytes(makeImg(), d)
+    expect(out).toEqual({ url: `http://127.0.0.1:9/f/${REF}.jpg`, source: 'booru' })
+    expect(out!.url).not.toBe('https://booru.example/pic.jpg')
+    expect(d.ensure).toHaveBeenCalledWith('https://booru.example/pic.jpg', 'image')
+    expect(d.httpUrl).toHaveBeenCalledWith(`vault://f/${REF}`)
+  })
+
+  it('layer 4: a video keep passes its kind to the persist route', async () => {
+    const d = ladder({ ensure: vi.fn(async () => persisted) })
+    await resolveKeepsakeBytes(makeImg({ url: 'https://booru.example/clip.mp4', kind: 'video' }), d)
+    expect(d.ensure).toHaveBeenCalledWith('https://booru.example/clip.mp4', 'video')
+  })
+
+  it('returns null when every layer misses and there is no http link (caller deletes the row)', async () => {
+    const d = ladder()
+    expect(await resolveKeepsakeBytes(makeImg({ url: 'magnet:?xt=urn:btih:abc' }), d)).toBeNull()
+    expect(d.ensure).not.toHaveBeenCalled()
+    // A provider URL that could not be persisted is also null, never a hotlink.
+    expect(await resolveKeepsakeBytes(makeImg(), d)).toBeNull()
+  })
+
+  it('IDB-only persist (no vault bridge) still yields playable bytes, never a deletion', async () => {
+    const d = ladder({
+      ensure: vi.fn(async () => persisted),
+      httpUrl: vi.fn(async () => null),
+      object: vi.fn(async (id: string) => (id === REF ? new Blob(['bytes']) : null)),
+    })
+    await expect(resolveKeepsakeBytes(makeImg(), d)).resolves.toEqual({ url: 'blob:resolved', source: 'booru' })
+  })
+
+  it('a failed booru fetch yields null — no remote URL is ever returned', async () => {
+    const d = ladder({ ensure: vi.fn(async () => failed) })
+    expect(await resolveKeepsakeBytes(makeImg(), d)).toBeNull()
+  })
+})
 
 describe('saveMediaAsKeepsake (explicit Save to Vault)', () => {
   const REF = 'a'.repeat(64)

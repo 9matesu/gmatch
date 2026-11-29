@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowClockwise, Download, HardDrive } from '@phosphor-icons/react'
-import { listCachedPictures } from '../../services/imageCache'
+import { ArrowClockwise, Download, HardDrive, Trash } from '@phosphor-icons/react'
+import {
+  clearImageCache,
+  isCacheAvailable,
+  listCachedPictures,
+  onCacheUpdated,
+} from '../../services/imageCache'
 import { useGame } from '../../game/store'
 import { thumbUrl } from '../../utils/thumb'
 import type { CachedPicture } from '../../types/gmatch-bridge'
@@ -15,18 +20,22 @@ function fmtBytes(n: number): string {
 /** How many cached pictures the viewer mounts at once. */
 const CACHE_WINDOW = 60
 
+/** 32px visual control with the invisible 44px tap layer (AGENTS.md). SOLID
+ *  surface only: no glass fill, no transparency, no black void. */
+const TOOL_BTN =
+  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-edge bg-surface-raised text-retro-body hover:border-edge-strong hover:text-retro-fg cursor-pointer after:absolute after:-inset-[6px] after:content-[""]'
+
 /**
  * The clicker's picture cache, newest first.
  *
  * The cache is the encrypted disk LRU the main process fills while you play
- * (gmcache://). It used to be invisible AND empty in practice: every picture
- * was evicted the moment you moved on, so there was nothing to look at and
- * nothing to keep. Now the pictures stay, the BACK arrow serves them from
- * disk, and this viewer lets you save one straight to the gallery.
+ * (gmcache://). Every row on screen comes from `listCachedPictures()` — the
+ * main process's persisted index — never from a made-up placeholder. When no
+ * bridge exists (browser dev) the viewer says so instead of pretending the
+ * device has an empty cache.
  *
- * Read-only apart from the save: a tile renders from the local bytes, and
- * clicking it captures those bytes durably (the same route a drained foe
- * takes).
+ * Read-only apart from Clear and the save: a tile renders from local bytes,
+ * and clicking it captures those bytes durably (the route a drained foe takes).
  */
 export function ClickerCacheView({
   toast,
@@ -41,6 +50,7 @@ export function ClickerCacheView({
   // behaviour. The viewer shows a bounded window and grows it on demand.
   const [windowSize, setWindowSize] = useState(CACHE_WINDOW)
   const addGalleryImage = useGame((s) => s.addGalleryImage)
+  const available = isCacheAvailable()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -53,6 +63,20 @@ export function ClickerCacheView({
   useEffect(() => {
     void load()
   }, [load])
+
+  // A picture written while the viewer is open must appear without a manual
+  // Refresh. The bytes are already on disk: re-LIST only, never re-download.
+  useEffect(() => onCacheUpdated(() => { void load() }), [load])
+
+  const clear = async () => {
+    setLoading(true)
+    // clearImageCache() -> window.gmatch.clearCache() -> ipcRenderer.invoke
+    // ('cache:clear') -> main's imageCache.clearCache(). The main process does
+    // NOT emit cache:updated on a clear, so the reload here is the only way
+    // the viewer learns the cache is now empty.
+    await clearImageCache()
+    await load()
+  }
 
   const total = items.reduce((n, p) => n + (p.bytes || 0), 0)
 
@@ -73,86 +97,90 @@ export function ClickerCacheView({
           Temporary picture cache ({items.length})
           {total > 0 && <span className="font-normal text-retro-muted">· {fmtBytes(total)}</span>}
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          title="Refresh"
-          aria-label="Refresh cache list"
-          className="flex h-6 w-6 items-center justify-center rounded-md border border-edge bg-glass-w5 text-retro-muted transition hover:bg-glass-w10 hover:text-retro-fg cursor-pointer"
-        >
-          <ArrowClockwise size={13} weight="bold" />
-        </button>
-      </div>
-
-      {loading ? (
-        <p className="text-xs text-retro-muted">Reading cache…</p>
-      ) : items.length === 0 ? (
-        <p className="text-xs text-retro-muted">
-          Nothing in the temporary picture cache. Play a few rounds — the pictures you see are
-          kept here. Keepsakes you saved are in the Gallery, where they are permanent.
-        </p>
-      ) : (
-        <>
-          <p className="text-2xs text-retro-muted">
-            This cache is temporary and may be cleared. Gallery keepsakes are saved permanently.
-            Click a picture to save it to your gallery.
-          </p>
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-            {items.slice(0, windowSize).map((p) => (
-              <button
-                key={p.url}
-                type="button"
-                onClick={() => save(p)}
-                title={saved[p.url] ? 'Already saved to your gallery' : 'Save to gallery'}
-                aria-label={`Save to gallery: ${p.url}`}
-                className="group relative aspect-square overflow-hidden rounded-md border border-edge bg-retro-bg transition hover:border-retro-accent/60 cursor-pointer"
-              >
-                {p.mime.startsWith('video/') ? (
-                  <video
-                    src={p.local}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <img
-                    // Thumbnail, not the original: the cache viewer can hold
-                    // hundreds of full-size pictures, and decoding them all
-                    // cost ~1 GB of bitmaps. The main process generates the
-                    // small copy on demand.
-                    src={thumbUrl(p.local) ?? p.local}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover"
-                  />
-                )}
-                <span className="absolute inset-0 hidden items-center justify-center bg-black/50 group-hover:flex">
-                  {saved[p.url] ? (
-                    <span className="text-2xs font-bold text-white">Saved</span>
-                  ) : (
-                    <Download className="h-4 w-4 text-white" />
-                  )}
-                </span>
-                {saved[p.url] && (
-                  <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 text-2xs font-bold text-white">
-                    Saved
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-          {items.length > windowSize && (
+        {available && (
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setWindowSize((n) => n + CACHE_WINDOW)}
-              className="w-full rounded-md border border-edge bg-glass-w5 py-1.5 text-2xs font-semibold text-retro-fg transition hover:bg-glass-w10 cursor-pointer"
+              onClick={() => void load()}
+              aria-label="Refresh cache list"
+              className={TOOL_BTN}
             >
-              Show more ({items.length - windowSize} left)
+              <ArrowClockwise size={13} weight="bold" />
             </button>
-          )}
-        </>
+            <button
+              type="button"
+              onClick={() => void clear()}
+              aria-label="Clear picture cache"
+              className={TOOL_BTN}
+            >
+              <Trash size={13} weight="bold" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {!available ? (
+        <p className="text-xs text-retro-muted">Cache unavailable in browser dev</p>
+      ) : loading ? (
+        <p className="text-xs text-retro-muted">Reading cache…</p>
+      ) : items.length === 0 ? (
+        <p className="text-xs text-retro-muted">No cached pictures on this device</p>
+      ) : (
+        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+          {items.slice(0, windowSize).map((p) => (
+            <button
+              key={p.url}
+              type="button"
+              onClick={() => save(p)}
+              title={saved[p.url] ? 'Already saved to your gallery' : 'Save to gallery'}
+              aria-label={`Save to gallery: ${p.url}`}
+              className="group relative aspect-square overflow-hidden rounded-md border border-edge bg-retro-bg transition hover:border-retro-accent/60 cursor-pointer"
+            >
+              {p.mime.startsWith('video/') ? (
+                <video
+                  src={p.local}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <img
+                  // Thumbnail, not the original: the cache viewer can hold
+                  // hundreds of full-size pictures, and decoding them all
+                  // cost ~1 GB of bitmaps. The main process generates the
+                  // small copy on demand.
+                  src={thumbUrl(p.local) ?? p.local}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              )}
+              <span className="absolute inset-0 hidden items-center justify-center bg-black/50 group-hover:flex">
+                {saved[p.url] ? (
+                  <span className="text-2xs font-bold text-white">Saved</span>
+                ) : (
+                  <Download className="h-4 w-4 text-white" />
+                )}
+              </span>
+              {saved[p.url] && (
+                <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 text-2xs font-bold text-white">
+                  Saved
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+      {available && items.length > windowSize && (
+        <button
+          type="button"
+          onClick={() => setWindowSize((n) => n + CACHE_WINDOW)}
+          className="w-full cursor-pointer rounded-md border border-edge bg-surface-raised py-1.5 text-2xs font-semibold text-retro-fg transition hover:border-edge-strong"
+        >
+          Show more ({items.length - windowSize} left)
+        </button>
       )}
     </div>
   )

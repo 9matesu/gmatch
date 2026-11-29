@@ -17,7 +17,7 @@ import { MatchChat } from './MatchChat'
 
 
 import { LeagueBoard } from './lobby/LeagueBoard'
-import { PlayerRoster } from './lobby/PlayerRoster'
+import { PlayerRoster, type PlayerCardPreview } from './lobby/PlayerRoster'
 import { QueueControls } from './lobby/QueueControls'
 import { CardTile } from './home/CardTile'
 import { openCardDetail } from '../utils/openCard'
@@ -152,6 +152,10 @@ const selfId = identity?.orbitId || ''
   const mergedPlayers = useMemo(() => {
     const queueMap = new Map(players.map((p) => [p.user_id, p]))
     const usersMap = new Map((users || []).map((u) => [u.id, u]))
+    // The lobby response is the ONE source of per-player card previews: the
+    // queue rows carry no card data and GET /api/cards is caller-only. Look the
+    // cards up by id so a queued/self player shows the same strip as a peer.
+    const onlineMap = new Map(onlineUsers.map((u) => [u.id, u]))
     const seen = new Set<string>()
     const result: Array<{
       id: string
@@ -161,6 +165,8 @@ const selfId = identity?.orbitId || ''
       queueStatus: 'in_match' | 'in_queue' | 'idle' | 'online'
       activeMatchId?: string
       matchRound?: number
+      cards?: PlayerCardPreview[]
+      card_count?: number
     }> = []
 
     const resolveName = (id: string, directName?: string | null): string | null => {
@@ -200,6 +206,7 @@ const selfId = identity?.orbitId || ''
     for (const p of players) {
       seen.add(p.user_id)
       const userEntry = usersMap.get(p.user_id)
+      const onlineEntry = onlineMap.get(p.user_id)
       const lm = findMatch(p.user_id)
       const isSelfInMatch = p.user_id === selfId && Boolean(state?.match)
 
@@ -217,6 +224,8 @@ const selfId = identity?.orbitId || ''
         display_name: resolveName(p.user_id, p.display_name),
         pfp_url: resolvePfp(p.user_id, p.pfp_url),
         tags: Array.isArray(p.tags) && p.tags.length > 0 ? (p.tags as string[]) : (userEntry?.tags || []),
+        cards: onlineEntry?.cards || [],
+        card_count: onlineEntry?.card_count ?? 0,
         queueStatus,
         activeMatchId: lm?.id || (isSelfInMatch ? state?.match?.id : undefined),
         matchRound: lm?.round_seq || (isSelfInMatch ? state?.match?.round_seq : undefined),
@@ -245,6 +254,8 @@ const selfId = identity?.orbitId || ''
         display_name: resolveName(u.id, u.display_name),
         pfp_url: resolvePfp(u.id, u.pfp_url),
         tags: (u.tags && u.tags.length > 0) ? u.tags : (userEntry?.tags || []),
+        cards: u.cards || [],
+        card_count: u.card_count ?? 0,
         queueStatus,
         activeMatchId: lm?.id || (isSelfInMatch ? state?.match?.id : undefined),
         matchRound: lm?.round_seq || (isSelfInMatch ? state?.match?.round_seq : undefined),
@@ -254,12 +265,15 @@ const selfId = identity?.orbitId || ''
     // Always ensure the local logged-in player is in the list
     if (selfId && !seen.has(selfId)) {
       const userEntry = usersMap.get(selfId)
+      const onlineEntry = onlineMap.get(selfId)
       const lm = findMatch(selfId)
       result.unshift({
         id: selfId,
         display_name: resolveName(selfId, userEntry?.display_name),
         pfp_url: resolvePfp(selfId, userEntry?.pfp_url),
         tags: userEntry?.tags || [],
+        cards: onlineEntry?.cards || [],
+        card_count: onlineEntry?.card_count ?? 0,
         queueStatus: lm ? 'in_match' : autoQueueEnabled ? 'in_queue' : 'idle',
         activeMatchId: lm?.id,
         matchRound: lm?.round_seq,

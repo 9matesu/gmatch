@@ -31,6 +31,13 @@ contextBridge.exposeInMainWorld('gmatch', {
   clearCache: () => ipcRenderer.invoke('cache:clear'),
   clearFeedCache: () => ipcRenderer.invoke('cache:clear-feed'),
   evictImage: (url) => ipcRenderer.invoke('cache:evict', url),
+  // Emitted by main only after real bytes + the url index were written. The
+  // subscriber re-LISTS the cache; it never downloads anything itself.
+  onCacheUpdated: (cb) => {
+    const listener = (_event, data) => { try { cb(data) } catch {} }
+    ipcRenderer.on('cache:updated', listener)
+    return () => ipcRenderer.removeListener('cache:updated', listener)
+  },
   // Local media vault: the app's on-disk, encrypted, content-addressed store
   // for every received media byte (gallery keeps, cards, swarm, uploads).
   vaultGet: (url) => ipcRenderer.invoke('vault:get', url),

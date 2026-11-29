@@ -69,6 +69,34 @@ Root commands fan out with `--workspaces --if-present`.
 - Two separate economies, never bridged (SPEC §2): idle `pts` live only in the localStorage save (`gmatch.save.v1`); server `g$` is the authoritative `EconomyService` ledger.
 - Single 18+ gate is the shell's `AgeGateModal` (mirrored into the idle store); don't add a second one.
 
+## UI rules (mandatory)
+
+- **Never add micro-copy, anywhere.** Micro-copy means any explanatory secondary
+  text below `TYPE.sub`: helper sentences, "take your time" lines, captions that
+  restate a control, or "click to…" hints. Do not write it in new code; do not
+  reintroduce it when editing old code. Use a short label at `TYPE.sub` or above,
+  or a `MONO` counter. If a control needs a longer explanation, put it in an
+  `aria-label`/`title` for accessibility, not as visible helper text. When you
+  find existing micro-copy, DELETE it — do not restyle it.
+- The clicker's image-first contract is `docs/CLICKER-REPLAN.md` rev 3. The
+  picture is the focus: it is NOT a card, it is never cropped or made to expand
+  on load, and fullscreen is an explicit optional icon action. Random card drops
+  are separate from the picture and are free; the player can Accept, Edit or
+  Decline. No new currency, no hidden odds (show the drop rate).
+- **No emoji, ever.** Use ONE icon set already in the repo (`@phosphor-icons/react`
+  or `lucide-react`, never both on one surface), `currentColor`, no gradients and
+  no glow-as-affordance. Compact visual buttons keep a 44px invisible hit box.
+- **No broken images, ever.** Resolve media in this order: encrypted vault /
+  IndexedDB / `gmcache://` first; if there are no local bytes but there is a
+  provider link, fetch it as the LAST layer and persist the bytes into the vault.
+  If neither yields bytes, DELETE the row — never show a broken `<img>`, an
+  infinite spinner, or a hotlinked dead URL. This is a product directive, not a
+  suggestion.
+- **Navigation is never trapped.** Browser Back/Forward must work on every page,
+  including `#/grid`; every overlay closes on Escape (and backdrop where it
+  applies) and returns focus to its trigger. Only a real modal may trap focus,
+  and only while it is open.
+
 ## Dev procedure (mandatory)
 
 1. Read this file + `docs/SPEC.md` before touching code.
