@@ -6,6 +6,19 @@ import { useGame } from '../../game/store'
 import { getCurrentIdentity } from '../../hooks/useIdentity'
 import { redeemShards } from '../../services/shardRedeem'
 
+// Node 22's experimental localStorage global shadows jsdom's, so install a
+// real in-memory store that beforeEach can clear between tests.
+const mem = new Map<string, string>()
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  },
+})
+
 vi.mock('../../services/shardRedeem', () => ({ redeemShards: vi.fn() }))
 vi.mock('../../hooks/useIdentity', () => ({ getCurrentIdentity: vi.fn(() => ({ orbitId: 'me' })) }))
 
@@ -15,6 +28,9 @@ const future = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString()
 
 describe('ShardRedeemDialog — the one authorized crossing (SPEC §2)', () => {
   beforeEach(() => {
+    // Each test owns its cooldown hint; a previous test's scoped write must
+    // not disable the button in the next one.
+    localStorage.clear()
     vi.clearAllMocks()
     redeem.mockReset()
     vi.mocked(getCurrentIdentity).mockReturnValue({ orbitId: 'me' } as never)
