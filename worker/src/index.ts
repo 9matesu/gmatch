@@ -179,6 +179,12 @@ export class RendezvousDO extends DurableObject<Env> {
         for (const [token, rows] of Object.entries(saved.mail || {})) this.mail.set(token, rows)
         for (const [id, row] of Object.entries(saved.servers || {})) this.servers.set(id, row)
       }
+      // The DO hibernates: after idle it wakes in a NEW isolate where `sockets`
+      // is empty, so a frame arriving on a still-open WebSocket would fan out to
+      // nobody. The hibernation API keeps the sockets attached to the object —
+      // rebuild our index from them on EVERY wake. Without this the guaranteed
+      // relay silently dies after ~10s idle, which reads as a flaky connection.
+      for (const ws of this.ctx.getWebSockets()) this.sockets.add(ws)
       this.loaded = true
     })
   }

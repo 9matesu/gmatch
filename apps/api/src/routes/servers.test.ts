@@ -269,9 +269,10 @@ describe('Server node API', () => {
     try {
       const urls = nodeLanUrls()
       for (const u of urls) {
-        expect(u).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:8791$/)
+        // IPv4 or global IPv6 (2000::/3) — both are publicly dialable.
+        expect(u).toMatch(/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|\[[2-3][0-9a-fA-F:.]+\]):8791$/)
         // loopback and link-local are not dialable from another machine
-        expect(u).not.toMatch(/127\.|169\.254\./)
+        expect(u).not.toMatch(/127\.|169\.254\.|\[::1\]|\[fe[89ab]/)
       }
     } finally {
       if (prev === undefined) delete process.env.PORT
@@ -297,8 +298,8 @@ describe('Server node API', () => {
     // bridge) can publish a dialable address for this machine.
     expect(Array.isArray(body.lanUrls)).toBe(true)
     for (const url of body.lanUrls as string[]) {
-      expect(url).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/)
-      expect(url).not.toMatch(/^http:\/\/(127\.|169\.254\.)/)
+      expect(url).toMatch(/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|\[[2-3][0-9a-fA-F:.]+\]):\d+$/)
+      expect(url).not.toMatch(/^http:\/\/(127\.|169\.254\.|\[::1\]|\[fe[89ab])/)
     }
   })
 

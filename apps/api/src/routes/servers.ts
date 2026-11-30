@@ -26,10 +26,20 @@ export function nodeLanUrls(): string[] {
   for (const addrs of Object.values(networkInterfaces())) {
     for (const a of addrs || []) {
       const family = a.family as unknown
-      if (family !== 'IPv4' && family !== 4) continue
+      const isV4 = family === 'IPv4' || family === 4
+      const isV6 = family === 'IPv6' || family === 6
+      if (!isV4 && !isV6) continue
       if (a.internal) continue
-      if (a.address.startsWith('169.254.')) continue // link-local: not dialable
-      const url = `http://${a.address}:${port}`
+      if (isV4 && a.address.startsWith('169.254.')) continue // link-local: not dialable
+      if (isV6) {
+        const addr = a.address.toLowerCase().split('%')[0] // drop zone id
+        // Only global IPv6 (2000::/3) is dialable from the public internet.
+        // ULA (fc00::/7), link-local (fe80::/10) and ::1 are not.
+        const first = parseInt(addr.slice(0, 2), 16)
+        if (!(first >= 0x20 && first <= 0x3f)) continue
+      }
+      const host = isV6 ? `[${a.address.split('%')[0]}]` : a.address
+      const url = `http://${host}:${port}`
       if (!out.includes(url)) out.push(url)
     }
   }

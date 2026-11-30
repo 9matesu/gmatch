@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ownsLocalNode, pickShareableHint, resolveNodeAddress, _resetNodeAddress } from './serverAddress'
+import { ownsLocalNode, pickShareableHint, publicNodeHint, resolveNodeAddress, _resetNodeAddress } from './serverAddress'
 
 const api = vi.hoisted(() => ({ base: '', orbitFetch: vi.fn() }))
+const store = new Map<string, string>()
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+})
 vi.mock('./api', () => ({
   getApiBaseUrl: () => api.base,
   isLoopbackApiUrl: (u: string | null | undefined) => {
@@ -18,6 +24,7 @@ beforeEach(() => {
   api.orbitFetch.mockResolvedValue({ ok: true, json: async () => ({ lanUrls: [] }) })
   _resetNodeAddress()
   document.cookie = 'gmatch_server_url=; path=/; max-age=0'
+  localStorage.removeItem('gmatch.server.register')
 })
 
 describe('pickShareableHint', () => {
@@ -45,6 +52,39 @@ describe('pickShareableHint', () => {
     expect(pickShareableHint(null)).toBe('')
     expect(pickShareableHint(['not a url at all'])).toBe('')
     expect(pickShareableHint(['ftp://192.168.0.9:8790'])).toBe('')
+  })
+})
+
+describe('publicNodeHint / dialable addressing', () => {
+  it('publishes global IPv6, not link-local or ULA', () => {
+    expect(pickShareableHint(['http://[2606:4700::1111]:8790', 'http://192.168.5.2:8790'])).toBe('http://[2606:4700::1111]:8790')
+    expect(pickShareableHint(['http://[fe80::1]:8790', 'http://[fc00::1]:8790'])).toBe('')
+  })
+
+  it('the operator published address reaches the beacon when we own the node', async () => {
+    localStorage.setItem('gmatch.server.register', JSON.stringify({ endpoint_hint: 'https://mynode.example:8443' }))
+    api.base = 'http://127.0.0.1:8790'
+    api.orbitFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ lanUrls: ['http://192.168.5.2:8790'] }),
+    })
+    expect(await resolveNodeAddress(null, globalThis.fetch, async () => null)).toBe('https://mynode.example:8443')
+  })
+
+  it('accepts a bare host:port operator hint', () => {
+    localStorage.setItem('gmatch.server.register', JSON.stringify({ endpoint_hint: 'mynode.example:8790' }))
+    expect(publicNodeHint()).toBe('http://mynode.example:8790')
+  })
+
+  it('never advertises a loopback hint', () => {
+    localStorage.setItem('gmatch.server.register', JSON.stringify({ endpoint_hint: 'http://127.0.0.1:8790' }))
+    expect(publicNodeHint()).toBeNull()
+  })
+
+  it('a client pointed at a remote node keeps that base, not a stale host hint', async () => {
+    localStorage.setItem('gmatch.server.register', JSON.stringify({ endpoint_hint: 'https://oldhost.example:8443' }))
+    api.base = 'https://friend.example:8790'
+    expect(await resolveNodeAddress(null)).toBe('https://friend.example:8790')
   })
 })
 

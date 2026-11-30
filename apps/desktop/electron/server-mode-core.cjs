@@ -1,6 +1,10 @@
 // Pure URL/mode validation for the no-central-server topology (1.0).
 // No electron imports — unit-testable in plain node/vitest.
-const SERVER_URL_RE = /^https?:\/\/[\w.-]+(?::\d{1,5})?(?:\/.*)?$/
+// Accept DNS names, IPv4 and bracketed IPv6 literals ([2001:db8::1]:8790).
+// IPv6 is a first-class direct path for a public host node — rejecting it
+// forced every IPv6-only host onto a relay. A bare unbracketed IPv6 is still
+// refused (ambiguous port parsing); the canonical form is bracketed.
+const SERVER_URL_RE = /^https?:\/\/(?:\[[0-9a-fA-F:.]+\]|[\w.-]+)(?::\d{1,5})?(?:\/.*)?$/
 
 function isServerUrl(v) {
   return typeof v === 'string' && SERVER_URL_RE.test(v)

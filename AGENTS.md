@@ -26,9 +26,10 @@ Pick the best model **per job** (CODING vs UI/vision vs REVIEW vs DOCS) and
 spread parallel agents across providers (`kilo`, `crowllm`, `tokenharbor`,
 `anymodel`, `9router`). The full matrix, alternates and stall/recovery rules
 live in `docs/MODEL-ROUTING.md`; pass `--model <id>` to
-`orca orchestration worker-start` and `model` to every subagent call. `HY4` is
-exhausted — never use it. When a model rate-limits or shows no heartbeat for
-~5 min, wait 3–5 min and resume that task on the next alternate.
+`orca orchestration worker-start` and `model` to every subagent call. Use
+`opencode/hy4-flash-free` (HY4 OpenCode) for EVERY dispatched worker, reviewer
+and subagent. When a model rate-limits or shows no heartbeat for ~5 min,
+wait 3–5 min and resume that task on the next alternate.
 
 ## Layout (npm workspaces — there is no root `src/`)
 

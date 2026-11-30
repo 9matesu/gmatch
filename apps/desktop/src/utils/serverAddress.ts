@@ -29,6 +29,15 @@ import { radminAdapterIp } from '../services/radmin'
  * (WSL, Docker, a VPN) that no other machine can reach.
  */
 function addressRank(host: string): number {
+  // Global IPv6 (2000::/3) is a first-class dialable address: a peer on the
+  // public internet can reach it directly with no port forward or relay.
+  if (host.includes(':')) {
+    const h = host.toLowerCase()
+    if (h === '::1' || h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb')) return 99
+    // fc00::/7 (ULA) — private, never dialable from the public internet.
+    if (/^f[cd]/.test(h)) return 99
+    return -1 // global IPv6: publicly dialable, outranks a private LAN address
+  }
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
   if (!m) return 3
   const a = Number(m[1])
@@ -80,10 +89,12 @@ export function pickShareableHint(urls: string[] | null | undefined): string {
     if (u.pathname && u.pathname !== '/') continue // an origin, never a path
     if (u.search || u.hash) continue
     const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
-    if (!host || host.includes(':')) continue // IPv6: not dialable in practice
-    if (host === 'localhost' || host.startsWith('127.')) continue
-    if (host.startsWith('169.254.')) continue // link-local
+    if (!host) continue
+    if (host === 'localhost' || host.startsWith('127.') || host === '::1') continue
+    if (host.startsWith('169.254.')) continue // link-local IPv4
+    if (host.startsWith('fe80')) continue // link-local IPv6
     const rank = addressRank(host)
+    if (rank === 99) continue // non-dialable IPv6 (loopback / link-local)
     if (rank < bestRank) {
       bestRank = rank
       best = `${u.protocol}//${u.host}`
@@ -166,6 +177,38 @@ export function ownsLocalNode(lanUrls: string[] = []): boolean {
 }
 
 /**
+ * The dialable address the OPERATOR published for this node (the "Advanced
+ * address override" in Servers → Host). The directory heartbeat already
+ * stores it in `gmatch.server.register.endpoint_hint`; until now the signed
+ * presence beacon ignored it and advertised a LAN/loopback address, so a
+ * friend on the public internet could never dial this node. This is the ONE
+ * place that reads it back for the beacon and mailbox routing.
+ *
+ * Returns an origin (scheme + host + port) or null. Never a guess: a bare
+ * `host:port` hint gets `http://` only so it stays a usable URL.
+ */
+export function publicNodeHint(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem('gmatch.server.register')
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { endpoint_hint?: unknown }
+    const hint = String(parsed?.endpoint_hint || '').trim()
+    if (!hint) return null
+    const u = new URL(/^https?:\/\//i.test(hint) ? hint : `http://${hint}`)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    if (u.pathname && u.pathname !== '/') return null
+    if (u.search || u.hash) return null
+    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (!host || host === 'localhost' || host.startsWith('127.') || host === '::1') return null
+    if (host.startsWith('169.254.') || host.startsWith('fe80')) return null
+    return `${u.protocol}//${u.host}`
+  } catch {
+    return null
+  }
+}
+
+/**
  * The cached node address. The node's addresses do not change minute to
  * minute, and the answer is needed by the beacon (every 60s) and by the
  * mailbox list, so it is fetched once and reused for a while. The cache is
@@ -194,7 +237,9 @@ export function _resetNodeAddress(): void {
  * Sources, in order:
  *   1. an absolute, non-loopback API base: that IS the node we are on (a
  *      client joined to a friend's node) and it is already dialable;
- *   2. a Radmin adapter this machine actually has (26/8) AND that the node
+ *   2. the OPERATOR's published address (Servers → address override), when we
+ *      own this node — a tunnel/DNS name friends dial from the internet;
+ *   3. a Radmin adapter this machine actually has (26/8) AND that the node
  *      itself reports — two installs on the same Radmin VLAN can then reach
  *      each other's node directly;
  *   3. the node's own report (`GET /api/servers/node` -> `lanUrls`) — how a
@@ -232,10 +277,18 @@ export async function resolveNodeAddress(
     // carries no address. Never a guess.
   }
   let url = ''
+  // The operator's published address outranks every auto-detected one: it is
+  // the explicit "this is how friends reach me" answer (a tunnel/DNS name with
+  // a WebSocket-capable reverse proxy). A stale hint from a node we no longer
+  // own must not be advertised, so gate on ownership.
+  if (ownsLocalNode(urls)) {
+    const published = publicNodeHint()
+    if (published) url = published
+  }
   try {
     const ip = (await radminIp())?.trim()
     const shape = ip ? radminReportFor(ip, urls) : null
-    if (ip && shape) url = `${shape.scheme}//${ip}:${shape.port}`
+    if (ip && shape && !url) url = `${shape.scheme}//${ip}:${shape.port}`
   } catch { /* no adapter / no bridge: the LAN fallback stands */ }
   if (!url) url = pickShareableHint(urls) || pickLoopbackHint(urls)
   nodeAddressCache = { base, url, at: Date.now() }

@@ -20,6 +20,9 @@ describe('server-mode-core (no central server, P-R3)', () => {
   it('accepts http(s) host[:port] urls only', () => {
     expect(isServerUrl('http://192.168.0.42:8790')).toBe(true)
     expect(isServerUrl('https://grid.example.com')).toBe(true)
+    expect(isServerUrl('http://[2001:db8::1]:8790')).toBe(true)
+    expect(isServerUrl('https://[2606:4700:4700::1111]')).toBe(true)
+    expect(isServerUrl('http://2001:db8::1')).toBe(false) // unbracketed IPv6 is ambiguous
     expect(isServerUrl('file:///c:/x')).toBe(false)
     expect(isServerUrl('javascript:alert(1)')).toBe(false)
     expect(isServerUrl('')).toBe(false)
