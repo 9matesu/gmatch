@@ -117,8 +117,10 @@ export class MailClient {
    *  mapped to the epoch ms when they may be retried. The primary base
    *  (`apiBase`, typically the rendezvous) is never entered here. */
   private baseCooldowns = new Map<string, number>()
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private reconnectBase: string | null = null
+  /** One timer PER mailbox base: the Worker and the node can drop in the same
+   *  backoff window. A single timer overwrote the first base's slot, so that
+   *  push lane stayed dead until restart. */
+  private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private closed = false
   private started = false
   private pulling: Promise<OpenedEnvelope[]> | null = null
@@ -196,7 +198,8 @@ export class MailClient {
 
   stop(): void {
     this.closed = true
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
+    this.reconnectTimers.clear()
     this.stopPolling()
     for (const sock of this.sockets.values()) {
       try { sock.close() } catch { /* already dead */ }
@@ -310,11 +313,11 @@ export class MailClient {
     const delay = Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_MAX_MS)
       * (0.5 + Math.random() * 0.5) // jitter: anti-correlation on the courier
     this.reconnectAttempts.set(base, attempt + 1)
-    this.reconnectBase = base
-    this.reconnectTimer = setTimeout(() => {
-      if (this.reconnectBase === base) this.reconnectBase = null
+    if (this.reconnectTimers.has(base)) return
+    this.reconnectTimers.set(base, setTimeout(() => {
+      this.reconnectTimers.delete(base)
       this.connect(base)
-    }, delay)
+    }, delay))
   }
 
   /** Drop a sealed envelope into the recipient's box. Returns the envelope.

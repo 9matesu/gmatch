@@ -152,6 +152,12 @@ const onlinePeers = new Set<string>()
 export function hasSwarmPeers(): boolean {
   return onlinePeers.size > 0
 }
+/** World switch / logout clears the roster: a stale "peers online" flag made
+ *  every missing object wait out the full swarm timeout instead of degrading
+ *  honestly. Called from useP2P's effect cleanup. */
+export function clearSwarmPeers(): void {
+  onlinePeers.clear()
+}
 
 /** Register a peer in the swarm; `silent` skips the wake event but NOT the
  *  registration — a hydrated hint is still a real seeder this session. */

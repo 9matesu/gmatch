@@ -9,7 +9,7 @@ import { ingestSnapshot } from '../game/presenceStore';
 import { PeerRoster, knownPeersStorageKey } from '../utils/peerRoster';
 import { areUsersStructurallyEqual } from '../utils/compare';
 import { logger } from '../utils/logger';
-import { handleSwarmMessage, setSwarmTransport, hydrateLocalObjects, hydrateDurableReplications, announcePeerOnline, PEER_ONLINE_EVENT, announceHeldObjects, setSwarmReceiptIdentity, setSwarmOperationHandler, setSwarmOperationAckHandler, sendSwarmFrame } from '../utils/p2pSwarm';
+import { handleSwarmMessage, setSwarmTransport, hydrateLocalObjects, hydrateDurableReplications, announcePeerOnline, clearSwarmPeers, PEER_ONLINE_EVENT, announceHeldObjects, setSwarmReceiptIdentity, setSwarmOperationHandler, setSwarmOperationAckHandler, sendSwarmFrame } from '../utils/p2pSwarm';
 import { broadcastPresence, fetchPresenceRosterFrom } from '../services/courierPresence';
 import { startMesh, meshPeerAsUser, type MeshHandle } from '../utils/mesh/mesh';
 import { readSettings } from './useSettings';
@@ -23,8 +23,15 @@ import { mediaFlag, resolveClaimedOwner, descriptorUrlFromBytes } from '../utils
 
 /** Cap on frames parked while the relay socket is down. */
 const MAX_QUEUED_FRAMES = 200;
+/** Inbound wire state is bounded too: the persisted mirrors were capped, but
+ *  the React state grew for the whole session and every render remapped it. */
+const MAX_LIVE_CHAT_MESSAGES = 100;
+const MAX_LIVE_P2P_ITEMS = 50;
 /** How many nodes one roster round may read the presence mailbox of. */
 const MAX_ROSTER_NODES_PER_ROUND = 8;
+/** Rotate which known nodes the bounded roster round visits: a fixed prefix
+ *  starved every node past the eighth forever. */
+let rosterNodeCursor = 0;
 /** How often the transport-selection tick runs direct retries & deadlines. */
 const TRANSPORT_TICK_MS = 4000;
 /** Bounded extra WS relay sockets to peer nodes (never an unbounded socket storm). */
@@ -633,6 +640,8 @@ export function useP2P(identity: OrbitIdentity | null) {
     const runBase = getApiBaseUrl();
     if (lastBaseRef.current && lastBaseRef.current !== runBase) {
       roster.markAllOffline();
+      clearSwarmPeers();
+      swarmTransportRegistry.reset();
     }
     lastBaseRef.current = runBase;
 
@@ -851,7 +860,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         logger.log('[ORBIT Chat] Swarm chat message:', msgWithChan.text.slice(0, 30));
         setChatMessages(prev => {
           if (prev.some(m => m.id === msgWithChan.id)) return prev;
-          return [...prev, msgWithChan];
+          return [...prev, msgWithChan].slice(-MAX_LIVE_CHAT_MESSAGES);
         });
       } else if ((data.type === 'IMAGE_ANNOUNCE' || data.type === 'MESSAGE') && data.payload) {
         const newItem = data.payload;
@@ -912,7 +921,7 @@ export function useP2P(identity: OrbitIdentity | null) {
 
         setP2pItems((prev) => {
           if (prev.some((item) => item.id === newItem.id)) return prev;
-          const updated = [{ ...newItem, owner_verified: claim.owner_verified }, ...prev];
+          const updated = [{ ...newItem, owner_verified: claim.owner_verified }, ...prev].slice(0, MAX_LIVE_P2P_ITEMS);
           try {
             // The mirror is a localStorage string: a huge provider link would
             // blow the quota for the whole gallery.
@@ -1277,7 +1286,12 @@ export function useP2P(identity: OrbitIdentity | null) {
         // different nodes read the SAME beacon box, so they see each other
         // even when neither knows the other's node address yet.
         const central = getCentralApiUrl()
-        const nodes = [getApiBaseUrl(), ...(central ? [central] : []), ...knownNodes()].filter(Boolean)
+        const known = knownNodes()
+        const rotated = known.length
+          ? [...known.slice(rosterNodeCursor % known.length), ...known.slice(0, rosterNodeCursor % known.length)]
+          : []
+        rosterNodeCursor = (rosterNodeCursor + 1) % Math.max(1, known.length)
+        const nodes = [getApiBaseUrl(), ...(central ? [central] : []), ...rotated].filter(Boolean)
         const seen = new Set<string>()
         const users: User[] = []
         const nodeById = new Map<string, string>()
@@ -1469,6 +1483,8 @@ export function useP2P(identity: OrbitIdentity | null) {
       channel.close();
       channelRef.current = null;
       setSwarmTransport(null);
+      clearSwarmPeers();
+      swarmTransportRegistry.reset();
       window.removeEventListener(PEER_ONLINE_EVENT, resumeTransfers);
       if (teardownOperations) teardownOperations();
       setSwarmOperationHandler(null);

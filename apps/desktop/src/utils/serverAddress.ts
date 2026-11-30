@@ -291,6 +291,9 @@ export async function resolveNodeAddress(
     if (ip && shape && !url) url = `${shape.scheme}//${ip}:${shape.port}`
   } catch { /* no adapter / no bridge: the LAN fallback stands */ }
   if (!url) url = pickShareableHint(urls) || pickLoopbackHint(urls)
-  nodeAddressCache = { base, url, at: Date.now() }
+  // Never cache "no answer" for 10 minutes: a node whose /api/servers/node is
+  // briefly unreachable at boot would advertise no address in every beacon
+  // until the cache expires, and an operator hint set in that window is lost.
+  if (url) nodeAddressCache = { base, url, at: Date.now() }
   return url || null
 }

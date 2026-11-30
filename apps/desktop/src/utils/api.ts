@@ -152,7 +152,7 @@ export function wsUrlForBase(base: string | null | undefined, path = '/api/ws'):
     }
     return `ws://127.0.0.1:8790${cleanPath}`
   }
-  const scheme = trimmed.startsWith('https') ? 'wss' : 'ws'
+  const scheme = /^https:/i.test(trimmed) ? 'wss' : 'ws'
   const hostAndPath = trimmed.includes('://') ? trimmed.slice(trimmed.indexOf('://') + 3) : trimmed.replace(/^\/+/, '')
   return `${scheme}://${hostAndPath}${cleanPath}`
 }

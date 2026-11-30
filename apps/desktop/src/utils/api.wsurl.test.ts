@@ -47,6 +47,10 @@ describe('wsUrlForBase', () => {
     expect(wsUrlForBase('https://node.example.test///', '/api/ws')).toBe('wss://node.example.test/api/ws')
   })
 
+  it('upgrades an upper-case HTTPS base too (never mixed content)', () => {
+    expect(wsUrlForBase('HTTPS://node.example.test', '/api/ws')).toBe('wss://node.example.test/api/ws')
+  })
+
   it('a path without a leading slash still becomes absolute', () => {
     expect(wsUrlForBase('http://127.0.0.1:8790', 'api/ws')).toBe('ws://127.0.0.1:8790/api/ws')
   })

@@ -220,6 +220,27 @@ describe('MailClient (blind courier)', () => {
     }
   })
 
+  it('reconnects BOTH bases when their sockets drop in the same window', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchImpl = makeFetch(async () => okJson({ envelopes: [] }))
+      const { c, sockets } = client({
+        apiBase: 'https://hub.test', extraBases: ['http://node:8790'], fetchImpl,
+      })
+      c.start()
+      expect(sockets).toHaveLength(2)
+      sockets[0].emitOpen(); sockets[1].emitOpen()
+      // Both drop before either backoff fires. A single shared timer slot used
+      // to overwrite the first, leaving that mailbox's push lane dead.
+      sockets[0].emitClose(); sockets[1].emitClose()
+      vi.advanceTimersByTime(70_000)
+      expect(sockets.length).toBeGreaterThan(3)
+      c.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('opens its watch socket on the page origin when the API base is relative (browser dev)', () => {
     // Regression: the mail watch socket was built from the base alone, so a
     // relative base (browser dev — it rides the vite proxy) asked for

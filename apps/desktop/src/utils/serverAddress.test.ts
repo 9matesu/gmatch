@@ -186,6 +186,15 @@ describe('resolveNodeAddress', () => {
     expect(await resolveNodeAddress(null, globalThis.fetch, async () => null)).toBe('http://127.0.0.1:8790')
   })
 
+  it('does not cache an empty answer, so a hint set after boot is picked up', async () => {
+    api.base = 'http://127.0.0.1:8790'
+    api.orbitFetch.mockResolvedValue({ ok: true, json: async () => ({ lanUrls: [] }) })
+    expect(await resolveNodeAddress(null, globalThis.fetch, async () => null)).toBeNull()
+    localStorage.setItem('gmatch.server.register', JSON.stringify({ endpoint_hint: 'https://late.example:8443' }))
+    api.orbitFetch.mockResolvedValue({ ok: true, json: async () => ({ lanUrls: [] }) })
+    expect(await resolveNodeAddress(null, globalThis.fetch, async () => null)).toBe('https://late.example:8443')
+  })
+
   it('a Radmin IP without a known port is never turned into an invented address', async () => {
     api.base = ''
     api.orbitFetch.mockResolvedValue({ ok: true, json: async () => ({ lanUrls: [] }) })

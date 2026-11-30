@@ -44,6 +44,18 @@ describe('hasStatefulRoutes', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
+  it('re-probes after the TTL instead of caching a blind node forever', async () => {
+    vi.useFakeTimers()
+    const fetchFn = vi.fn(async () => ({ status: 404 } as Response))
+    expect(await hasStatefulRoutes('http://booting.test', null, fetchFn as never)).toBe(false)
+    expect(await hasStatefulRoutes('http://booting.test', null, fetchFn as never)).toBe(false)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 61_000)
+    expect(await hasStatefulRoutes('http://booting.test', null, fetchFn as never)).toBe(false)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+
   it('dedupes concurrent probes', async () => {
     const fetchFn = answer(401)
     await Promise.all([

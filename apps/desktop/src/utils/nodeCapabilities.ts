@@ -17,15 +17,28 @@
 import { signRequestHeaders } from './api'
 import type { OrbitIdentityLike } from './api'
 
-const cache = new Map<string, boolean>()
+const CAPABILITY_TTL_MS = 60_000
+const cache = new Map<string, { value: boolean; at: number }>()
 const inflight = new Map<string, Promise<boolean>>()
 
 function base(url: string): string {
   return url.replace(/\/+$/, '')
 }
 
+function live(url: string): boolean | undefined {
+  const hit = cache.get(base(url))
+  if (!hit) return undefined
+  // A node that boots blind can later mount stateful routes; without a TTL a
+  // single 404 disabled invites for the whole session.
+  if (Date.now() - hit.at > CAPABILITY_TTL_MS) {
+    cache.delete(base(url))
+    return undefined
+  }
+  return hit.value
+}
+
 export function cachedNodeCapability(url: string): boolean | undefined {
-  return cache.get(base(url))
+  return live(url)
 }
 
 export async function hasStatefulRoutes(
@@ -34,7 +47,7 @@ export async function hasStatefulRoutes(
   fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
 ): Promise<boolean> {
   const key = base(url)
-  const known = cache.get(key)
+  const known = live(url)
   if (known !== undefined) return known
   const ongoing = inflight.get(key)
   if (ongoing) return ongoing
@@ -50,10 +63,10 @@ export async function hasStatefulRoutes(
       // 404 = blind courier (route intentionally absent). Anything else means
       // the node mounts stateful gameplay; an auth failure still proves it.
       const value = !!res && res.status !== 404
-      cache.set(key, value)
+      cache.set(key, { value, at: Date.now() })
       return value
     } catch {
-      return cache.get(key) ?? false
+      return live(url) ?? false
     } finally {
       inflight.delete(key)
     }
