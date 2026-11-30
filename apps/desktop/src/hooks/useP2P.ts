@@ -599,9 +599,8 @@ export function useP2P(identity: OrbitIdentity | null) {
       try { channel.postMessage({ type: 'SWARM_FRAME', swarm: msg }); } catch {}
       const frame = JSON.stringify({ type: 'SWARM_FRAME', swarm: msg });
       const target = relayTargetForFrame(msg, byTransfer, byObject);
-      const ws = target
-        ? extraRelaySocketsRef.current.get(target)
-        : wsRef.current;
+      const targeted = target ? extraRelaySocketsRef.current.get(target) : undefined;
+      const ws = targeted && targeted.readyState === WebSocket.OPEN ? targeted : wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount <= MESH_BACKPRESSURE_HIGH_BYTES) {
         ws.send(frame);
       }

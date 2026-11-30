@@ -255,6 +255,7 @@ export const MESH_BACKPRESSURE_HIGH_BYTES = 1 * 1024 * 1024
 export const MESH_BACKPRESSURE_LOW_BYTES = 256 * 1024
 
 const saturatedChannels = new WeakSet<RTCDataChannel>()
+const lastSaturationWarn = new Map<string, number>()
 
 export function broadcastMeshFrame(data: string): void {
   for (const conn of activeMeshPeers.values()) {
@@ -265,7 +266,14 @@ export function broadcastMeshFrame(data: string): void {
       // The consumer cannot take more right now: stop feeding it. The
       // low-water mark below un-saturates on a later wave.
       saturatedChannels.add(channel)
-      logger.warn('[Mesh] Channel saturated (', buffered, 'B buffered); frame withheld for:', conn.peerOrbitId)
+      if (Date.now() - (lastSaturationWarn.get(conn.peerOrbitId) ?? 0) > 3000) {
+        if (lastSaturationWarn.size > 64) {
+          const oldest = lastSaturationWarn.keys().next().value as string | undefined
+          if (oldest !== undefined) lastSaturationWarn.delete(oldest)
+        }
+        lastSaturationWarn.set(conn.peerOrbitId, Date.now())
+        logger.warn('[Mesh] Channel saturated (', buffered, 'B buffered); frame withheld for:', conn.peerOrbitId)
+      }
       continue
     }
     if (saturatedChannels.has(channel) && buffered > MESH_BACKPRESSURE_LOW_BYTES) continue

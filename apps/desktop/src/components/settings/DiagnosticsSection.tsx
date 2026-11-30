@@ -328,7 +328,7 @@ export function DiagnosticsSection({
       : 'metrics unavailable'
     return {
       status: health.ok ? 'ok' : 'error',
-      message: `${healthLabel(health)} · ${peers ?? 'unknown'} peers · ${metricBits}`,
+      message: `${healthLabel(health)} · ${peers ?? 'unknown'} presence peers · ${metricBits}`,
       summary: report,
     }
   }
@@ -365,7 +365,7 @@ export function DiagnosticsSection({
                     case 'reconnect': return deps.reconnect(deps.getApiBase())
                       .then((r) => ({ message: `Node pointer set: ${r.mode} → ${r.url || 'this machine'}${r.status ? ` (HTTP ${r.status})` : ''}. Relaunch to apply.` }))
                     case 'roster': return deps.repullRoster()
-                      .then((r) => ({ message: `Roster re-pulled: ${r.peers ?? 0} peers via ${r.via}.` }))
+                      .then((r) => ({ message: `Roster re-pulled: ${r.peers ?? 0} presence peers via ${r.via}.` }))
                     case 'cache': return deps.clearCache()
                       .then((r) => ({ message: r.files > 0
                         ? `Cache cleared: ${r.files} pictures, ${(r.bytes / 1048576).toFixed(1)} MB freed.`

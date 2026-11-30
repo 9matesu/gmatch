@@ -611,6 +611,7 @@ export function __resetReceiptStateForTests(): void {
 // capped so one peer's announcement can't become a download stampede.
 /** id -> content hash the eventual bytes must match (undefined = no contract). */
 const wantedObjects = new Map<string, string | undefined>()
+const lastHaveAsk = new Map<string, number>()
 const MAX_WANTED_IDS = 128
 const MAX_HAVE_CONCURRENCY = 3
 let haveFetchActive = 0
@@ -638,6 +639,7 @@ export function wantedSwarmObjectIds(): string[] {
 /** Test seam: forget the want registry (durability is untouched). */
 export function __resetWantedObjectsForTests(): void {
   wantedObjects.clear()
+  lastHaveAsk.clear()
   haveFetchActive = 0
 }
 
@@ -699,13 +701,23 @@ function fetchWantedFromHave(ids: unknown[]): void {
     if (typeof raw !== 'string' || !raw) continue
     if (localObjects.has(raw)) {
       wantedObjects.delete(raw)
+      lastHaveAsk.delete(raw)
       continue
     }
     if (moduleEngine.isPending(raw) || !wantedObjects.has(raw)) continue
+    if (Date.now() - (lastHaveAsk.get(raw) ?? 0) < 15000) continue
+    if (lastHaveAsk.size >= 128 && !lastHaveAsk.has(raw)) {
+      const oldest = lastHaveAsk.keys().next().value as string | undefined
+      if (oldest !== undefined) lastHaveAsk.delete(oldest)
+    }
+    lastHaveAsk.set(raw, Date.now())
     if (haveFetchActive >= MAX_HAVE_CONCURRENCY) break
     haveFetchActive++
     void requestSwarmObject(raw, undefined, { expectedHash: wantedObjects.get(raw) })
-      .then(() => wantedObjects.delete(raw))
+      .then(() => {
+        wantedObjects.delete(raw)
+        lastHaveAsk.delete(raw)
+      })
       .catch(() => {
         /* still wanted: the next HAVE re-tries */
       })

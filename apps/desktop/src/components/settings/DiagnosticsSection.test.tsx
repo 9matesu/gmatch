@@ -57,7 +57,7 @@ describe('DiagnosticsSection', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Re-pull roster' })) })
     expect(d.repullRoster).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText(/roster re-pulled: 3 peers via online roster/i)).toBeTruthy()
+    expect(await screen.findByText(/roster re-pulled: 3 presence peers via online roster/i)).toBeTruthy()
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Clear cache' })) })
     expect(d.clearCache).toHaveBeenCalledTimes(1)
@@ -100,7 +100,7 @@ describe('DiagnosticsSection', () => {
     expect(screen.queryByText(/node pointer set/i)).toBeNull()
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Diagnose' })) })
-    expect(await screen.findByText(/fetch failed · unknown peers/)).toBeTruthy()
+    expect(await screen.findByText(/fetch failed · unknown presence peers/)).toBeTruthy()
   })
 
   it('groups a structured summary in the console when DEV logging is enabled', () => {
