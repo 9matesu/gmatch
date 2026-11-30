@@ -4,6 +4,7 @@
 // { type: 'auth', ticket } message. Once authenticated a connection joins the
 // legacy 'global' swarm room and may subscribe to more rooms ('lobby') via a
 // { type: 'subscribe', rooms: [...] } control message.
+import { randomUUID } from 'node:crypto'
 
 export interface WsConn {
   send: (data: string) => boolean
@@ -37,7 +38,9 @@ function cleanupTickets() {
 
 export function createWsTicket(userId: string): string {
   cleanupTickets()
-  const ticket = `wst-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  // A ticket authenticates a WS upgrade: Math.random() is guessable enough to
+  // let a peer impersonate another user's socket. Use CSPRNG bytes.
+  const ticket = `wst-${Date.now().toString(36)}-${randomUUID().replace(/-/g, '').slice(0, 16)}`
   tickets.set(ticket, { userId, expiresAt: Date.now() + TICKET_TTL_MS })
   return ticket
 }

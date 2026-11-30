@@ -324,7 +324,9 @@ export async function hydrateLocalObjects(maxBytes = RAM_LIMIT_BYTES): Promise<n
         if (!localObjects.has(o.ref)) {
           const blob = await readVaultBlob(o.ref)
           if (blob) {
-            localObjects.set(o.ref, blob)
+            // Route through the budgeted insert: setting the map directly left
+            // localObjectBytes at 0, so later inserts never evicted anything.
+            rememberLocalObject(o.ref, blob)
             used += o.bytes
             count += 1
           }
@@ -355,7 +357,7 @@ export async function hydrateLocalObjects(maxBytes = RAM_LIMIT_BYTES): Promise<n
         if (!localObjects.has(o.id)) {
           const blob = await readVaultBlob(ref)
           if (blob) {
-            localObjects.set(o.id, blob)
+            rememberLocalObject(o.id, blob)
             used += blob.size
             count += 1
           }
@@ -365,7 +367,7 @@ export async function hydrateLocalObjects(maxBytes = RAM_LIMIT_BYTES): Promise<n
 
       if (used + data.byteLength > maxBytes) continue
       if (!localObjects.has(o.id)) {
-        localObjects.set(o.id, new Blob([data], { type: o.mime_type || 'application/octet-stream' }))
+        rememberLocalObject(o.id, new Blob([data], { type: o.mime_type || 'application/octet-stream' }))
         used += data.byteLength
         count += 1
       }

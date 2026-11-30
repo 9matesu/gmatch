@@ -512,6 +512,37 @@ describe('p2pSwarm RAM cache is bounded (memory)', () => {
     expect(bytes).toBeGreaterThan(0)
   })
 
+  it('hydration counts bytes in the budgeted cache (later inserts evict)', async () => {
+    const { hydrateLocalObjects } = await import('./p2pSwarm')
+    const blobs = new Map<string, Blob>()
+    for (let i = 0; i < 70; i += 1) blobs.set(`h-${i}`, new Blob([`hydrate-${i}`], { type: 'image/png' }))
+    vi.stubGlobal('window', {
+      gmatch: {
+        vaultList: async () => [...blobs.keys()].map((ref) => ({ ref, bytes: blobs.get(ref)!.size })),
+        vaultGet: async (ref: string) => ({ local: `http://vault.test/${ref}` }),
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const ref = url.split('/').at(-1) || ''
+      const blob = blobs.get(ref)
+      return new Response(blob, { status: blob ? 200 : 404 })
+    }))
+    // 70 distinct refs exceed the 64-entry cap. Hydration must use the same
+    // budgeted insert as a live fetch, so bytes stay in sync and evictions fire.
+    const count = await hydrateLocalObjects()
+    expect(count).toBe(70)
+    const { keys, bytes } = __localObjectCacheForTests()
+    // 70 blobs of ~11 bytes each: hydration MUST count them in localObjectBytes.
+    // Writing straight to localObjects left the counter at 0, so every later
+    // insert saw a "free" cache and never evicted anything.
+    const expected = [...blobs.values()].slice(-keys.length).reduce((n, b) => n + b.size, 0)
+    expect(bytes).toBe(expected)
+    registerLocalObject('h-live', new Blob(['live']))
+    expect(__localObjectCacheForTests().keys.length).toBeLessThanOrEqual(64)
+    vi.unstubAllGlobals()
+    __resetLocalObjectCacheForTests()
+  })
+
   it('a read refreshes recency, so a displayed object is evicted last', async () => {
     registerLocalObject('mem-first', new Blob(['1']))
     for (let i = 0; i < 63; i += 1) registerLocalObject(`mem-f${i}`, new Blob([`x${i}`]))

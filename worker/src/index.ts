@@ -36,6 +36,8 @@ const MAIL_TTL_S = 120
 const SERVER_TTL_S = 24 * 60 * 60
 const MAX_SEALED = 64 * 1024
 const MAX_MAIL_PER_TOKEN = 256
+const MAX_MAIL_TOKENS = 4096
+const MAX_ACK_IDS = 1024
 const MAX_SERVERS = 100
 
 // Blind SWARM_FRAME relay bounds (free tier: keep one socket from fanning out
@@ -237,6 +239,7 @@ export class RendezvousDO extends DurableObject<Env> {
       if (!body || !Array.isArray(body.ids) || !body.ids.every((id) => typeof id === 'string')) {
         return reply({ error: 'ids must be an array' }, 400)
       }
+      if (body.ids.length > MAX_ACK_IDS) return reply({ error: 'too many ids' }, 400)
       const ids = new Set(body.ids as string[])
       const rows = this.mail.get(token) || []
       const kept = rows.filter((r) => !ids.has(r.env.id))
@@ -257,6 +260,12 @@ export class RendezvousDO extends DurableObject<Env> {
         const next = rows.filter((r) => r.env.id !== e.id)
         next.push({ env: e, storedAt: now })
         this.mail.set(token, next.slice(-MAX_MAIL_PER_TOKEN))
+        // Bound the number of tokens: an anonymous writer could otherwise
+        // create unlimited boxes, each re-serialized on every persist().
+        if (!rows.length && this.mail.size > MAX_MAIL_TOKENS) {
+          const oldest = this.mail.keys().next().value
+          if (oldest !== undefined && oldest !== token) this.mail.delete(oldest)
+        }
         await this.persist()
         return reply({ ok: true }, 202)
       }
@@ -269,6 +278,7 @@ export class RendezvousDO extends DurableObject<Env> {
         const ids = Array.isArray(body?.ids) && body.ids.every((id) => typeof id === 'string')
           ? body.ids as string[]
           : undefined
+        if (ids && ids.length > MAX_ACK_IDS) return reply({ error: 'too many ids' }, 400)
         const rows = this.mail.get(token) || []
         const kept = ids ? rows.filter((r) => !ids.includes(r.env.id)) : []
         this.mail.set(token, kept)

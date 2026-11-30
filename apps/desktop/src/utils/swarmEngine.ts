@@ -114,6 +114,8 @@ export interface TransferOffer {
 }
 
 const MAX_TRANSFER_KEYS = 4
+/** Bounded in-flight fetches; a rejected caller can retry on PEER_ONLINE. */
+const MAX_CONCURRENT_FETCHES = 16
 const MAX_KEY_WRAPPED_LENGTH = 512
 
 /** Grace period for a seeder's SWARM_KEY to arrive on another transport. */
@@ -882,6 +884,12 @@ export function createSwarmEngine(options: SwarmEngineOptions): SwarmEngine {
         existing.resolve = (b) => { prevResolve(b); resolve(b) }
         existing.reject = (e) => { prevReject(e); reject(e) }
       })
+    }
+    // Each fetch holds a timer + up to 64 MiB of chunks. Without a cap, a tile
+    // storm (or a hostile peer spamming unique ids) grows the renderer heap
+    // without bound. Reject honestly rather than queue silently forever.
+    if (pendingFetches.size >= MAX_CONCURRENT_FETCHES) {
+      return Promise.reject(new Error(`Too many concurrent swarm fetches (${pendingFetches.size})`))
     }
     return new Promise<Blob>((resolve, reject) => {
       const timer = setTimeout(() => {
