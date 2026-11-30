@@ -250,17 +250,22 @@ describe('useP2P cross-node relay sockets (two nodes, fake clock)', () => {
     expect(frames[0].type).toBe('SWARM_FRAME')
   })
 
-  it('stops retrying the central relay after a few silent failures', async () => {
+  it('backs off fast, then keeps a slow probe alive after a few silent failures', async () => {
     await mount()
     const current = () => FakeWebSocket.instances.filter((ws) => ws.url.includes('/api/swarm/ws')).at(-1)!
+    const count = () => FakeWebSocket.instances.filter((ws) => ws.url.includes('/api/swarm/ws')).length
     // An older Worker build without /api/swarm/ws closes the socket: that must
-    // back off, not hammer. Five straight closes exhaust the budget.
+    // back off, not hammer. Five straight closes exhaust the FAST budget.
     for (let i = 0; i < 5; i++) {
       current().close()
       await act(async () => { vi.advanceTimersByTime(30_000) })
     }
-    const centralSockets = FakeWebSocket.instances.filter((ws) => ws.url.includes('/api/swarm/ws'))
-    expect(centralSockets).toHaveLength(5)
+    expect(count()).toBe(5)
+    // The guaranteed fallback must come back: 30s later is still quiet, but a
+    // slow 5-minute probe re-arms the socket. Stopping forever left two NAT'd
+    // installs with no transport and no event to wake them.
+    await act(async () => { vi.advanceTimersByTime(5 * 60_000) })
+    expect(count()).toBe(6)
   })
 })
 

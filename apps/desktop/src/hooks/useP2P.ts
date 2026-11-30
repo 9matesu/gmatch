@@ -285,6 +285,26 @@ function transmitOverWebSocket(socket: WebSocket | null, queue: SwarmAnnounce[],
 }
 
 /**
+ * Announcements (IMAGE_ANNOUNCE, CHAT, …) must reach the SAME pipes byte frames
+ * use. Previously they only went to the home node + mesh, so a peer on another
+ * NAT never learned an object id — the Worker relay was open but never saw the
+ * announcement, and no SWARM_WANT could ever start. The central socket is
+ * global and idempotent by id, so copying there is safe. Fire-and-forget: the
+ * home relay/mesh copies still carry same-node peers.
+ */
+export function broadcastAnnounce(
+  home: WebSocket | null,
+  central: WebSocket | null,
+  queue: SwarmAnnounce[],
+  msg: SwarmAnnounce,
+) {
+  transmitOverWebSocket(home, queue, msg);
+  if (central && central.readyState === WebSocket.OPEN && central.bufferedAmount <= MESH_BACKPRESSURE_HIGH_BYTES) {
+    try { central.send(JSON.stringify({ type: 'SWARM_FRAME', swarm: msg })); } catch { /* sibling pipe still tries */ }
+  }
+}
+
+/**
  * The hosted-presence half of ONE 60s heartbeat. Pure seam so the full-node
  * case is testable without mounting the hook.
  *
@@ -521,6 +541,13 @@ export function useP2P(identity: OrbitIdentity | null) {
   const extraRelaySocketsRef = useRef<Map<string, WebSocket>>(new Map());
   /** Hosted rendezvous SWARM relay (global, blind fan-out; one socket). */
   const centralRelayRef = useRef<WebSocket | null>(null);
+  /** Honest relay check: a failed direct only has a fallback if a pipe is OPEN.
+   *  Hard-coding `true` made the UI say "relay via node" with zero relays. */
+  const relayAvailable = () => {
+    const open = (s: WebSocket | null) => !!s && s.readyState === WebSocket.OPEN;
+    return open(wsRef.current) || open(centralRelayRef.current)
+      || [...extraRelaySocketsRef.current.values()].some((s) => open(s));
+  };
   const channelRef = useRef<BroadcastChannel | null>(null);
   const sendHeartbeatRef = useRef<() => void>(() => {});
 
@@ -1081,6 +1108,20 @@ export function useP2P(identity: OrbitIdentity | null) {
     let centralRetryTimer: ReturnType<typeof setTimeout> | null = null;
     const CENTRAL_RELAY_MAX_FAILURES = 5;
     const CENTRAL_RELAY_RETRY_MS = 30_000;
+    // After the fast retries are exhausted, probe slowly forever: the Worker
+    // DO evicts the oldest socket past 256 clients, so a legitimate install can
+    // be closed 5 times. Stopping permanently killed the guaranteed cross-NAT
+    // fallback for the rest of the session (and no event ever woke it).
+    const CENTRAL_RELAY_SLOW_RETRY_MS = 5 * 60_000;
+    const scheduleCentralRetry = () => {
+      if (cancelled || centralRetryTimer) return;
+      const delay = centralFailCount >= CENTRAL_RELAY_MAX_FAILURES
+        ? CENTRAL_RELAY_SLOW_RETRY_MS : CENTRAL_RELAY_RETRY_MS;
+      centralRetryTimer = setTimeout(() => {
+        centralRetryTimer = null;
+        connectCentralRelay();
+      }, delay);
+    };
     const connectCentralRelay = () => {
       if (cancelled) return;
       const central = getCentralApiUrl();
@@ -1088,7 +1129,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       const existing = centralRelayRef.current;
       if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) return;
       let socket: WebSocket;
-      try { socket = new WebSocket(wsUrlForBase(central, '/api/swarm/ws')); } catch { return; }
+      try { socket = new WebSocket(wsUrlForBase(central, '/api/swarm/ws')); } catch { scheduleCentralRetry(); return; }
       centralRelayRef.current = socket;
       socket.onopen = () => { centralFailCount = 0; };
       socket.onmessage = (event) => {
@@ -1102,9 +1143,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         if (centralRelayRef.current === socket) centralRelayRef.current = null;
         if (cancelled) return;
         centralFailCount += 1;
-        if (centralFailCount >= CENTRAL_RELAY_MAX_FAILURES) return;
-        if (centralRetryTimer) clearTimeout(centralRetryTimer);
-        centralRetryTimer = setTimeout(connectCentralRelay, CENTRAL_RELAY_RETRY_MS);
+        scheduleCentralRetry();
       };
       socket.onerror = () => { try { socket.close(); } catch { /* already gone */ } };
     };
@@ -1317,7 +1356,7 @@ export function useP2P(identity: OrbitIdentity | null) {
                 .catch((err) => swarmTransportRegistry.markDirectFailed(
                   u.id,
                   err instanceof Error ? err.message : 'direct connect failed',
-                  true,
+                  relayAvailable(),
                 ))
             } else if (crossNode) {
               // No keys yet: frames still ride the node relay honestly.
@@ -1349,7 +1388,7 @@ export function useP2P(identity: OrbitIdentity | null) {
             .catch((err) => swarmTransportRegistry.markDirectFailed(
               peerId,
               err instanceof Error ? err.message : 'direct connect failed',
-              true,
+              relayAvailable(),
             ))
         },
         (peerId) => swarmTransportRegistry.phaseFor(peerId),
@@ -1364,7 +1403,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       if (!identity) return
       for (const [peerId, entry] of swarmTransportRegistry.snapshot()) {
         if (entry.phase === 'connecting-direct' && swarmTransportRegistry.isDirectAttemptOverdue(peerId)) {
-          swarmTransportRegistry.markDirectFailed(peerId, 'direct attempt deadline', true)
+          swarmTransportRegistry.markDirectFailed(peerId, 'direct attempt deadline', relayAvailable())
         }
       }
       for (const [peerId, peer] of roster.entries()) {
@@ -1385,14 +1424,14 @@ export function useP2P(identity: OrbitIdentity | null) {
           .catch((err) => swarmTransportRegistry.markDirectFailed(
             peerId,
             err instanceof Error ? err.message : 'direct connect failed',
-            true,
+            relayAvailable(),
           ))
       }
     }
     const transportInterval = setInterval(transportTick, TRANSPORT_TICK_MS)
     // ICE died mid-session: terminate the mesh pipe for that peer. The relay
     // keeps the frames flowing; the next retry re-dials.
-    setMeshIceFailureHandler((peerId, reason) => swarmTransportRegistry.markDirectFailed(peerId, reason, true))
+    setMeshIceFailureHandler((peerId, reason) => swarmTransportRegistry.markDirectFailed(peerId, reason, relayAvailable()))
 
     // 4c. Foreground burst: timers are throttled while hidden and heartbeats
     // are skipped, so on return immediately re-announce + re-pull instead of
@@ -1467,7 +1506,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         .catch((err) => swarmTransportRegistry.markDirectFailed(
           peerId,
           err instanceof Error ? err.message : 'direct connect failed',
-          true,
+          relayAvailable(),
         ))
     }
     activePeerRetryDial = handler
@@ -1593,9 +1632,11 @@ export function useP2P(identity: OrbitIdentity | null) {
         }
       } catch {}
 
-      // Broadcast over network WebSocket to remote swarm peers (the relay
-      // enforces its own frame bound; see apps/api/src/ws-bus.ts)
-      transmitOverWebSocket(wsRef.current, queuedMessagesRef.current, msg);
+      // Broadcast over the home relay, the hosted rendezvous and the mesh —
+      // the SAME pipes byte frames use. Without the central copy, a peer on a
+      // different NAT never learns this object id (the relay enforces its own
+      // frame bound; see apps/api/src/ws-bus.ts).
+      broadcastAnnounce(wsRef.current, centralRelayRef.current, queuedMessagesRef.current, msg);
       broadcastMeshFrame(JSON.stringify(msg));
     },
     [identity]
@@ -1649,7 +1690,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       }
     } catch {}
 
-    transmitOverWebSocket(wsRef.current, queuedMessagesRef.current, msg);
+    broadcastAnnounce(wsRef.current, centralRelayRef.current, queuedMessagesRef.current, msg);
     broadcastMeshFrame(JSON.stringify(msg));
 
     // Persist to the server so the row is the source of truth for a page reload
