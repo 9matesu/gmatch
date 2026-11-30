@@ -192,12 +192,16 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
     // for tests and direct wiring.
     const domMgr = new DominationMeshManager({
       mail: {
-        send: (body, keys) => {
-          if (!clientRef.current) return Promise.reject(new Error('mail client not ready'));
-          return clientRef.current.send(body, 'mail', keys, {
-            to: peerAddressToken(keys, deliveryToken),
-          });
-        },
+        // Route domination through the SAME facade as DMs, not the raw client.
+        // The facade fires a SWARM_DM copy first (direct DataChannel or the
+        // node/worker SWARM_FRAME relay) before the mailbox PUT. A consented
+        // peer with no reachable mailbox is then reachable over the mesh — the
+        // exact cross-node path DMs already use. Sending through the raw client
+        // here left domination with NO mesh path at all: two NAT'd peers could
+        // DM each other but never run a domination effect.
+        send: (body, keys) => facade.send(body, 'mail', keys, {
+          to: peerAddressToken(keys, deliveryToken),
+        }),
       },
       getPeerKeys: (peerId) => {
         const k = store.peerKeys(peerId);
