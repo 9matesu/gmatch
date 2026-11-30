@@ -15,7 +15,7 @@ for (const file of ['index.html']) {
   html = html.replace(/(<span id="build-date">)[^<]+(<\/span>)/, `$1${rel.buildDate}$2`)
   // version marker + filename mentions + size
   html = html.replace(/(<strong id="version">)[^<]+(<\/strong>)/, `$1${rel.version}$2`)
-  html = html.replace(/gMatch-\d+\.\d+\.\d+-portable\.exe/g, rel.file)
+  html = html.replace(/gMatch-[\d.]+(?:-[0-9A-Za-z.-]+)?-portable\.exe/g, rel.file)
   if (rel.sizeBytes) {
     const mib = (rel.sizeBytes / (1024 * 1024)).toFixed(1)
     const bytesFormatted = Number(rel.sizeBytes).toLocaleString('en-US')

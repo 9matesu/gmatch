@@ -6,7 +6,7 @@
 // updater.cjs. isNewer mirrors src/utils/version.ts — drift guard in
 // src/electron/updater-core.test.ts.
 
-const PORTABLE_RE = /^gMatch-(\d+(?:\.\d+)*)-portable\.(exe|appimage|deb|dmg)$/i
+const PORTABLE_RE = /^gMatch-(\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)-portable\.(exe|appimage|deb|dmg)$/i
 
 /** Portable artifact extension(s) that can be swapped on each OS. A .deb is a
  *  recognized release artifact (it is published for distro packaging) but is

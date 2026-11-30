@@ -15,7 +15,7 @@ function arg(name, fallback = '') {
 
 const dir = arg('--dir', path.join(__dirname, '..', 'release'))
 const out = arg('--out')
-const ARTIFACT_RE = /^gMatch-\d+(?:\.\d+)*-portable\.(exe|appimage|deb|dmg)$/i
+const ARTIFACT_RE = /^gMatch-\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?-portable\.(exe|appimage|deb|dmg)$/i
 
 function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')

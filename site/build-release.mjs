@@ -27,7 +27,7 @@ await new Promise((resolveStream, reject) => {
   stream.on('error', reject)
 })
 const buildDate = process.env.BUILD_DATE || statSync(dest).mtime.toISOString()
-const version = name.match(/(\d+\.\d+\.\d+)/)[1]
+const version = (name.match(/^gMatch-(.+?)-portable\./i) || [])[1] || ''
 // downloadUrl is the canonical GitHub Release asset: the site artifact never
 // carries binaries, so the page links the published bytes by absolute URL.
 const out = {
