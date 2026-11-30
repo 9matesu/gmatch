@@ -8,12 +8,17 @@ vi.mock('./api', () => ({
 }))
 
 // The NAT-T ladder: STUN srflx, global IPv6, Radmin VPN — all signaled.
-const SRFLX = 'candidate:2 1 udp 1685790719 203.0.113.7 41234 typ srflx raddr 192.168.1.5 rport 54321'
+// srflx is scrubbed of raddr/rip before signaling: the reflexive address stays,
+// the private LAN base never leaves the machine.
+const SRFLX_SOURCE = 'candidate:2 1 udp 1685790719 203.0.113.7 41234 typ srflx raddr 192.168.1.5 rport 54321'
+const SRFLX = 'candidate:2 1 udp 1685790719 203.0.113.7 41234 typ srflx rport 54321'
 const IPV6_HOST = 'candidate:1 1 udp 2122260223 2601:646:1234::1 54321 typ host'
 const RADMIN_HOST = 'candidate:1 1 udp 2122260223 26.26.113.34 54321 typ host'
 // CGNAT has no direct rung: it can never be signaled as a host candidate.
 const CGNAT_HOST = 'candidate:1 1 udp 2122260223 100.64.0.1 54321 typ host'
-const CANDIDATES = [SRFLX, IPV6_HOST, RADMIN_HOST, CGNAT_HOST]
+// The fake ICE agent emits the raw candidate (WITH the private raddr); the
+// production path must scrub it before it reaches /api/signal/ice.
+const CANDIDATES = [SRFLX_SOURCE, IPV6_HOST, RADMIN_HOST, CGNAT_HOST]
 
 class FakeChannel {
   readyState = 'open'
@@ -43,7 +48,7 @@ class FakePC {
   }
   async setRemoteDescription(d: { type: string; sdp: string }) {
     this.remoteDescription = d
-    this.onicecandidate?.({ candidate: { toJSON: () => ({ candidate: SRFLX, sdpMid: '0' }) } })
+    this.onicecandidate?.({ candidate: { toJSON: () => ({ candidate: SRFLX_SOURCE, sdpMid: '0' }) } })
   }
   async addIceCandidate() {}
   close() { this.iceConnectionState = 'closed' }
@@ -111,6 +116,7 @@ describe('initiate', () => {
         .filter((call) => call[0] === '/api/signal/ice')
         .map((call) => JSON.parse((call[1] as RequestInit).body as string).candidate.candidate as string)
       expect(signaled).toContain(SRFLX)
+      expect(signaled.some((c) => c.includes('raddr 192.168'))).toBe(false) // LAN base never leaves
       expect(signaled).toContain(IPV6_HOST)
       expect(signaled).toContain(RADMIN_HOST)
       expect(signaled).not.toContain(CGNAT_HOST)

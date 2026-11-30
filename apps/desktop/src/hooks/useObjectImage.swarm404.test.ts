@@ -43,8 +43,11 @@ describe('useObjectImage node-miss fallback', () => {
     await waitFor(() => expect(h.result.current.url).toBe('blob:from-swarm'))
 
     expect(swarm.requestSwarmObject).toHaveBeenCalledWith('dm-attachment-1', 5000)
-    // Fetched bytes are cached under the id so a remount is instant.
-    expect(swarm.registerLocalObject).toHaveBeenCalledWith('dm-attachment-1', expect.any(Blob))
+    // This ask has no expectedHash — the relay is anonymous, so the bytes are
+    // NOT proven to belong to the id. Render them this session, but never
+    // persist them: registerLocalObject writes to the vault, and a forged
+    // stream would poison every later load of that id.
+    expect(swarm.registerLocalObject).not.toHaveBeenCalled()
     expect(h.result.current.failed).toBe(false)
     h.unmount()
   })
