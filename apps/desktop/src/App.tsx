@@ -2933,6 +2933,47 @@ export default function Home() {
     return () => window.removeEventListener('orbit-cards-refresh', onCardsRefresh);
   }, [loadCards, loadGallery]);
 
+  // A keepsake that lands (from a KO persist, a retry, or a save action) carries
+  // its bytes into the IndexedDB object store. The feed and profile local rows
+  // are built from that store via loadGallery(), so without this listener a new
+  // keep only appeared after an unrelated gallery refresh — typically the user
+  // visiting the Vault tab. Reload on the event so posts appear immediately.
+  useEffect(() => {
+    const onKeep = () => { void loadGallery() };
+    window.addEventListener('orbit-keepsake-updated', onKeep);
+    return () => window.removeEventListener('orbit-keepsake-updated', onKeep);
+  }, [loadGallery]);
+
+  // Retry keeps whose first persist failed even when the Vault tab is never
+  // opened. The Vault view owns its own mount-time sweep; this is the app-level
+  // backstop, once per session per keep, on boot + focus. A keep that stays
+  // failed (source gone) is left honest — no fabricated "persisted" badge.
+  const failedKeepRetried = useRef(new Set<string>())
+  useEffect(() => {
+    if (!identity) return
+    let cancelled = false
+    const sweep = () => {
+      const pending = useIdleGame.getState().gallery.filter(
+        (g) => g.url && (g.saveState === 'failed' || g.saveState === 'downloading') && !failedKeepRetried.current.has(g.id),
+      )
+      if (!pending.length) return
+      void import('./components/grid/IdleGalleryView').then(({ retryKeepsake }) => {
+        if (cancelled) return
+        let i = 0
+        const next = () => {
+          const g = pending[i++]
+          if (!g) return
+          failedKeepRetried.current.add(g.id)
+          void retryKeepsake(g).finally(next)
+        }
+        next()
+      }).catch(() => {})
+    }
+    sweep()
+    window.addEventListener('focus', sweep)
+    return () => { cancelled = true; window.removeEventListener('focus', sweep) }
+  }, [identity])
+
   // Peer-online / foreground reconcile: re-pull the feed, re-arm media that
   // failed while no seeder was around, and hand this install's OWN posts to the
   // swarm. One bounded wave per 15s per identity (autoReplicateOwnPosts), via

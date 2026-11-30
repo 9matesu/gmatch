@@ -256,7 +256,7 @@ async function repairKeepsakeVault(gallery: GalleryImage[]): Promise<void> {
 
 /** Re-run the authorized persist pipeline for one keep; store the outcome.
  *  A failed retry never discards an identity the record already carries. */
-async function retryKeepsake(img: GalleryImage): Promise<void> {
+export async function retryKeepsake(img: GalleryImage): Promise<void> {
   if (retryingKeepsakes.has(img.id)) return
   retryingKeepsakes.add(img.id)
   useGame.setState((s) => ({
