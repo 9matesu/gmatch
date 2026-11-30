@@ -97,14 +97,24 @@ export function requiresLocalBytes(post: FeedPost): boolean {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
- * A row the NODE can serve from its own object route: an `/api/objects/<id>`
- * path, a bare UUID (which `resolveMediaUrl` maps to that route) or a urn whose
- * inner id is a UUID. These are NOT local-swarm-only rows — the node streams
- * the bytes it holds, and `ObjectImage`'s `hideUnavailable` collapses the tile
- * honestly when it holds none. The synchronous gate must therefore never drop
- * them just because this device's gallery has not hydrated yet.
+ * A row the synchronous availability gate must NOT drop.
+ *
+ * Two kinds survive, for the same reason — `ObjectImage` owns their reversible
+ * "no bytes yet" hide, so a synchronous drop here would hide them before the
+ * resolver ever runs (and there is no event to bring them back):
+ *
+ *   1. A row the NODE can serve from its own object route: `/api/objects/<id>`,
+ *      a bare UUID (mapped to that route), or a urn whose inner id is a UUID.
+ *   2. A row with a CONTENT HASH. Its bytes are addressed by sha256, not by the
+ *      url shape; `useObjectImage` asks the swarm by hash and verifies. A peer
+ *      post's url is often `urn:sha256:<64hex>` (the hash itself, not a UUID),
+ *      which the old shape test rejected — so a real peer post was dropped at
+ *      projection time and its tile never mounted. That was the "can't see a
+ *      cross-node peer's posts" bug.
  */
 export function isNodeServablePost(post: FeedPost): boolean {
+  const hash = (post as FeedPost & { content_hash?: string | null }).content_hash
+  if (typeof hash === 'string' && /^[0-9a-f]{40,64}$/i.test(hash)) return true
   const media = readPostContent(post as PostLike).media ?? []
   return media.some((item) => {
     const url = (item.url || '').trim()

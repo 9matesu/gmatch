@@ -99,7 +99,8 @@ describe('projectFeed', () => {
       itemsHydrated: false,
     }).map((r) => r.id)).toEqual(['node-post'])
     // Once hydrated with an empty set the node row still survives (the node
-    // can stream the bytes); only a content-addressed row is excluded.
+    // can stream the bytes), as does any content-addressed row whose bytes the
+    // swarm ladder can still resolve.
     expect(projectFeed({
       ...base,
       serverPosts: [nodeRow],
@@ -108,28 +109,27 @@ describe('projectFeed', () => {
     }).map((r) => r.id)).toEqual(['node-post'])
   })
 
-  it('still drops a bare content address with no local bytes after hydration', () => {
+  it('keeps a bare content address after hydration — ObjectImage owns the reversible hide', () => {
     const cid = 'd'.repeat(64)
     const row = post('cid-post', { url: cid, content_hash: cid } as Partial<FeedPost>)
-    // Gate off (not hydrated) → the row is present, ObjectImage owns the
-    // reversible hide. Gate on with no key → the row is simply not rendered.
-    expect(projectFeed({ ...base, serverPosts: [row], availableMedia: new Set<string>() }).map((r) => r.id))
-      .toEqual(['cid-post'])
-    expect(projectFeed({
-      ...base, serverPosts: [row], availableMedia: new Set<string>(), itemsHydrated: true,
-    })).toEqual([])
-    // A cache-index hash is a valid local key: the row survives the gate.
-    expect(projectFeed({
-      ...base, serverPosts: [row], availableMedia: new Set([cid]), itemsHydrated: true,
-    }).map((r) => r.id)).toEqual(['cid-post'])
+    // A content hash is resolvable by the swarm/by-hash ladder regardless of
+    // the url shape. Dropping it synchronously hid real peer posts forever
+    // (there is no event to bring back a row that was never mounted). The
+    // tile's own terminal-miss → PEER_ONLINE retry is the reversible path.
+    for (const availableMedia of [new Set<string>(), new Set([cid])]) {
+      expect(projectFeed({
+        ...base, serverPosts: [row], availableMedia, itemsHydrated: true,
+      }).map((r) => r.id)).toEqual(['cid-post'])
+    }
   })
 
-  it('never renders a descriptor/cid row whose bytes this device does not hold', () => {
+  it('keeps a descriptor/cid row so its reversible media ladder can run', () => {
     const hash = 'b'.repeat(64)
     const peer = post('peer-media', { url: `magnet:?xt=urn:btih:${'c'.repeat(40)}`, content_hash: hash } as Partial<FeedPost>)
-    // No local key: the row is excluded by the projection itself, not by a
-    // per-tile timer that removes an empty card seconds later.
-    expect(projectFeed({ ...base, peerFeedPosts: [peer], availableMedia: new Set<string>(), itemsHydrated: true })).toEqual([])
+    // The row survives the synchronous gate. If no seeder answers, ObjectImage
+    // reports a terminal miss and the tile hides itself reversibly — but that
+    // decision belongs to the tile, not the projection.
+    expect(projectFeed({ ...base, peerFeedPosts: [peer], availableMedia: new Set<string>(), itemsHydrated: true }).map((r) => r.id)).toEqual(['peer-media'])
     // A text-only post is content and always renders, even with no bytes.
     const text = post('words', { caption: 'just words', url: '', mime_type: 'text/plain' })
     expect(projectFeed({ ...base, serverPosts: [text], availableMedia: new Set<string>(), itemsHydrated: true }).map((r) => r.id)).toEqual(['words'])
