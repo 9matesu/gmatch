@@ -131,15 +131,43 @@ export function directPathFromRemoteIp(ip: string): 'radmin' | 'ipv6' | null {
   return null
 }
 
+/**
+ * Resolve the NEGOTIATED remote candidate from a stats report. Chromium marks
+ * the chosen pair via `transport.selectedCandidatePairId` (and
+ * `candidate-pair.nominated`/`state==='succeeded'`); `candidate-pair.selected`
+ * is undefined in current Chrome. Reading the LAST remote-candidate instead
+ * picks an arbitrary stat — often an unused IPv4 srflx — so a real IPv6 pair
+ * was labelled generic "P2P direct" or the wrong path. Pure and testable.
+ */
+export function directPathFromStats(stats: { forEach: (cb: (r: { type?: string; id?: string; ip?: string; address?: string; remoteCandidateId?: string; selectedCandidatePairId?: string; nominated?: boolean; state?: string; selected?: boolean }) => void) => void }): 'radmin' | 'ipv6' | null {
+  let pairId = ''
+  let remoteId = ''
+  let ip = ''
+  stats.forEach((r) => {
+    if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId
+  })
+  // Fallback for runtimes that omit `transport`: a nominated, succeeded pair.
+  if (!pairId) {
+    stats.forEach((r) => {
+      if (r.type === 'candidate-pair' && !pairId && (r.nominated || r.selected) && r.state === 'succeeded') pairId = r.id || ''
+    })
+  }
+  if (!pairId) return null
+  stats.forEach((r) => {
+    if (r.type === 'candidate-pair' && r.id === pairId) remoteId = r.remoteCandidateId || ''
+  })
+  if (!remoteId) return null
+  stats.forEach((r) => {
+    if (r.type === 'remote-candidate' && r.id === remoteId) ip = r.ip || r.address || ''
+  })
+  return directPathFromRemoteIp(ip)
+}
+
 /** Read the selected remote candidate from an OPEN pc's stats. */
 export async function directPathForConnection(pc: RTCPeerConnection): Promise<'radmin' | 'ipv6' | null> {
   try {
     const stats = await pc.getStats()
-    let ip = ''
-    stats.forEach((r: { type?: string; ip?: string }) => {
-      if (r.type === 'remote-candidate' && r.ip) ip = r.ip
-    })
-    return directPathFromRemoteIp(ip)
+    return directPathFromStats(stats)
   } catch {
     return null
   }

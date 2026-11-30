@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   directPathFromRemoteIp,
+  directPathFromStats,
   isCrossNodePeer,
   MAX_EXTRA_RELAY_NODES,
   planExtraRelayNodes,
@@ -168,6 +169,36 @@ describe('the direct-path ladder is honest', () => {
     expect(directPathFromRemoteIp('26.26.113.34')).toBe('radmin')
     expect(directPathFromRemoteIp('100.64.0.1')).toBeNull()
     expect(directPathFromRemoteIp('192.168.6.3')).toBeNull()
+  })
+
+  it('resolves IPv6 from the SELECTED pair, not the last remote-candidate stat', () => {
+    // Real Chromium shape: transport.selectedCandidatePairId is authoritative;
+    // candidate-pair.selected is undefined and a later srflx stat is IPv4.
+    const stats = {
+      forEach(cb: (r: Record<string, unknown>) => void) {
+        const rows = [
+          { type: 'transport', selectedCandidatePairId: 'PAIR-V6' },
+          { type: 'candidate-pair', id: 'PAIR-V6', remoteCandidateId: 'REMOTE-V6', nominated: true, state: 'succeeded', selected: undefined },
+          { type: 'candidate-pair', id: 'PAIR-V4', remoteCandidateId: 'REMOTE-V4', nominated: false, state: 'waiting' },
+          { type: 'remote-candidate', id: 'REMOTE-V6', ip: '2804:dc0:81:5500:f81d:c97a:f671:d2dc', address: '2804:dc0:81:5500:f81d:c97a:f671:d2dc' },
+          { type: 'remote-candidate', id: 'REMOTE-V4', ip: '138.99.75.90', address: '138.99.75.90' },
+        ]
+        for (const r of rows) cb(r)
+      },
+    }
+    expect(directPathFromStats(stats as never)).toBe('ipv6')
+
+    // Fallback when a runtime omits `transport`: nominated + succeeded pair.
+    const noTransport = {
+      forEach(cb: (r: Record<string, unknown>) => void) {
+        for (const r of [
+          { type: 'candidate-pair', id: 'P', remoteCandidateId: 'R', nominated: true, state: 'succeeded' },
+          { type: 'remote-candidate', id: 'R', ip: '26.0.0.135' },
+          { type: 'remote-candidate', id: 'X', ip: '192.168.1.5' },
+        ]) cb(r)
+      },
+    }
+    expect(directPathFromStats(noTransport as never)).toBe('radmin')
   })
 
   it('labels IPv6/Radmin only after validation; CGNAT-only stays relay', async () => {
