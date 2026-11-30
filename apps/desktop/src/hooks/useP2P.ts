@@ -952,6 +952,7 @@ export function useP2P(identity: OrbitIdentity | null) {
 
     let wsReconnectDelay = 1000;
     const MAX_WS_DELAY = 30000;
+    let wsStableTimer: ReturnType<typeof setTimeout> | null = null;
     // Install-loop guard: a stale loopback base (dead 127.0.0.1:8790) must
     // not reconnect forever. After 8 straight failures on loopback, park
     // the socket (5min) instead of hammering the port.
@@ -985,9 +986,19 @@ export function useP2P(identity: OrbitIdentity | null) {
 
         socket.onopen = () => {
           logger.log('[ORBIT Network Swarm] WebSocket swarm relay connected via:', API_WS);
-          wsReconnectDelay = 1000;
-          wsFailCount = 0;
-          wsParked = false;
+          // Reset backoff only after a STABLE connection. Resetting here made an
+          // open→close loop retry at 1s forever: each open zeroed the delay and
+          // the next close had nothing to escalate. Players saw constant
+          // reconnecting; the roster's 60s presence window then flapped them
+          // online/offline in the lobby.
+          if (wsStableTimer) clearTimeout(wsStableTimer);
+          wsStableTimer = setTimeout(() => {
+            if (cancelled || wsRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
+            wsReconnectDelay = 1000;
+            wsFailCount = 0;
+            wsParked = false;
+            wsStableTimer = null;
+          }, 30_000);
           setIsWsConnected(true);
           void authenticateWs();
         };
@@ -1043,6 +1054,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         };
 
         socket.onclose = () => {
+          if (wsStableTimer) { clearTimeout(wsStableTimer); wsStableTimer = null; }
           wsFailCount += 1;
           logger.log(`[ORBIT Network Swarm] WebSocket connection closed, reconnecting in ${wsReconnectDelay}ms...`);
           setIsWsConnected(false);
@@ -1405,6 +1417,7 @@ export function useP2P(identity: OrbitIdentity | null) {
 
     return () => {
       cancelled = true;
+      if (wsStableTimer) clearTimeout(wsStableTimer);
       clearInterval(interval);
       clearInterval(rosterInterval);
       clearInterval(transportInterval);

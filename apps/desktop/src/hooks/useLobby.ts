@@ -1,13 +1,43 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { LobbyState, LobbyImage, LobbyComment, SpecialMatchesResponse, TierMatch, MatchSnapshot, MatchEvent, ChatMessage, FlashEvent } from '@orbit/shared'
 import { orbitFetch } from '../utils/api'
 import { createCardFromMedia } from '../utils/cardCollection'
 import { subscribeOrbitWebSocket } from '../utils/orbitWebSocket'
 import { logger } from '../utils/logger';
 import { getStoredActiveDeckId } from '../components/games/DeckBuilder';
-import type { PlayerCardPreview } from '../components/lobby/PlayerRoster';
+import type { PlayerCardPreview } from '../components/lobby/PlayerRoster'
+import { usePresence } from '../game/presenceStore'
+
+/**
+ * The arena is an extension of the player count: every player the presence
+ * store considers online joins the node's own online_users list. Without this,
+ * a peer on another node (visible in chat as "Active now") never appears in the
+ * arena — the node's DB only knows players who hit THIS node.
+ */
+export function mergeRosterPresence(
+  nodeUsers: OnlineUser[],
+  records: ReadonlyMap<string, { displayName?: string; pfpUrl?: string }>,
+  isOnline: (id: string) => boolean,
+  selfId: string,
+): OnlineUser[] {
+  const seen = new Set(nodeUsers.map((u) => u.id))
+  const extra: OnlineUser[] = []
+  for (const [id, rec] of records) {
+    if (!id || id === selfId || seen.has(id) || !isOnline(id)) continue
+    seen.add(id)
+    extra.push({
+      id,
+      display_name: rec.displayName ?? null,
+      pfp_url: rec.pfpUrl ?? null,
+      tags: [],
+      cards: [],
+      card_count: 0,
+    })
+  }
+  return extra.length ? [...nodeUsers, ...extra] : nodeUsers
+};
 
 /** One row of the arena's online roster, including the real-card preview. */
 export interface OnlineUser {
@@ -1054,6 +1084,13 @@ export function useLobby({
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
   }, [identity])
 
+  const presenceRecords = usePresence((s) => s.records)
+  const presenceIsOnline = usePresence((s) => s.isOnline)
+  const mergedOnlineUsers = useMemo(
+    () => mergeRosterPresence(onlineUsers, presenceRecords, presenceIsOnline, identity?.orbitId || ''),
+    [onlineUsers, presenceRecords, presenceIsOnline, identity?.orbitId],
+  )
+
   return {
     state,
     images,
@@ -1061,7 +1098,7 @@ export function useLobby({
     autoQueueEnabled,
     loading,
     lobbyName,
-    onlineUsers,
+    onlineUsers: mergedOnlineUsers,
     liveMatches: state?.active_matches || [],
     spectatingMatchId,
     spectatingSnapshot,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { onlineUsersSignature, useLobby, type OnlineUser } from './useLobby'
+import { mergeRosterPresence, onlineUsersSignature, useLobby, type OnlineUser } from './useLobby'
 
 const orbitFetch = vi.hoisted(() => vi.fn())
 vi.mock('../utils/api', () => ({
@@ -45,6 +45,20 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('mergeRosterPresence (arena = player count)', () => {
+  it('adds cross-node online peers, skips self and offline, never duplicates', () => {
+    const node: OnlineUser[] = [{ id: 'local-1', display_name: 'Local', pfp_url: null, tags: [] }]
+    const records = new Map([
+      ['cross-2', { displayName: 'Sleeves', pfpUrl: 'urn:sha256:abc' }],
+      ['self', { displayName: 'Me' }],
+      ['offline-3', { displayName: 'Gone' }],
+    ])
+    const merged = mergeRosterPresence(node, records, (id) => id !== 'offline-3', 'self')
+    expect(merged.map((u) => u.id)).toEqual(['local-1', 'cross-2'])
+    expect(merged[1]).toMatchObject({ display_name: 'Sleeves', pfp_url: 'urn:sha256:abc', card_count: 0 })
+  })
 })
 
 describe('useLobby online roster cards', () => {
