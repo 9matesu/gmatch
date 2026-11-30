@@ -1,9 +1,9 @@
 {
-  "file": "gMatch-1.9.1-a.0-portable.exe",
-  "version": "1.9.1-a.0",
-  "sha256": "603aec0c3e7cbee06ea3397456b3a7b78b326929df9527b13128c6e0f8dd0b96",
-  "sha512": "1ee0cb066742e2899b05a0667db10fde203e1c4ba1c6ffd8767828b4830386b5444c49079505f73db84a3949fa9f9905e71fa038b7f00f398a4fff27462d505e",
-  "buildDate": "2026-11-30T02:35:51.386Z",
-  "sizeBytes": 111054940,
-  "downloadUrl": "https://github.com/9matesu/gmatch/releases/download/v1.9.1-a.0/gMatch-1.9.1-a.0-portable.exe"
+  "file": "gMatch-1.9.1-a.1-portable.exe",
+  "version": "1.9.1-a.1",
+  "sha256": "94ddffe4e7f1f976104c96298bcad451ca0c21eaf4fd13f3abf0151c2ee20cc5",
+  "sha512": "9f77be68c36fa45f665b9ba20aa3bb9b6b5906080446485d780d44ee88dbc7ce2d8e890ed00bf0fef1c8894c555e74e49b05e12523db281e6f753710c3dd2814",
+  "buildDate": "2026-11-30T03:42:08.636Z",
+  "sizeBytes": 111048880,
+  "downloadUrl": "https://github.com/9matesu/gmatch/releases/download/v1.9.1-a.1/gMatch-1.9.1-a.1-portable.exe"
 }
