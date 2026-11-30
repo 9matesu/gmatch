@@ -345,6 +345,42 @@ describe('p2pSwarm (WebRTC Object Swarm Transfer)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('an out-of-range bad chunk cannot abort a transfer whose size is already known', async () => {
+    // The relay is anonymous: any socket can copy transferId from the public
+    // WANT and inject index >= total. Before the bound, that garbage index was
+    // counted as a missing chunk; chunks.size + badIndices.size reached total
+    // and failFetch killed an otherwise healthy download.
+    const text = 'z'.repeat(9 * 1024)
+    const blob = new Blob([text], { type: 'image/png' })
+    const badNonce = Buffer.alloc(24, 7).toString('base64')
+    const badPayload = Buffer.alloc(64, 3).toString('base64')
+    let injected = false
+    const wire: SwarmMessage[] = []
+    const fetcher = createSwarmSession({
+      send: (m) => { wire.push(m); void seeder.handleMessage(m) },
+    })
+    const seeder = createSwarmSession({
+      send: (m) => {
+        void fetcher.handleMessage(m)
+        // The first signed chunk fixes the real total. Only now inject a bad
+        // frame at an index OUTSIDE the transfer — the exact attack the bound
+        // must ignore. Before the fix it was counted as a missing chunk.
+        if (!injected && m.type === 'SWARM_CHUNK') {
+          injected = true
+          const want = wire.find((x) => x.type === 'SWARM_WANT') as any
+          void fetcher.handleMessage({
+            type: 'SWARM_CHUNK', id: 'range', index: 99, total: m.total,
+            mimeType: 'image/png', enc: 'swarm-v1', transferId: want?.transferId,
+            nonce: badNonce, dataBase64: badPayload,
+          } as SwarmMessage)
+        }
+      },
+      localStore: new Map([['range', blob]]),
+    })
+    const received = await fetcher.requestObject('range', 5000)
+    expect(received.size).toBe(blob.size)
+  })
+
   it('does not serve zero-byte or over-limit local objects (offered or not)', async () => {
     const send = vi.fn()
     setSwarmTransport(send)

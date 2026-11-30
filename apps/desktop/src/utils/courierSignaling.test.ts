@@ -80,6 +80,11 @@ describe('courierSignaling', () => {
         .toBe('http://rendezvous')
       expect(signalMailBase('http://169.254.4.4:8790', 'http://rendezvous', 'http://127.0.0.1:8790'))
         .toBe('http://rendezvous')
+      // A peer's LAN address is dialable on ITS network, not ours. The DM lane
+      // already falls back to the rendezvous here; signaling must too, or the
+      // offer is PUT to a dead box and the dial burns its 30s budget.
+      expect(signalMailBase('http://192.168.1.215:8790', 'http://rendezvous', 'http://127.0.0.1:8790'))
+        .toBe('http://rendezvous')
       expect(signalMailBase('not a url', '', 'http://127.0.0.1:8790')).toBe('http://127.0.0.1:8790')
     })
   })

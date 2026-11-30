@@ -95,7 +95,13 @@ export function isRadminHostCandidate(candidate: string): boolean {
  */
 export function sanitizeCandidate<T extends { candidate?: string }>(cand: T): T | null {
   if (!cand || typeof cand.candidate !== 'string' || cand.candidate.length === 0) return cand // end-of-candidates marker
-  return candidateLeaksIp(cand.candidate) ? null : cand
+  if (candidateLeaksIp(cand.candidate)) return null
+  // srflx/prflx SDP carries `raddr <private LAN ip> rip <port>` as the BASE
+  // address. It is not needed to use the candidate (the reflexive address is),
+  // but it leaks the exact LAN IP the host-candidate rules hide. Strip both
+  // tokens before signing — the peer and the relay never need them.
+  const scrubbed = cand.candidate.replace(/\s(?:raddr|rip)\s+[^\s]+/g, '')
+  return scrubbed === cand.candidate ? cand : { ...cand, candidate: scrubbed }
 }
 
 /**

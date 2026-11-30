@@ -609,7 +609,12 @@ export function createSwarmEngine(options: SwarmEngineOptions): SwarmEngine {
       // frame: an unauthenticated peer must never be able to poison the
       // transfer's shape (a bogus `total` would make the legitimate seeder's
       // chunks look inconsistent and abort the fetch).
-      if (Number.isSafeInteger(msg.index) && msg.index >= 0 && msg.index < SWARM_MAX_CHUNKS) {
+      // Bound by the FORK's declared size too: an anonymous relay socket can
+      // copy transferId from the public WANT and inject index >= total. Without
+      // this check one garbage frame makes chunks.size + badIndices.size reach
+      // total and aborts an otherwise healthy transfer.
+      if (Number.isSafeInteger(msg.index) && msg.index >= 0 && msg.index < SWARM_MAX_CHUNKS
+          && (!req.total || msg.index < req.total)) {
         // Only count an index as missing when it is not already stored: a
         // hostile peer may inject garbage for an index the seeder already
         // delivered, and the two must not be counted twice.

@@ -7,7 +7,7 @@ import {
 import { getApiBaseUrl } from './api'
 import { getCentralApiUrl } from './central'
 import { defaultIceConfig, sanitizeCandidate } from './ice-hygiene'
-import { isRelayableNodeUrl, peerNodeFor } from './peerNodes'
+import { isRelayableNodeUrl, isPrivateNodeUrl, peerNodeFor } from './peerNodes'
 import { logger } from './logger'
 
 /**
@@ -26,7 +26,11 @@ export function signalMailBase(
   centralBase: string | null | undefined,
   ownBase: string,
 ): string {
-  const peer = isRelayableNodeUrl(peerBase) ? peerBase! : ''
+  // A signed beacon may name a LAN address that only works on the PEER's
+  // network. Sending offers there burns the whole 30s dial with no answer.
+  // The DM lane already does this (mail-dm.ts sendBaseForPeer); signaling was
+  // the last holdout. Fall through to the shared rendezvous.
+  const peer = isRelayableNodeUrl(peerBase) && !isPrivateNodeUrl(peerBase) ? peerBase! : ''
   return (peer || centralBase || ownBase || '').replace(/\/+$/, '')
 }
 

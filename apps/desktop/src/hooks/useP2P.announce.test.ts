@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { broadcastAnnounce } from './useP2P'
-import type { SwarmAnnounce } from '../utils/p2pSwarm'
+import type { SwarmAnnounce } from '@orbit/protocol'
 
 const OPEN = 1
 const socket = () => ({ readyState: OPEN, bufferedAmount: 0, send: (s: string) => { out.push(s) } })

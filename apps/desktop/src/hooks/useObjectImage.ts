@@ -479,15 +479,14 @@ async function resolveObjectNetworkInner(
         }
       }
       if (swarmBlob) {
-        try {
-          const { registerLocalObject } = await import('../utils/p2pSwarm')
-          registerLocalObject(cleanId, swarmBlob)
-          void import('../utils/pendingTransfers')
-            .then(({ removePendingTransfer }) => removePendingTransfer(cleanId))
-            .catch(() => {})
-        } catch {
-          /* cache alias best-effort */
-        }
+        // This ask has NO expectedHash: the Worker relay is anonymous, so the
+        // bytes are not proven to belong to cleanId. Render them for this
+        // session, but DO NOT persist under that id — registerLocalObject writes
+        // to the vault, and one forged chunk stream would poison every later
+        // load. Hashed rows take the verified contentAddressedMedia path instead.
+        void import('../utils/pendingTransfers')
+          .then(({ removePendingTransfer }) => removePendingTransfer(cleanId))
+          .catch(() => {})
         return commit({
           cardId: cleanId,
           url: URL.createObjectURL(swarmBlob),

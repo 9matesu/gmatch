@@ -114,6 +114,15 @@ describe('sanitizeCandidate', () => {
     expect(sanitizeCandidate({ candidate: hostV4 })).toBeNull()
     expect(sanitizeCandidate({ candidate: mdnsHost })).not.toBeNull()
   })
+
+  it('strips raddr/rip from srflx so a private LAN base never leaves the machine', () => {
+    const out = sanitizeCandidate({ candidate: srflx })
+    expect(out?.candidate).toContain('203.0.113.7') // reflexive address stays
+    expect(out?.candidate).not.toContain('raddr')
+    expect(out?.candidate).not.toContain('192.168.1.5')
+    const r = sanitizeCandidate({ candidate: relay })
+    expect(r?.candidate).not.toContain('raddr')
+  })
 })
 
 describe('turnCredentials + config', () => {
