@@ -62,6 +62,15 @@ const BACKOFF_MAX_MS = 60_000
 /** Fallback polling cadence for a base that cannot hold a WebSocket. */
 const POLL_INTERVAL_MS = 20_000
 /**
+ * How long a NON-primary mailbox base is skipped after a transport-level
+ * failure (TypeError / network error / timeout — never an HTTP status). A dead
+ * LAN box must not be re-dialed on every 20s poll: that floods the console with
+ * ERR_CONNECTION_TIMED_OUT. Two poll intervals keeps the retry prompt while
+ * silencing the storm. The PRIMARY base (the rendezvous) is never cooled — it
+ * is the guaranteed meeting point.
+ */
+const BASE_COOLDOWN_MS = 2 * POLL_INTERVAL_MS
+/**
  * How many times a base's watch socket may die WITHOUT ever opening before it
  * is treated as HTTP-mailbox-only. One is a blip; two in a row is a proxy that
  * drops the upgrade.
@@ -104,6 +113,10 @@ export class MailClient {
   /** Bases whose watch socket never opens: drained by polling instead. */
   private pollBases = new Set<string>()
   private wsFailures = new Map<string, number>()
+  /** Non-primary bases whose HTTP mailbox GET failed at the transport level,
+   *  mapped to the epoch ms when they may be retried. The primary base
+   *  (`apiBase`, typically the rendezvous) is never entered here. */
+  private baseCooldowns = new Map<string, number>()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectBase: string | null = null
   private closed = false
@@ -126,6 +139,21 @@ export class MailClient {
       if (out.length >= MAX_MAIL_BASES) break
     }
     return out
+  }
+
+  /** The primary mailbox base (`apiBase`, normalized) — never cooled. */
+  private primaryBase(): string {
+    return this.deps.apiBase.replace(/\/+$/, '')
+  }
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now()
+  }
+
+  /** True while a non-primary base is within its post-timeout cooldown. */
+  private inCooldown(base: string, now: number): boolean {
+    const until = this.baseCooldowns.get(base)
+    return until !== undefined && now < until
   }
 
   /**
@@ -368,14 +396,31 @@ export class MailClient {
     // message twice and ack it twice, so ids are claimed once per drain.
     const claimed = new Set<string>()
     const jobs: Array<Promise<void>> = []
+    const primary = this.primaryBase()
+    const now = this.now()
     for (const base of this.bases()) {
+      // A non-primary base whose HTTP mailbox timed out is skipped until its
+      // short cooldown elapses (no 20s timeout storm on a dead LAN box). The
+      // primary base — the rendezvous — is ALWAYS drained.
+      if (base !== primary && this.inCooldown(base, now)) continue
       for (const token of this.watchedTokens()) {
         jobs.push((async () => {
           const res = await this.fetcher()(`${base}/api/mail/${token}`).catch(() => null)
-          if (!res || !res.ok) {
-            this.log(`[mail] pull failed (${base.replace(/^https?:\/\//, '')} ${res ? res.status : 'network'})`)
+          if (!res) {
+            // Transport-level failure (TypeError / network / timeout), NOT an
+            // HTTP status. Cool a non-primary base briefly; the primary is the
+            // guaranteed meeting point and is never suppressed.
+            this.log(`[mail] pull failed (${base.replace(/^https?:\/\//, '')} network)`)
+            if (base !== primary) this.baseCooldowns.set(base, now + BASE_COOLDOWN_MS)
             return
           }
+          if (!res.ok) {
+            // An answered node (404/401/…): reachable, so NOT a cooldown.
+            this.log(`[mail] pull failed (${base.replace(/^https?:\/\//, '')} ${res.status})`)
+            return
+          }
+          // Reachable: a prior cooldown no longer applies.
+          this.baseCooldowns.delete(base)
           const { envelopes } = (await res.json()) as { envelopes?: Envelope[] }
           if (!Array.isArray(envelopes) || envelopes.length === 0) return
           const consumed: string[] = []

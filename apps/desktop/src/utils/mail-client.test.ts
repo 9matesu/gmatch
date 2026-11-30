@@ -378,5 +378,43 @@ describe('MailClient multi-base mailboxes (receiver drains every legitimate box)
     c.stop()
     expect(sockets.every((s) => s.closed)).toBe(true)
   })
+
+  it('a transport failure on an extra base never stops the primary, and the dead base is cooled then retried', async () => {
+    // Browser dev: the primary is the hosted rendezvous (always reachable);
+    // an extra LAN node box times out (transport-level). The dead box must not
+    // be re-dialed every poll (the ERR_CONNECTION_TIMED_OUT storm), and a
+    // timeout to it must never silence the rendezvous.
+    let now = 1_000_000
+    const hub: string[] = []
+    const dead: string[] = []
+    const fetchImpl = makeFetch(async (url) => {
+      if (url.startsWith('https://hub.test/')) {
+        hub.push(url)
+        return okJson({ envelopes: [] })
+      }
+      if (url.startsWith('http://dead:8790/')) {
+        dead.push(url)
+        throw new TypeError('network down') // transport failure, not an HTTP status
+      }
+      return okJson({ envelopes: [] })
+    })
+    const { c } = client({ apiBase: 'https://hub.test', extraBases: ['http://dead:8790'], fetchImpl, now: () => now })
+
+    // First pull: both bases attempted; the dead one fails but the hub drains.
+    await c.pull()
+    expect(hub.some((u) => u.endsWith(`/api/mail/${BOB_TOKEN}`))).toBe(true)
+    const deadFirst = dead.length
+    expect(deadFirst).toBeGreaterThan(0)
+
+    // Immediate next pull: the dead base is in cooldown -> skipped; hub still drained.
+    await c.pull()
+    expect(dead.length).toBe(deadFirst)
+    expect(hub.length).toBeGreaterThan(0)
+
+    // After the cooldown window the dead base is retried.
+    now += 2 * 20_000 + 1
+    await c.pull()
+    expect(dead.length).toBeGreaterThan(deadFirst)
+  })
 })
 

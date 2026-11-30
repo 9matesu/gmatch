@@ -14,9 +14,10 @@ import { acceptInboundOperation } from './socialOpTransport'
  * authenticate anything inside: every op is re-validated by the existing
  * authorizer before it reaches the durable log.
  *
- * shortcut: one PUT per op per session and a ~2min box, so a peer arriving much
- * later still relies on the mesh/node relay and the log's boot wave; upgrade
- * only if a durable cross-node op log is ever required.
+ * shortcut: the box holds ~2min, so the wire layer re-offers every still-pending
+ * op on each drain tick (well inside the TTL) instead of trusting a single PUT;
+ * the log's own status is the authority — a delivered or removed op is never
+ * re-published. Upgrade only if a durable cross-node op log is ever required.
  */
 export const OPS_TOKEN = sha256Hex(new TextEncoder().encode('orbit-global-social-ops-v1'))
 export const SOCIAL_OPS_TTL_MS = 120_000
@@ -33,8 +34,11 @@ function randomHex(bytesLen: number): string {
 /**
  * Hand each NEW self-authored, not-yet-delivered operation to the hosted box.
  * `publishedIds` is a session-scoped claim: a burst of log-change events cannot
- * PUT the same op twice, and an undelivered op is not re-sent on every tick.
- * A failed PUT releases the claim so a later commit wave can retry it.
+ * PUT the same op twice. It is NOT a permanent "sent forever" marker — the wire
+ * layer releases it on each drain tick so an op the log still lists as pending
+ * is re-offered inside the envelope TTL (the log's `delivered` status, not this
+ * set, is what stops re-publishing). A failed PUT releases the claim so a later
+ * commit wave can retry it.
  */
 export async function publishSocialOpsToMailbox(
   log: SocialOperationLog,
@@ -139,8 +143,14 @@ export interface CourierSocialOpsOptions {
 }
 
 /**
- * Wire publish-on-commit, boot drain and a bounded periodic drain. Returns the
- * teardown (the P2P hook calls it on unmount / identity change).
+ * Wire publish-on-commit, boot publish + drain and a bounded periodic drain.
+ * Publishing is LEVEL-triggered, not edge-triggered: ops already in the durable
+ * log at boot are offered (a crash just before a log change would otherwise
+ * strand them), and each drain tick releases the session claims so every op the
+ * log still reports as pending is re-PUT well inside the envelope TTL. The log's
+ * own status is the authority — a `delivered` or removed op is filtered out and
+ * never re-published, so `publishedIds` stays bounded to the pending set.
+ * Returns the teardown (the P2P hook calls it on unmount / identity change).
  */
 export function wireCourierSocialOps(options: CourierSocialOpsOptions): () => void {
   if (!options.selfId) return () => {}
@@ -154,12 +164,23 @@ export function wireCourierSocialOps(options: CourierSocialOpsOptions): () => vo
   const drain = () => {
     void drainSocialOpsFromMailbox(options.log, options.selfId, base, fetchImpl).catch(() => {})
   }
+  // Periodic tick: the hosted box expires envelopes at SOCIAL_OPS_TTL_MS, so a
+  // still-pending op must be re-offered inside that window. Release the claims
+  // and let publish() re-read the log — a committed/sending op is re-PUT, a
+  // delivered or removed one is filtered by status. This asks the log (not a
+  // per-op timer) and keeps publishedIds bounded to the pending set.
+  const tick = () => {
+    publishedIds.clear()
+    drain()
+    publish()
+  }
   const target = options.target === undefined
     ? (typeof window !== 'undefined' ? window : null)
     : options.target
   if (target) target.addEventListener(OPERATION_LOG_CHANGED_EVENT, publish)
   drain()
-  const timer = setInterval(drain, options.drainIntervalMs ?? SOCIAL_OPS_DRAIN_MS)
+  publish()
+  const timer = setInterval(tick, options.drainIntervalMs ?? SOCIAL_OPS_DRAIN_MS)
   return () => {
     clearInterval(timer)
     if (target) target.removeEventListener(OPERATION_LOG_CHANGED_EVENT, publish)

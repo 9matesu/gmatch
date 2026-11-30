@@ -18,7 +18,8 @@ const bridge = (): CacheBridge | null =>
   (typeof window !== 'undefined' ? (window as unknown as { gmatch?: CacheBridge }).gmatch ?? null : null)
 
 export async function mediaUrlToCachedFile(url: string): Promise<File> {
-  let source = url.trim()
+  const original = url.trim()
+  let source = original
   if (source.startsWith('vault://')) {
     try {
       const http = await vaultHttpUrl(source)
@@ -69,6 +70,44 @@ export async function mediaUrlToCachedFile(url: string): Promise<File> {
     const ext = (mime.split('/')[1] || 'jpg').split('+')[0]
     return new File([blob], `media-${Date.now()}.${ext}`, { type: mime })
   } catch {
+    // Local-only refs (vault://, gmcache://, idle-file:, loopback http) can
+    // reach here when `vaultHttpUrl` yields no fetchable loopback URL for a
+    // large/streamed video and `vaultGet` hands back another vault:// string.
+    // The picker's Browse path resolves the SAME bytes through
+    // `resolveFreshLocalUrl`; reuse it so a repost from the vault works
+    // without the caller having to attach a File. Honest: if it yields
+    // nothing or the fetch fails, the original error still throws.
+    if (/^(vault|gmcache|idle-file):/i.test(original) || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(original)) {
+      try {
+        const { resolveFreshLocalUrl } = await import('../services/keepsake')
+        const kind: 'video' | 'image' = /\.(mp4|m4v|webm|mov)(?:[?#]|$)/i.test(original) ? 'video' : 'image'
+        const fresh = await resolveFreshLocalUrl({ url: original, kind })
+        if (fresh) {
+          const res = await fetch(fresh, { referrerPolicy: 'no-referrer' })
+          if (res.ok) {
+            const blob = await res.blob()
+            let mime = blob.type || ''
+            if (!mime || mime === 'application/octet-stream') {
+              const extMatch = fresh.match(/\.(jpe?g|png|gif|webp|avif|bmp|mp4|m4v|webm|mov|mkv|ogv|ogg)(\?|#|$)/i)
+              if (extMatch) {
+                const ext = extMatch[1].toLowerCase()
+                mime = resolveVideoMime({ type: mime, name: `x.${ext}` })
+                  || (ext === 'jpg' ? 'image/jpeg' : ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`)
+              } else {
+                mime = resolveVideoMime({ type: mime, name: fresh, bytes: await sniffFileHead(blob).catch(() => null) })
+                  || 'image/jpeg'
+              }
+            }
+            if (blob.size > 0 && (mime.startsWith('image/') || mime.startsWith('video/'))) {
+              const ext = (mime.split('/')[1] || 'jpg').split('+')[0]
+              return new File([blob], `media-${Date.now()}.${ext}`, { type: mime })
+            }
+          }
+        }
+      } catch {
+        /* fall through to the honest error below */
+      }
+    }
     throw new Error('Could not cache this URL — the source refused the transfer')
   }
 }

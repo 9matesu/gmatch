@@ -174,4 +174,32 @@ describe('social operations via the free rendezvous mailbox (no node)', () => {
     // Other actors' operations are never re-published as ours.
     expect(await publishSocialOpsToMailbox(log, READER_ID, new Set(), BASE, mailbox.fetchImpl)).toBe(0)
   })
+
+  it('offers pending ops at boot and re-offers them on a later drain tick (no log-change event)', async () => {
+    const mailbox = fakeMailbox()
+    const log = new SocialOperationLog(memoryBackend())
+    // Committed just before "boot": the op is already in the durable log, and no
+    // OPERATION_LOG_CHANGED_EVENT is ever dispatched on this target.
+    await authorPost(log, 1)
+    const target = new EventTarget()
+
+    const unwire = wireCourierSocialOps({
+      log, selfId: AUTHOR.orbitId, base: BASE, fetchImpl: mailbox.fetchImpl,
+      target, drainIntervalMs: 40,
+    })
+
+    // Boot publish: the op already in the log is offered with no log-change event.
+    await vi.waitFor(() => expect(mailbox.putCalls.length).toBeGreaterThanOrEqual(1))
+    const afterBoot = mailbox.putCalls.length
+
+    // The op is still 'committed' (broadcast is fire-and-forget, never delivered).
+    expect((await log.listAllOperations())[0].status).toBe('committed')
+
+    // Simulate the first envelope expiring, then let a drain tick fire: the op is
+    // still pending in the log, so it is re-PUT (level-triggered, not edge).
+    mailbox.box.clear()
+    await vi.waitFor(() => expect(mailbox.putCalls.length).toBeGreaterThan(afterBoot))
+
+    unwire()
+  })
 })
