@@ -71,8 +71,10 @@ kinds dropped into the peer's mailbox:
 
 ICE candidates are buffered until the remote description exists and deduped;
 private LAN candidates are stripped before dispatch so the courier never sees
-an internal address. The Cloudflare courier has no WebSocket, so `MailClient`
-polls it (~20 s); a full node offers `/api/mail/ws` and pushes.
+an internal address. The Cloudflare rendezvous has no MAIL WebSocket, so
+`MailClient` polls it (~20 s); a full node offers `/api/mail/ws` and pushes.
+The Worker does offer a blind `/api/swarm/ws` `SWARM_FRAME` relay for sealed
+swarm frames (mail, DMs, signed ops, media chunks) when no direct path exists.
 
 ## 5. Transport: one mesh, two lanes
 

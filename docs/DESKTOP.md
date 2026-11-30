@@ -103,10 +103,12 @@ address).
 internet cannot meet — that is NAT, not architecture, and no client-side code
 fixes it. STUN covers most home connections; a symmetric NAT needs a reachable
 node or a TURN relay. And when the direct WebRTC channel is blocked, the
-swarm falls back to the node's WebSocket relay: the media still arrives, but
-it travels through that node in the clear (the chunks are hash-verified, not
-sealed — the DMs and the room messages stay sealed either way). The direct
-path is what keeps the media private from the node. When neither the GitHub
+swarm falls back to the node's WebSocket relay: the media still arrives, and
+it stays sealed end to end — swarm-v1 wraps each chunk with a per-transfer DEK
+sealed to the fetcher's ephemeral key, so the node relays ciphertext it cannot
+open or alter (§10d). What the relay sees is metadata (who wants which object
+id), not media. The direct path still wins on latency and reveals less. When
+neither the GitHub
 Release nor the connected node answers, the updater says "no host answered"
 rather than pretend the app is current, and the artifact can still be copied
 by hand.

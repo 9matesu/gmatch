@@ -1602,8 +1602,11 @@ still lives only on each install's node.
   or authenticate them. It holds no
   message bodies, media, profiles or signatures: `sealed` is stored verbatim,
   directory rows carry `owner_id: ''`, and `pubkey`/`sig`/`epoch` are ignored.
-  There is no WebSocket on the free Worker: `MailClient`'s existing 20 s
-  mailbox polling is the honest fallback. The DEFAULT is ON:
+  The free Worker has a blind `SWARM_FRAME` WebSocket relay (`GET
+  /api/swarm/ws`) that carries sealed swarm/DM/operation frames; its socket set
+  is rebuilt from `ctx.getWebSockets()` on DO wake so hibernation does not
+  silently break the fallback. Mailbox mail still uses `MailClient`'s 20 s HTTP
+  polling (`/api/mail/ws` answers 501). The DEFAULT is ON:
   `getCentralApiUrl()` (`utils/central.ts:23,48-64`) returns the deployed,
   answering Worker `https://gmatch-rendezvous.mcos-mateus.workers.dev` when no
   override is stored. `gmatch.central.url` / `VITE_CENTRAL_URL` override it
