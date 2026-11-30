@@ -424,7 +424,17 @@ export class MailClient {
           }
           // Reachable: a prior cooldown no longer applies.
           this.baseCooldowns.delete(base)
-          const { envelopes } = (await res.json()) as { envelopes?: Envelope[] }
+          let body: unknown
+          try {
+            body = await res.json()
+          } catch {
+            // A captive portal / proxy can answer 200 with HTML. Treat it like
+            // a transport failure: an unhandled rejection here used to abort
+            // the whole Promise.all, so NO base delivered its opened mail.
+            this.log(`[mail] pull returned non-JSON from ${base.replace(/^https?:\/\//, '')}`)
+            return
+          }
+          const envelopes = (body as { envelopes?: Envelope[] } | null)?.envelopes
           if (!Array.isArray(envelopes) || envelopes.length === 0) return
           const consumed: string[] = []
           for (const env of envelopes) {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+﻿import { useEffect, useState, useCallback, useRef } from 'react';
 import { OrbitIdentity } from '@orbit/crypto';
 import { User, OrbitObject, generateFallbackName } from '@orbit/shared';
 import { parseBareSwarmAnnounce, parseSwarmEnvelope, type SwarmAnnounce, type SwarmMessage } from '@orbit/protocol';
@@ -14,7 +14,7 @@ import { broadcastPresence, fetchPresenceRosterFrom } from '../services/courierP
 import { startMesh, meshPeerAsUser, type MeshHandle } from '../utils/mesh/mesh';
 import { readSettings } from './useSettings';
 import { isRelayableNodeUrl, knownNodes, normalizeNodeUrl, rememberKnownNode, rememberPeerNode, peerNodeFor } from '../utils/peerNodes';
-import { broadcastMeshFrame, onMeshMessage, connectToPeerMesh, setMeshIceFailureHandler, MESH_BACKPRESSURE_HIGH_BYTES, type PeerMeshConnection } from '../utils/courierSignaling';
+import { broadcastMeshFrame, onMeshMessage, connectToPeerMesh, setMeshIceFailureHandler, getMeshConnection, MESH_BACKPRESSURE_HIGH_BYTES, type PeerMeshConnection } from '../utils/courierSignaling';
 import { swarmTransportRegistry, transportLabel, type PeerTransportPhase } from '../utils/transportState';
 import { isGlobalIpv6, isRadminVpnAddress } from '../utils/ice-hygiene';
 import { resolveDisplayName } from '../utils/displayName';
@@ -41,12 +41,31 @@ export const EXTRA_RELAY_CONNECT_TIMEOUT_MS = 10_000;
 /** Bounded routing hints: the last N wants/advertisements, not a growing map. */
 const MAX_TRANSFER_ROUTES = 64;
 const MAX_OBJECT_ROUTES = 128;
+/** A proxy can accept TCP and stall the upgrade forever: CONNECTING with no
+ *  onclose/onerror means zero recovery. Close it so the existing backoff runs. */
+const WS_CONNECT_TIMEOUT_MS = 10_000;
+function armConnectTimeout(socket: WebSocket): ReturnType<typeof setTimeout> {
+  return setTimeout(() => {
+    if (socket.readyState === WebSocket.CONNECTING) {
+      try { socket.close() } catch { /* already gone */ }
+    }
+  }, WS_CONNECT_TIMEOUT_MS);
+}
 
 /** Which pipe delivered an inbound frame. Only the HOME relay's stamp is proof. */
 export type SwarmPipeOrigin = 'home-relay' | 'extra-relay' | 'central-relay' | 'mesh' | 'local-tab';
 
+/** The DM hook receives WebRTC signals over sealed mail. When an INBOUND offer
+ *  opens a DataChannel there, the transport registry must learn it â€” otherwise
+ *  the UI says "relay" on a live direct path and the tick re-dials it. */
+type InboundDirect = (peerId: string, conn: PeerMeshConnection) => void
+let activeInboundDirect: InboundDirect | null = null
+export function noteInboundDirect(peerId: string, conn: PeerMeshConnection): void {
+  activeInboundDirect?.(peerId, conn)
+}
+
 /** The live hook registers ONE retry dialer. The header chip calls it through
- *  `retryPeerTransport` — no UI component ever fabricates a connection. */
+ *  `retryPeerTransport` â€” no UI component ever fabricates a connection. */
 type PeerRetryDial = (peerId: string) => void
 let activePeerRetryDial: PeerRetryDial | null = null
 
@@ -58,8 +77,8 @@ export function retryPeerTransport(peerId: string): boolean {
   return true
 }
 
-/** The live hook registers ONE whole-reconnect dialer. Settings → Networking's
- *  "Retry peer connections" button calls it through `retryPeerConnections` —
+/** The live hook registers ONE whole-reconnect dialer. Settings â†’ Networking's
+ *  "Retry peer connections" button calls it through `retryPeerConnections` â€”
  *  no UI component ever fabricates a connection. */
 type PeerReconnectAll = () => void
 let activePeerReconnectAll: PeerReconnectAll | null = null
@@ -70,7 +89,7 @@ let activePeerReconnectAll: PeerReconnectAll | null = null
  * Pure seam so the rule is unit-testable without mounting the hook: a peer is
  * dialed only when it is online, is NOT us, has both keys, and is a cross-node
  * peer (a same-node peer already has the local relay). Each eligible peer gets
- * exactly one `dial` call — no storm, no fabricated route.
+ * exactly one `dial` call â€” no storm, no fabricated route.
  */
 export function planRetryDials(
   peers: Iterable<[string, User]>,
@@ -83,7 +102,7 @@ export function planRetryDials(
   for (const [peerId, peer] of peers) {
     if (!peer || peerId === selfId || !peer.online) continue
     // A validated direct channel or an in-flight dial must never be re-armed
-    // by a reconnect wave — that double-dials an open DataChannel.
+    // by a reconnect wave â€” that double-dials an open DataChannel.
     const phase = phaseFor?.(peerId)
     if (phase === 'direct' || phase === 'connecting-direct') continue
     if (!isCrossNode(peerId)) continue
@@ -129,7 +148,7 @@ export function swarmTransportLabel(peerId: string): string | null {
 /**
  * The negotiated remote candidate decides the honest direct-path label. A
  * 26.x address is Radmin; a 2000::/3 address is global IPv6; anything else
- * (LAN mDNS, STUN srflx, CGNAT) is the generic "P2P direct" — and only after
+ * (LAN mDNS, STUN srflx, CGNAT) is the generic "P2P direct" â€” and only after
  * the DataChannel really opened. Pure so the ladder is unit-testable.
  */
 export function directPathFromRemoteIp(ip: string): 'radmin' | 'ipv6' | null {
@@ -143,7 +162,7 @@ export function directPathFromRemoteIp(ip: string): 'radmin' | 'ipv6' | null {
  * the chosen pair via `transport.selectedCandidatePairId` (and
  * `candidate-pair.nominated`/`state==='succeeded'`); `candidate-pair.selected`
  * is undefined in current Chrome. Reading the LAST remote-candidate instead
- * picks an arbitrary stat — often an unused IPv4 srflx — so a real IPv6 pair
+ * picks an arbitrary stat â€” often an unused IPv4 srflx â€” so a real IPv6 pair
  * was labelled generic "P2P direct" or the wrong path. Pure and testable.
  */
 export function directPathFromStats(stats: { forEach: (cb: (r: { type?: string; id?: string; ip?: string; address?: string; remoteCandidateId?: string; selectedCandidatePairId?: string; nominated?: boolean; state?: string; selected?: boolean }) => void) => void }): 'radmin' | 'ipv6' | null {
@@ -178,6 +197,14 @@ export async function directPathForConnection(pc: RTCPeerConnection): Promise<'r
   } catch {
     return null
   }
+}
+
+/** A stale outbound dial can fail AFTER an inbound DataChannel opened. Never
+ *  demote a validated direct path because the loser's promise timed out. */
+function failDirectUnlessOpen(peerId: string, reason: string, hasRelay: boolean): void {
+  const live = getMeshConnection(peerId)
+  if (live?.channel.readyState === 'open') return
+  swarmTransportRegistry.markDirectFailed(peerId, reason, hasRelay)
 }
 
 /** Promote a peer to `direct` after its DataChannel opened, tagging Radmin or
@@ -216,7 +243,7 @@ export interface ChatMessage {
 /**
  * Route one inbound peer frame.
  *
- * Every pipe — the relay socket, the local-tab channel and the direct mesh —
+ * Every pipe â€” the relay socket, the local-tab channel and the direct mesh â€”
  * ends here, so there is ONE place that knows what a peer frame is:
  *
  *   - the relay wraps every client-to-client frame in `SWARM_FRAME` (a bare
@@ -282,7 +309,7 @@ function transmitOverWebSocket(socket: WebSocket | null, queue: SwarmAnnounce[],
   // `{type:'SWARM_CHUNK'}` frames above 30 KB, justified by a "relay frame
   // splitting threshold" that does not exist: the relay does no splitting, and
   // its audit-A2 rule drops every top-level frame with a string `type`. So the
-  // chunker sent frames the relay refused — a >30 KB announcement was not
+  // chunker sent frames the relay refused â€” a >30 KB announcement was not
   // split, it was LOST. The relay now enforces a real size bound
   // (apps/api/src/ws-bus.ts, MAX_RELAY_FRAME_BYTES) and the producer bounds
   // what it announces.
@@ -292,9 +319,9 @@ function transmitOverWebSocket(socket: WebSocket | null, queue: SwarmAnnounce[],
 }
 
 /**
- * Announcements (IMAGE_ANNOUNCE, CHAT, …) must reach the SAME pipes byte frames
+ * Announcements (IMAGE_ANNOUNCE, CHAT, â€¦) must reach the SAME pipes byte frames
  * use. Previously they only went to the home node + mesh, so a peer on another
- * NAT never learned an object id — the Worker relay was open but never saw the
+ * NAT never learned an object id â€” the Worker relay was open but never saw the
  * announcement, and no SWARM_WANT could ever start. The central socket is
  * global and idempotent by id, so copying there is safe. Fire-and-forget: the
  * home relay/mesh copies still carry same-node peers.
@@ -365,7 +392,7 @@ export function isCrossNodePeer(peerId: string, selfBase: string): boolean {
  * only a HINT: the node must also be one the user chose or the directory
  * published (`knownNodes`). That keeps a signed-but-hostile `127.0.0.1` (or any
  * made-up URL) from opening a socket. Pure seam: deduped, bounded, and it never
- * claims a direct path — the transport registry still owns that decision.
+ * claims a direct path â€” the transport registry still owns that decision.
  */
 export function planTrustedRelayNodes(
   peerNodes: Iterable<string | null | undefined>,
@@ -420,7 +447,7 @@ function rememberRoute(map: Map<string, string>, key: string, node: string, cap:
 /**
  * Which nodes need an extra SWARM_FRAME relay socket? Our node's WS only
  * reaches ITS clients. Pure seam: deduped, bounded, and it never claims a
- * direct path — the transport registry still owns that decision.
+ * direct path â€” the transport registry still owns that decision.
  */
 export function planExtraRelayNodes(
   nodes: Iterable<string | null | undefined>,
@@ -473,7 +500,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       communityKey: () => readSettings().meshCommunityKey,
       // A tracker peer that completed the signed HELLO handshake is a
       // VERIFIED peer: its orbitId is the hash of the key it proved it owns.
-      // It used to carry bytes over the DataChannel and stay invisible —
+      // It used to carry bytes over the DataChannel and stay invisible â€”
       // the roster had no way to hear about it, because the only roster
       // writer was a closure trapped inside the WebSocket effect.
       onPeer: (peer) => {
@@ -633,6 +660,7 @@ export function useP2P(identity: OrbitIdentity | null) {
   useEffect(() => {
     if (!identity) return;
     let cancelled = false;
+    activeInboundDirect = promoteDirect;
 
     // World switch (not first mount): the roster belongs to the previous
     // server. Mark everyone unconfirmed-offline; the new world's roster
@@ -652,7 +680,7 @@ export function useP2P(identity: OrbitIdentity | null) {
 
     // Routing hints learned from inbound frames on an extra node's socket:
     // which node ASKED for a transfer, and which node ADVERTISED an object.
-    // Both are bounded and only ever choose one socket — never a fan-out.
+    // Both are bounded and only ever choose one socket â€” never a fan-out.
     const byTransfer = new Map<string, string>();
     const byObject = new Map<string, string>();
 
@@ -673,7 +701,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       broadcastMeshFrame(frame);
       // Hosted rendezvous relay: the GUARANTEED fallback for two installs on
       // different NATs with no TURN and no shared node. It is GLOBAL (every
-      // install shares it), so — unlike an extra node socket — there is no
+      // install shares it), so â€” unlike an extra node socket â€” there is no
       // per-peer routing hint: every frame is broadcast, exactly like the home
       // node relay does for same-node peers. Duplicate frames are idempotent by
       // index/id in the swarm engine.
@@ -693,7 +721,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // Local-first seeding: reload persisted bytes into RAM so this client
     // keeps retransmitting its own posts after a restart (packaged exe).
     // A peer that just came online may hold bytes we failed to fetch, and our
-    // copy may be one it wants. Announce what we hold — throttled, because a
+    // copy may be one it wants. Announce what we hold â€” throttled, because a
     // flapping roster must not become a HAVE storm.
     let lastHaveAt = 0
     const announceHave = () => {
@@ -732,7 +760,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // Inbound frames are re-validated + authorized before the durable log
     // accepts them; outbound waves hand every pending operation to the
     // network on boot and whenever a peer comes online. Broadcast is
-    // fire-and-forget ('sending', never 'delivered' — proof comes later).
+    // fire-and-forget ('sending', never 'delivered' â€” proof comes later).
     let teardownOperations: (() => void) | null = null
     const operationSelfId = identity.orbitId
     void import('../services/socialOperationLog').then(async ({ sharedSocialOperationLog }) => {
@@ -742,7 +770,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       const operationLog = sharedSocialOperationLog()
       // Inbound: validate + authorize + durable append, then ACK the sender
       // (a duplicate is already durable here, so it is acked too). Never ack a
-      // rejection — the sender keeps retrying and re-validating.
+      // rejection â€” the sender keeps retrying and re-validating.
       setSwarmOperationHandler(async (operation) => {
         const outcome = await acceptInboundOperation(operationLog, operation)
         if (outcome !== 'accepted' && outcome !== 'duplicate') return
@@ -750,7 +778,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         if (typeof op?.operationId !== 'string' || typeof op?.actorId !== 'string') return
         sendSwarmFrame({ type: 'SWARM_OP_ACK', operationId: op.operationId, actorId: op.actorId })
       })
-      // Outbound acks advance our own entries to 'delivered' — the only path
+      // Outbound acks advance our own entries to 'delivered' â€” the only path
       // that does, since a broadcast is fire-and-forget.
       setSwarmOperationAckHandler((ack) => {
         void applyOperationAck(operationLog, ack).catch(() => {})
@@ -785,7 +813,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       window.addEventListener(PEER_ONLINE_EVENT, onPeerOnline)
       // The waves above fire on boot and on peer-online only, so an operation
       // committed while a peer was ALREADY online was never handed to the
-      // network — a post made in front of your friend did not reach them until
+      // network â€” a post made in front of your friend did not reach them until
       // one side reconnected. Every write announces itself on the durable log,
       // so send the new entry now (coalesced, unsent-only; see the module).
       const unwireBroadcast = wireOperationBroadcast({
@@ -794,7 +822,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       })
       // Additional path for two installs on different nodes with no reachable
       // node and no TURN: signed ops ride the blind rendezvous mailbox. It is
-      // fire-and-forget too — the same authorizer protects the box, and no
+      // fire-and-forget too â€” the same authorizer protects the box, and no
       // delivery is claimed just because an envelope was PUT/GET.
       const unwireCourierOps = wireCourierSocialOps({ log: operationLog, selfId: operationSelfId })
       teardownOperations = () => {
@@ -809,7 +837,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // Load saved known peers from storage on mount. Entries unseen for over
     // 24h are dropped so ancient ghosts never resurrect; the rest hydrate as
     // offline until the roster/swarm confirms them fresh. A peer we already
-    // know is NOT overwritten — a world switch must not replace a live
+    // know is NOT overwritten â€” a world switch must not replace a live
     // online peer with its stale persisted copy.
     try {
       const savedPeers = localStorage.getItem(knownPeersStorageKey());
@@ -817,7 +845,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     } catch {}
 
     // Periodic ghost sweep (plan B1): the map used to grow for the whole
-    // session. Hourly is plenty — entries die at 24h unseen.
+    // session. Hourly is plenty â€” entries die at 24h unseen.
     const pruneTimer = setInterval(() => {
       roster.prune();
     }, 60 * 60 * 1000);
@@ -832,7 +860,7 @@ export function useP2P(identity: OrbitIdentity | null) {
      *
      * A local tab's own announcement is the SAME identity, so it is not a
      * peer: it does not enter the roster and it is not stored again (the
-     * bytes are already local) — but the other tab still lists the item.
+     * bytes are already local) â€” but the other tab still lists the item.
      */
     const processSwarmMessage = (data: SwarmAnnounce, origin: SwarmPipeOrigin = 'home-relay') => {
       const currentSelf = selfUserRef.current;
@@ -867,7 +895,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         logger.log('[ORBIT Network Swarm] Received IMAGE_ANNOUNCE payload from peer:', data.user.display_name || data.user.id, 'Item ID:', newItem.id, 'DataURL Length:', newItem.content_url?.length || 0);
 
         // An announcement DESCRIBES an object; it never carries its bytes. The
-        // provider link is stored as `source_url` — separate from `data` — and
+        // provider link is stored as `source_url` â€” separate from `data` â€” and
         // the claimed owner is only accepted when the envelope's sender proves
         // it (a relayed claim stays unverified instead of impersonating).
         // Only OUR node's relay stamp proves the sender. On another pipe the
@@ -944,7 +972,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // to SITE_SERVICES=mail,turn and joined via a server URL would get no
     // presence at all). The node self-declares: /api/health answers
     // mode:'courier' exactly when the legacy swarm WS is retired. On the
-    // flip side a full node stays 'legacy' and keeps /api/users/online —
+    // flip side a full node stays 'legacy' and keeps /api/users/online â€”
     // so this changes nothing for regular hosts.
     void fetch(`${getApiBaseUrl()}/api/health`)
       .then((r) => (r.ok ? r.json() : null))
@@ -1000,7 +1028,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       if (isLoopbackWs && wsFailCount >= 8) {
         if (!wsParked) {
           wsParked = true;
-          logger.warn('[ORBIT Network Swarm] Loopback relay unreachable — parking reconnects (stale host-mode override?).');
+          logger.warn('[ORBIT Network Swarm] Loopback relay unreachable â€” parking reconnects (stale host-mode override?).');
         }
         setTimeout(() => { if (!cancelled) { wsFailCount = 0; wsParked = false; connectWebSocket(); } }, 5 * 60 * 1000);
         return;
@@ -1019,11 +1047,13 @@ export function useP2P(identity: OrbitIdentity | null) {
       try {
         const socket = new WebSocket(API_WS);
         wsRef.current = socket;
+        const connectTimer = armConnectTimeout(socket);
 
         socket.onopen = () => {
+          clearTimeout(connectTimer);
           logger.log('[ORBIT Network Swarm] WebSocket swarm relay connected via:', API_WS);
           // Reset backoff only after a STABLE connection. Resetting here made an
-          // open→close loop retry at 1s forever: each open zeroed the delay and
+          // openâ†’close loop retry at 1s forever: each open zeroed the delay and
           // the next close had nothing to escalate. Players saw constant
           // reconnecting; the roster's 60s presence window then flapped them
           // online/offline in the lobby.
@@ -1106,8 +1136,8 @@ export function useP2P(identity: OrbitIdentity | null) {
     connectWebSocket();
 
     // Hosted rendezvous SWARM relay (global fan-out). The Worker relays
-    // `{type:'SWARM_FRAME', swarm}` between ALL connected clients — blind, no
-    // auth, bounded — so media chunks flow between two installs on different
+    // `{type:'SWARM_FRAME', swarm}` between ALL connected clients â€” blind, no
+    // auth, bounded â€” so media chunks flow between two installs on different
     // NATs with no TURN and no shared node. This is ADDITIVE: one more fan-out
     // target, never a routing hint (the box is shared by every install, so
     // there is no per-peer node to target). A Worker build without the route
@@ -1140,7 +1170,8 @@ export function useP2P(identity: OrbitIdentity | null) {
       let socket: WebSocket;
       try { socket = new WebSocket(wsUrlForBase(central, '/api/swarm/ws')); } catch { scheduleCentralRetry(); return; }
       centralRelayRef.current = socket;
-      socket.onopen = () => { centralFailCount = 0; };
+      const connectTimer = armConnectTimeout(socket);
+      socket.onopen = () => { clearTimeout(connectTimer); centralFailCount = 0; };
       socket.onmessage = (event) => {
         try {
           const raw = JSON.parse(event.data);
@@ -1180,12 +1211,12 @@ export function useP2P(identity: OrbitIdentity | null) {
       // Publish the signed beacon to the hosted rendezvous for EVERY signed-in
       // identity, alongside the local paths above. A full node's own WS cannot
       // reach a peer living on another node; only the shared mailbox can.
-      // Fire-and-forget: the helper already tries node + central — ignore result.
+      // Fire-and-forget: the helper already tries node + central â€” ignore result.
       publishPresenceForHeartbeat(identity, currentSelf, (id, profile) => {
         void broadcastPresence(id, profile);
       });
 
-      // NOTE: No direct WebRTC connections on heartbeat — causes RTCPeerConnection exhaustion.
+      // NOTE: No direct WebRTC connections on heartbeat â€” causes RTCPeerConnection exhaustion.
       // Presence is broadcast via WebSocket and BroadcastChannel only.
       // Direct connections are established only for actual image transfers in sendP2PItem.
     };
@@ -1195,7 +1226,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     const interval = setInterval(sendHeartbeat, 60_000);
 
     // Cross-node relay: our WS reaches only OUR node's clients. A peer whose
-    // signed beacon names another node is heard through that node's relay —
+    // signed beacon names another node is heard through that node's relay â€”
     // but ONLY when the user or the directory published that node. At most two
     // sockets, each bounded by a CONNECT timeout so a node that never opens
     // cannot hold a slot. No relay path is ever labelled direct.
@@ -1277,7 +1308,7 @@ export function useP2P(identity: OrbitIdentity | null) {
     // next swarm event. Refresh rides the same 60s cadence as presence.
     const pullRoster = () => {
       // Courier mode: the roster is the presence mailbox of EVERY node we
-      // know — ours, plus the nodes peers told us they live on. A peer on
+      // know â€” ours, plus the nodes peers told us they live on. A peer on
       // another node is then reachable (its mailbox is there), which is what
       // makes the mesh work across the open internet without a hub.
       const crossNodeRoster = async (): Promise<{ users: User[]; nodeById: Map<string, string> }> => {
@@ -1320,7 +1351,7 @@ export function useP2P(identity: OrbitIdentity | null) {
               // so courierOnlyWs is false and the node roster alone can never
               // see a peer living on ANOTHER node. The hosted rendezvous holds
               // every signed presence beacon, so read it as a SECOND input and
-              // merge — the roster owns the dedupe and the online transition.
+              // merge â€” the roster owns the dedupe and the online transition.
               const central = getCentralApiUrl()
               if (!central) return body
               const hosted = await fetchPresenceRosterFrom(central, selfUserRef.current.id)
@@ -1331,7 +1362,7 @@ export function useP2P(identity: OrbitIdentity | null) {
             .catch(() => ({ users: [], nodeById: new Map<string, string>() })))
         .then((res: any) => (res && 'users' in res ? res : (res && res.ok ? res.json() : { users: [] })))
         .then(({ users }: { users?: User[] }) => {
-          // NOTE: an empty roster is a valid signal (everyone left) — it
+          // NOTE: an empty roster is a valid signal (everyone left) â€” it
           // still runs so leavers decay to offline instead of lingering.
           if (!Array.isArray(users)) return
           // The roster owns the merge AND the transition detection: it returns
@@ -1352,7 +1383,7 @@ export function useP2P(identity: OrbitIdentity | null) {
             announcePeerOnline(u.id, roster.consumeHint(u.id))
             const pubKey = u.publicKey || (u as any).public_key
             const encKey = u.encryptionPubKey || (u as any).encryption_pub_key
-            // ONE bounded direct mesh dial for a peer on ANOTHER node — a full
+            // ONE bounded direct mesh dial for a peer on ANOTHER node â€” a full
             // node included (courierOnlyWs is false there, and its own WS relay
             // can never reach a peer living on a different node, so media bytes
             // have no transport without this). A same-node peer keeps the local
@@ -1367,11 +1398,7 @@ export function useP2P(identity: OrbitIdentity | null) {
               swarmTransportRegistry.startDirectAttempt(u.id)
               void connectToPeerMesh({ id: u.id, public_key: pubKey, encryption_pub_key: encKey }, identity)
                 .then((conn) => promoteDirect(u.id, conn))
-                .catch((err) => swarmTransportRegistry.markDirectFailed(
-                  u.id,
-                  err instanceof Error ? err.message : 'direct connect failed',
-                  relayAvailable(),
-                ))
+                .catch((err) => failDirectUnlessOpen(u.id, err instanceof Error ? err.message : 'direct connect failed', relayAvailable()))
             } else if (crossNode) {
               // No keys yet: frames still ride the node relay honestly.
               swarmTransportRegistry.markRelayInUse(u.id)
@@ -1384,10 +1411,10 @@ export function useP2P(identity: OrbitIdentity | null) {
     pullRoster()
     const rosterInterval = setInterval(pullRoster, 60_000)
 
-    // Whole-reconnect dialer for Settings → Networking's retry button: re-pull
+    // Whole-reconnect dialer for Settings â†’ Networking's retry button: re-pull
     // the roster, re-announce presence, and re-issue ONE bounded direct attempt
     // for every cross-node peer with keys. Same one-attempt-per-peer rule as
-    // the transport tick — no storm.
+    // the transport tick â€” no storm.
     activePeerReconnectAll = () => {
       sendHeartbeat()
       pullRoster()
@@ -1399,11 +1426,7 @@ export function useP2P(identity: OrbitIdentity | null) {
           swarmTransportRegistry.startDirectAttempt(peerId)
           void connectToPeerMesh({ id: peerId, public_key: pubKey, encryption_pub_key: encKey }, identity)
             .then((conn) => promoteDirect(peerId, conn))
-            .catch((err) => swarmTransportRegistry.markDirectFailed(
-              peerId,
-              err instanceof Error ? err.message : 'direct connect failed',
-              relayAvailable(),
-            ))
+            .catch((err) => failDirectUnlessOpen(peerId, err instanceof Error ? err.message : 'direct connect failed', relayAvailable()))
         },
         (peerId) => swarmTransportRegistry.phaseFor(peerId),
       )
@@ -1417,7 +1440,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       if (!identity) return
       for (const [peerId, entry] of swarmTransportRegistry.snapshot()) {
         if (entry.phase === 'connecting-direct' && swarmTransportRegistry.isDirectAttemptOverdue(peerId)) {
-          swarmTransportRegistry.markDirectFailed(peerId, 'direct attempt deadline', relayAvailable())
+          failDirectUnlessOpen(peerId, 'direct attempt deadline', relayAvailable())
         }
       }
       for (const [peerId, peer] of roster.entries()) {
@@ -1435,17 +1458,13 @@ export function useP2P(identity: OrbitIdentity | null) {
         swarmTransportRegistry.startDirectAttempt(peerId)
         void connectToPeerMesh({ id: peerId, public_key: pubKey, encryption_pub_key: encKey }, identity)
           .then((conn) => promoteDirect(peerId, conn))
-          .catch((err) => swarmTransportRegistry.markDirectFailed(
-            peerId,
-            err instanceof Error ? err.message : 'direct connect failed',
-            relayAvailable(),
-          ))
+          .catch((err) => failDirectUnlessOpen(peerId, err instanceof Error ? err.message : 'direct connect failed', relayAvailable()))
       }
     }
     const transportInterval = setInterval(transportTick, TRANSPORT_TICK_MS)
     // ICE died mid-session: terminate the mesh pipe for that peer. The relay
     // keeps the frames flowing; the next retry re-dials.
-    setMeshIceFailureHandler((peerId, reason) => swarmTransportRegistry.markDirectFailed(peerId, reason, relayAvailable()))
+    setMeshIceFailureHandler((peerId, reason) => failDirectUnlessOpen(peerId, reason, relayAvailable()))
 
     // 4c. Foreground burst: timers are throttled while hidden and heartbeats
     // are skipped, so on return immediately re-announce + re-pull instead of
@@ -1499,6 +1518,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       if (centralRetryTimer) { clearTimeout(centralRetryTimer); centralRetryTimer = null; }
       for (const [base, socket] of [...extraRelaySocketsRef.current]) dropExtraSocket(base, socket);
       extraRelaySocketsRef.current.clear();
+      if (activeInboundDirect === promoteDirect) activeInboundDirect = null;
     };
   }, [identity, baseGen]);
 
@@ -1519,11 +1539,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       swarmTransportRegistry.startDirectAttempt(peerId)
       void connectToPeerMesh({ id: peerId, public_key: pubKey, encryption_pub_key: encKey }, identity)
         .then((conn) => promoteDirect(peerId, conn))
-        .catch((err) => swarmTransportRegistry.markDirectFailed(
-          peerId,
-          err instanceof Error ? err.message : 'direct connect failed',
-          relayAvailable(),
-        ))
+        .catch((err) => failDirectUnlessOpen(peerId, err instanceof Error ? err.message : 'direct connect failed', relayAvailable()))
     }
     activePeerRetryDial = handler
     return () => { if (activePeerRetryDial === handler) activePeerRetryDial = null }
@@ -1648,7 +1664,7 @@ export function useP2P(identity: OrbitIdentity | null) {
         }
       } catch {}
 
-      // Broadcast over the home relay, the hosted rendezvous and the mesh —
+      // Broadcast over the home relay, the hosted rendezvous and the mesh â€”
       // the SAME pipes byte frames use. Without the central copy, a peer on a
       // different NAT never learns this object id (the relay enforces its own
       // frame bound; see apps/api/src/ws-bus.ts).
@@ -1670,7 +1686,7 @@ export function useP2P(identity: OrbitIdentity | null) {
       id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       senderId: selfUser.id,
       // The lobby is a PUBLIC channel, so this name is what every other client
-      // renders — resolving it through the shared helper (local storage first)
+      // renders â€” resolving it through the shared helper (local storage first)
       // keeps it identical to what the chat hub shows for the same person.
       senderName: resolveDisplayName({
         selfId: selfUser.id,

@@ -4,7 +4,7 @@ import { sha256Hex } from '@orbit/protocol'
 import { type User, generateFallbackName } from '@orbit/shared'
 import { getApiBaseUrl } from '../utils/api'
 import { getCentralApiUrl } from '../utils/central'
-import { normalizeNodeUrl } from '../utils/peerNodes'
+import { normalizeNodeUrl, isPrivateNodeUrl } from '../utils/peerNodes'
 import { resolveNodeAddress } from '../utils/serverAddress'
 import { resolveObjectRefId, isRequestableObjectId } from '../utils/objectRef'
 import { getSecureItem } from '../utils/secure-storage'
@@ -365,8 +365,11 @@ export async function fetchPresenceRosterFrom(
     const users: User[] = []
     const nodeById = new Map<string, string>()
     for (const beacon of activeMap.values()) {
+      // A signed beacon can name a LAN address that only works on the PEER's
+      // network. Storing it as the peer's routing hint sent offers to a dead
+      // box. The shared rendezvous is the honest fallback for those peers.
       const peerNode = normalizeNodeUrl(beacon.nodeUrl)
-      if (peerNode) nodeById.set(beacon.orbitId, peerNode)
+      if (peerNode && !isPrivateNodeUrl(peerNode)) nodeById.set(beacon.orbitId, peerNode)
       if (selfId && beacon.orbitId === selfId) continue
       users.push({
         id: beacon.orbitId,

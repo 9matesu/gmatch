@@ -15,6 +15,7 @@ import { getApiBaseUrl } from '../utils/api'
 import { getCentralApiUrl } from '../utils/central'
 import { logger } from '../utils/logger'
 import { handleInboundSignal } from '../utils/courierSignaling'
+import { noteInboundDirect } from './useP2P'
 import { ownDisplayName } from '../utils/displayName'
 import { activeTypists, pruneTypingState } from '../utils/dmTyping'
 import { resolveNodeAddress } from '../utils/serverAddress'
@@ -246,7 +247,10 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
           if (!domMgr.handleOpened(opened, env)) {
             if (!roomMgr.handleOpened(opened)) {
               if (opened.kind === 'signal') {
-                void handleInboundSignal(opened, identity, undefined, depsRef.current.fetchImpl)
+                // An inbound offer that opens a DataChannel is a VALIDATED
+                // direct path. Tell useP2P so the registry leaves "relay" and
+                // the tick stops re-dialing a channel that is already open.
+                void handleInboundSignal(opened, identity, (conn) => noteInboundDirect(conn.peerOrbitId, conn), depsRef.current.fetchImpl)
               }
             }
           }

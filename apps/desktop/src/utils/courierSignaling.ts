@@ -112,6 +112,8 @@ export function dropMeshConnection(peerOrbitId: string, pc?: RTCPeerConnection):
   if (!existing) return
   if (pc && existing.pc !== pc) return
   activeMeshPeers.delete(peerOrbitId)
+  // Deleting the map entry alone leaked the pc + its ICE sockets/encoders.
+  try { existing.pc.close() } catch { /* already closed */ }
 }
 
 /**
@@ -127,7 +129,10 @@ const MAX_OUTBOUND_ATTEMPTS = 64
 function trackOutboundAttempt(peerOrbitId: string, pc: RTCPeerConnection): void {
   if (outboundAttempts.size >= MAX_OUTBOUND_ATTEMPTS && !outboundAttempts.has(peerOrbitId)) {
     const oldest = outboundAttempts.keys().next().value
-    if (oldest !== undefined) outboundAttempts.delete(oldest)
+    if (oldest !== undefined) {
+      try { outboundAttempts.get(oldest)?.close() } catch { /* already closed */ }
+      outboundAttempts.delete(oldest)
+    }
   }
   outboundAttempts.set(peerOrbitId, pc)
 }
@@ -356,6 +361,15 @@ export async function handleInboundSignal(
   }
 
   if (payload.type === 'offer') {
+    // Glare: both peers dial at once. Deterministic tie-break — the peer with
+    // the LOWER id keeps its outbound attempt and ignores the other's offer.
+    // Without this, two DataChannels open and the older pc is closed while its
+    // session bookkeeping stays behind.
+    if (outboundAttempts.has(payload.fromOrbitId)
+        && identity.orbitId.toLowerCase() < payload.fromOrbitId.toLowerCase()) {
+      logger.log('[Mesh] Ignoring glare offer from higher id:', payload.fromOrbitId)
+      return true
+    }
     // Inbound connection request: respond with an SDP Answer
     const sessionId = payload.sessionId
     const pc = new RTCPeerConnection(defaultIceConfig(readTurnEnv()))
@@ -413,27 +427,34 @@ export async function handleInboundSignal(
     pendingSessions.set(sessionId, session)
     watchMeshIce(pc, payload.fromOrbitId, sessionId)
 
-    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp))
-    drainIceQueue(session)
-    const answer = await pc.createAnswer()
-    await pc.setLocalDescription(answer)
+    try {
+      await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp))
+      drainIceQueue(session)
+      const answer = await pc.createAnswer()
+      await pc.setLocalDescription(answer)
 
-    await sendCourierSignal(
-      payload.fromPubKeyHex,
-      payload.fromEncPubHex,
-      {
-        type: 'answer',
-        sessionId,
-        fromOrbitId: identity.orbitId,
-        fromPubKeyHex: identity.publicKeyHex,
-        fromEncPubHex: identity.encryptionPubHex || '',
-        sdp: answer,
-      },
-      identity,
-      fetchImpl,
-      { base: senderBase || undefined },
-    )
-    return true
+      await sendCourierSignal(
+        payload.fromPubKeyHex,
+        payload.fromEncPubHex,
+        {
+          type: 'answer',
+          sessionId,
+          fromOrbitId: identity.orbitId,
+          fromPubKeyHex: identity.publicKeyHex,
+          fromEncPubHex: identity.encryptionPubHex || '',
+          sdp: answer,
+        },
+        identity,
+        fetchImpl,
+        { base: senderBase || undefined },
+      )
+      return true
+    } catch {
+      // A failed offer must not leave an ice-gathering pc + session entry alive.
+      pendingSessions.delete(sessionId)
+      try { pc.close() } catch { /* already closed */ }
+      return false
+    }
   }
 
   if (payload.type === 'answer') {
