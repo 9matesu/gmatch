@@ -10,8 +10,17 @@
  * Storage is ONE Durable Object (free tier, SQLite-backed) — NOT Cloudflare
  * KV, whose free write/list budget a 60s presence heartbeat exhausts. All
  * tokens share the single DO; it keeps bounded in-memory maps and persists the
- * whole state on each mutation. There is deliberately NO WebSocket: MailClient
- * already falls back to 20s polling, and the free DO stays HTTP-only.
+ * whole state on each mutation.
+ *
+ * The DO also runs ONE blind WebSocket relay (`GET /api/swarm/ws`). MailClient
+ * still has no mailbox socket and falls back to 20s polling, but MEDIA needs a
+ * transport: two installs behind different NATs with no TURN and no shared node
+ * can still exchange SWARM_FRAME chunks through this relay. It is the same job
+ * the node's own WS relay does (apps/api/src/ws-bus.ts) — it forwards sealed
+ * client-to-client frames between connected sockets WITHOUT opening them. It
+ * holds no identity, does no auth, and never reads `swarm`: to this Worker the
+ * payload is ciphertext it cannot decrypt. Frames are broadcast in memory only,
+ * never stored, and never persisted to ctx.storage.
  */
 
 import { DurableObject } from 'cloudflare:workers'
@@ -28,6 +37,12 @@ const SERVER_TTL_S = 24 * 60 * 60
 const MAX_SEALED = 64 * 1024
 const MAX_MAIL_PER_TOKEN = 256
 const MAX_SERVERS = 100
+
+// Blind SWARM_FRAME relay bounds (free tier: keep one socket from fanning out
+// an unbounded payload, and one client from opening unlimited sockets).
+const MAX_RELAY_MESSAGE_BYTES = 16 * 1024
+const MAX_SWARM_OBJECT_BYTES = 16 * 1024
+const MAX_SWARM_SOCKETS = 256
 
 type MailEnvelope = {
   v: 2
@@ -85,6 +100,21 @@ function validEnvelope(raw: unknown, token: string): raw is MailEnvelope {
     (e.exp === undefined || (typeof e.exp === 'number' && Number.isFinite(e.exp) && e.exp > 0))
 }
 
+/**
+ * SHAPE only, and deliberately shallow. A relayable frame is EXACTLY
+ * `{ type: 'SWARM_FRAME', swarm: <object> }`. Anything that looks like a server
+ * event (a bare `{ type: ... }` with no `swarm`) is refused, and so is a
+ * non-object `swarm`. The Worker never reads, decrypts or interprets `swarm` —
+ * it is sealed ciphertext to this relay.
+ */
+function isSwarmFrameEnvelope(raw: unknown): raw is { type: 'SWARM_FRAME'; swarm: Record<string, unknown> } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const r = raw as Record<string, unknown>
+  if (r.type !== 'SWARM_FRAME') return false
+  const swarm = r.swarm
+  return !!swarm && typeof swarm === 'object' && !Array.isArray(swarm)
+}
+
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   try {
     const v = await req.json()
@@ -137,6 +167,9 @@ export class RendezvousDO extends DurableObject<Env> {
   private mail = new Map<string, StoredMail[]>()
   private servers = new Map<string, ServerRow & { storedAt: number }>()
   private loaded = false
+  // Open relay sockets, in-memory only (insertion-ordered: the first value is
+  // the oldest, used to evict on overflow). Never persisted.
+  private sockets = new Set<WebSocket>()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -174,6 +207,19 @@ export class RendezvousDO extends DurableObject<Env> {
     this.purgeExpired(now)
     const url = new URL(request.url)
     const path = url.pathname
+
+    // Blind SWARM_FRAME relay: the transport two NATs apart need when no direct
+    // WebRTC path and no shared node exist. It carries sealed ciphertext only.
+    if (path === '/api/swarm/ws') {
+      if (request.headers.get('Upgrade') !== 'websocket') {
+        return reply({ error: 'websocket upgrade required' }, 426)
+      }
+      const pair = new WebSocketPair()
+      const [client, server] = Object.values(pair)
+      this.ctx.acceptWebSocket(server)
+      this.addSocket(server)
+      return new Response(null, { status: 101, webSocket: client })
+    }
 
     if (path === '/api/mail/ws') return reply({ error: 'no mailbox socket; MailClient polls every 20s' }, 501)
 
@@ -268,6 +314,73 @@ export class RendezvousDO extends DurableObject<Env> {
 
     return reply({ error: 'not found' }, 404)
   }
+
+  // --- Blind SWARM_FRAME relay (DO WebSocket API) ---------------------------
+  // One socket set per DO. A frame from one socket is fanned out to every OTHER
+  // socket verbatim; the sender never gets an echo. Nothing is decrypted,
+  // stored or persisted — this is a relay, not an authority.
+
+  private addSocket(ws: WebSocket): void {
+    this.sockets.add(ws)
+    // Free tier: cap concurrent sockets. Drop the OLDEST (first inserted) so a
+    // client that reconnects cannot crowd out everyone else indefinitely.
+    if (this.sockets.size > MAX_SWARM_SOCKETS) {
+      const oldest = this.sockets.values().next().value
+      if (oldest) this.dropSocket(oldest)
+    }
+  }
+
+  private dropSocket(ws: WebSocket): void {
+    this.sockets.delete(ws)
+    try {
+      ws.close()
+    } catch {
+      /* already closed */
+    }
+  }
+
+  private relaySwarmFrame(sender: WebSocket, raw: string): void {
+    // Bound the raw frame first: one sender must not fan out an unbounded blob.
+    if (raw.length > MAX_RELAY_MESSAGE_BYTES) return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!isSwarmFrameEnvelope(parsed)) return
+    // Bound the swarm object independently (it is sealed; we only measure it).
+    let swarmBytes = 0
+    try {
+      swarmBytes = JSON.stringify(parsed.swarm).length
+    } catch {
+      return
+    }
+    if (swarmBytes > MAX_SWARM_OBJECT_BYTES) return
+    // Forward the ORIGINAL bytes verbatim — never re-encode or interpret them.
+    for (const other of this.sockets) {
+      if (other === sender) continue
+      try {
+        other.send(raw)
+      } catch {
+        // A dead socket must not break the fan-out; drop it and move on.
+        this.dropSocket(other)
+      }
+    }
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof message !== 'string') return
+    this.relaySwarmFrame(ws, message)
+  }
+
+  override webSocketClose(ws: WebSocket): void {
+    this.sockets.delete(ws)
+  }
+
+  override webSocketError(ws: WebSocket): void {
+    this.sockets.delete(ws)
+  }
 }
 
 export default {
@@ -288,3 +401,33 @@ export default {
     return stub.fetch(request)
   },
 }
+
+/*
+ * SELF-CHECK (assert-style) — worker/ has no test runner (not an npm workspace,
+ * no package.json / vitest config), so this block documents the contract the
+ * relay must satisfy. It mirrors what a `vitest` spec would assert against a
+ * single RendezvousDO instance with two accepted sockets A and B:
+ *
+ *   1. VALID frame -> B, not A:
+ *        A.send(JSON.stringify({ type: 'SWARM_FRAME', swarm: { type: 'SWARM_CHUNK', id, index, total, mimeType, dataBase64 } }))
+ *        assert B received the EXACT bytes A sent
+ *        assert A received nothing (sender excluded — no echo storm)
+ *
+ *   2. NON-SWARM_FRAME dropped:
+ *        A.send(JSON.stringify({ type: 'feed', ... }))        // bare server-like event, no `swarm`
+ *        A.send(JSON.stringify({ type: 'SWARM_FRAME', swarm: 42 }))  // non-object swarm
+ *        A.send('not json')                                    // unparseable
+ *        assert B received nothing for any of the above
+ *
+ *   3. Oversize dropped:
+ *        A.send('{"type":"SWARM_FRAME","swarm":"' + 'x'.repeat(MAX_RELAY_MESSAGE_BYTES + 1) + '"}'))
+ *        assert B received nothing (raw length > 16 KiB)
+ *
+ *   4. Bounded socket set:
+ *        open MAX_SWARM_SOCKETS + 1 sockets; assert the oldest was closed and
+ *        sockets.size never exceeds MAX_SWARM_SOCKETS.
+ *
+ * Invariants: no frame is ever persisted to ctx.storage; `swarm` is forwarded
+ * verbatim (the Worker never JSON-reencodes or decrypts it); CORS/health/
+ * directory/mail behavior is unchanged; /api/mail/ws still answers 501.
+ */

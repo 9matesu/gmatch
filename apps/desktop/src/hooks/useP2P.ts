@@ -36,7 +36,7 @@ const MAX_TRANSFER_ROUTES = 64;
 const MAX_OBJECT_ROUTES = 128;
 
 /** Which pipe delivered an inbound frame. Only the HOME relay's stamp is proof. */
-export type SwarmPipeOrigin = 'home-relay' | 'extra-relay' | 'mesh' | 'local-tab';
+export type SwarmPipeOrigin = 'home-relay' | 'extra-relay' | 'central-relay' | 'mesh' | 'local-tab';
 
 /** The live hook registers ONE retry dialer. The header chip calls it through
  *  `retryPeerTransport` — no UI component ever fabricates a connection. */
@@ -491,6 +491,8 @@ export function useP2P(identity: OrbitIdentity | null) {
   const wsRef = useRef<WebSocket | null>(null);
   /** Extra relay sockets, keyed by peer node base (bounded by planTrustedRelayNodes). */
   const extraRelaySocketsRef = useRef<Map<string, WebSocket>>(new Map());
+  /** Hosted rendezvous SWARM relay (global, blind fan-out; one socket). */
+  const centralRelayRef = useRef<WebSocket | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const sendHeartbeatRef = useRef<() => void>(() => {});
 
@@ -605,6 +607,16 @@ export function useP2P(identity: OrbitIdentity | null) {
         ws.send(frame);
       }
       broadcastMeshFrame(frame);
+      // Hosted rendezvous relay: the GUARANTEED fallback for two installs on
+      // different NATs with no TURN and no shared node. It is GLOBAL (every
+      // install shares it), so — unlike an extra node socket — there is no
+      // per-peer routing hint: every frame is broadcast, exactly like the home
+      // node relay does for same-node peers. Duplicate frames are idempotent by
+      // index/id in the swarm engine.
+      const central = centralRelayRef.current;
+      if (central && central.readyState === WebSocket.OPEN && central.bufferedAmount <= MESH_BACKPRESSURE_HIGH_BYTES) {
+        central.send(frame);
+      }
     });
 
     const unsubMesh = onMeshMessage((data: string) => {
@@ -1017,6 +1029,47 @@ export function useP2P(identity: OrbitIdentity | null) {
 
     connectWebSocket();
 
+    // Hosted rendezvous SWARM relay (global fan-out). The Worker relays
+    // `{type:'SWARM_FRAME', swarm}` between ALL connected clients — blind, no
+    // auth, bounded — so media chunks flow between two installs on different
+    // NATs with no TURN and no shared node. This is ADDITIVE: one more fan-out
+    // target, never a routing hint (the box is shared by every install, so
+    // there is no per-peer node to target). A Worker build without the route
+    // closes the socket (501/404): that is handled silently, with a bounded
+    // backoff that stops after a few failures so it never hammers.
+    let centralFailCount = 0;
+    let centralRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    const CENTRAL_RELAY_MAX_FAILURES = 5;
+    const CENTRAL_RELAY_RETRY_MS = 30_000;
+    const connectCentralRelay = () => {
+      if (cancelled) return;
+      const central = getCentralApiUrl();
+      if (!central) return;
+      const existing = centralRelayRef.current;
+      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) return;
+      let socket: WebSocket;
+      try { socket = new WebSocket(wsUrlForBase(central, '/api/swarm/ws')); } catch { return; }
+      centralRelayRef.current = socket;
+      socket.onopen = () => { centralFailCount = 0; };
+      socket.onmessage = (event) => {
+        try {
+          const raw = JSON.parse(event.data);
+          routeInboundFrame(raw, (m) => { void handleSwarmMessage(m); },
+            (announce) => processSwarmMessage(announce, 'central-relay'), 'central-relay');
+        } catch { /* ignore parse errors / non-swarm frames */ }
+      };
+      socket.onclose = () => {
+        if (centralRelayRef.current === socket) centralRelayRef.current = null;
+        if (cancelled) return;
+        centralFailCount += 1;
+        if (centralFailCount >= CENTRAL_RELAY_MAX_FAILURES) return;
+        if (centralRetryTimer) clearTimeout(centralRetryTimer);
+        centralRetryTimer = setTimeout(connectCentralRelay, CENTRAL_RELAY_RETRY_MS);
+      };
+      socket.onerror = () => { try { socket.close(); } catch { /* already gone */ } };
+    };
+    connectCentralRelay();
+
     // 4. Broadcast presence heartbeat over local BroadcastChannel & WebSocket network.
     const sendHeartbeat = () => {
       const currentSelf = selfUserRef.current;
@@ -1343,6 +1396,11 @@ export function useP2P(identity: OrbitIdentity | null) {
       if (wsRef.current) {
         wsRef.current.close();
       }
+      if (centralRelayRef.current) {
+        try { centralRelayRef.current.close(); } catch { /* already gone */ }
+        centralRelayRef.current = null;
+      }
+      if (centralRetryTimer) { clearTimeout(centralRetryTimer); centralRetryTimer = null; }
       for (const [base, socket] of [...extraRelaySocketsRef.current]) dropExtraSocket(base, socket);
       extraRelaySocketsRef.current.clear();
     };

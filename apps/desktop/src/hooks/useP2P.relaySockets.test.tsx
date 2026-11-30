@@ -228,6 +228,40 @@ describe('useP2P cross-node relay sockets (two nodes, fake clock)', () => {
     expect(bSockets).toHaveLength(2)
     expect(bSockets[1].readyState).toBe(FakeWebSocket.CONNECTING)
   })
+
+  it('fans every swarm frame out to the hosted central relay when it is open', async () => {
+    await mount()
+    const central = FakeWebSocket.instances.find((ws) => ws.url.includes('/api/swarm/ws'))!
+    expect(central).toBeDefined()
+    // The central relay is GLOBAL: no per-peer routing hint, every frame goes.
+    central.open()
+
+    await act(async () => {
+      sendSwarmFrame({
+        type: 'SWARM_CHUNK', id: 'obj-central', index: 0, total: 1,
+        mimeType: 'image/jpeg', dataBase64: 'AA==', transferId: 'transfer-central',
+      })
+    })
+
+    const frames = parseFrames(central).filter((f) => f.swarm?.transferId === 'transfer-central')
+    expect(frames).toHaveLength(1)
+    // No node ever told us to route this transfer, yet the central box still
+    // carried it — the guaranteed hosted fallback with no shared node.
+    expect(frames[0].type).toBe('SWARM_FRAME')
+  })
+
+  it('stops retrying the central relay after a few silent failures', async () => {
+    await mount()
+    const current = () => FakeWebSocket.instances.filter((ws) => ws.url.includes('/api/swarm/ws')).at(-1)!
+    // An older Worker build without /api/swarm/ws closes the socket: that must
+    // back off, not hammer. Five straight closes exhaust the budget.
+    for (let i = 0; i < 5; i++) {
+      current().close()
+      await act(async () => { vi.advanceTimersByTime(30_000) })
+    }
+    const centralSockets = FakeWebSocket.instances.filter((ws) => ws.url.includes('/api/swarm/ws'))
+    expect(centralSockets).toHaveLength(5)
+  })
 })
 
 function wsUrl(base: string): string {
