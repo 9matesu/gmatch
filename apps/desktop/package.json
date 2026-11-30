@@ -1,6 +1,6 @@
 {
   "name": "@gmatch/desktop",
-  "version": "1.9.1-a.1",
+  "version": "1.9.2-a.0",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
