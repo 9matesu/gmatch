@@ -777,6 +777,53 @@ describe('recallSeen tag preference (no cross-tag leftovers)', () => {
   })
 })
 
+describe('recallSeen blocklist + tag persistence', () => {
+  it('never reshows a post whose stored tags hit the blocklist', async () => {
+    // 'furry' is a suggested (opt-in) term, so activate it as a user exclude;
+    // the reshow gate must then drop that post before serving it.
+    setUserExcludes(['furry'])
+    const booruFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      source: 't',
+      posts: [
+        { id: 'clean', url: 'https://e.test/clean.jpg', tags: ['hmv'], rating: 'e' },
+        { id: 'furry1', url: 'https://e.test/furry1.jpg', tags: ['furry'], rating: 'e' },
+      ],
+    })
+    vi.stubGlobal('window', { gmatch: { booruFetch } })
+    await fetchPosts({ tags: 'hmv', limit: 5 })
+    const ids = recallSeen(10).map((p) => p.id)
+    expect(ids).toContain('clean')
+    expect(ids).not.toContain('furry1')
+  })
+
+  it('persists the per-entry tag so recall prefers same-tag history after a reload', async () => {
+    vi.useFakeTimers()
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (store.has(k) ? (store.get(k) as string) : null),
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    })
+    const booruFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      source: 't',
+      posts: [{ id: 'h1', url: 'https://e.test/h1.jpg', tags: ['hmv'], rating: 'e' }],
+    })
+    vi.stubGlobal('window', { gmatch: { booruFetch } })
+    await fetchPosts({ tags: 'hmv', limit: 5 })
+    // Flush the debounced seen write, then assert the ledger carries the tag.
+    vi.advanceTimersByTime(5_000)
+    const written = JSON.parse(store.get('gmatch.seen.v1') as string)
+    expect(written.ledger[0]).toMatchObject({ id: 'h1', tag: 'hmv' })
+    // Reload: drop in-memory state but keep the persisted blob, so recallSeen
+    // rebuilds the ledger from disk and still prefers the 'hmv' history.
+    __resetFeedState()
+    const out = recallSeen(2, 'hmv')
+    expect(out.map((p) => p.id)).toContain('h1')
+  })
+})
+
 describe('fetchPostsMulti (one round, every tag)', () => {
   const mkPost = (id: string, tag: string) => ({ id, url: `https://e.test/${id}.jpg`, tags: [tag], rating: 'e' })
   it('fans out concurrently and interleaves with priority weight', async () => {

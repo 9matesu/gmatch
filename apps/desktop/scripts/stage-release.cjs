@@ -63,7 +63,7 @@ function version() {
   }
 }
 
-const PORTABLE_RE = /^gMatch-(\d+(?:\.\d+)*)-portable\.(exe|appimage|deb|dmg)$/i
+const PORTABLE_RE = /^gMatch-(\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)-portable\.(exe|appimage|deb|dmg)$/i
 
 function findArtifact(explicit) {
   if (explicit) return fs.existsSync(explicit) ? explicit : null

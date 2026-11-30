@@ -201,6 +201,7 @@ function watchMeshIce(pc: RTCPeerConnection, peerOrbitId: string, sessionId?: st
       if (isCurrent) {
         activeMeshPeers.delete(peerOrbitId)
         clearOutboundAttempt(peerOrbitId, pc)
+        try { pc.close() } catch { /* already closed */ }
       }
       if (state === 'failed') {
         logger.warn(`[Mesh] ICE failed for peer ${peerOrbitId}`)

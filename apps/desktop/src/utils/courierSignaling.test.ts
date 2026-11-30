@@ -274,6 +274,28 @@ describe('courierSignaling', () => {
       }
     })
 
+    it('closes the current pc when its ICE connection fails (no leaked RTCPeerConnection)', async () => {
+      vi.stubGlobal('RTCPeerConnection', FakeOutboundPC)
+      try {
+        const peerId = 'peer-close-on-fail'
+        const before = FakeOutboundPC.all.length
+        void connectToPeerMesh(
+          { id: peerId, public_key: bob.publicKeyHex, encryption_pub_key: bob.encryptionPubHex || '' },
+          alice,
+          okFetch() as unknown as typeof globalThis.fetch,
+          5000,
+        ).catch(() => { /* timeout is not part of this assertion */ })
+        await Promise.resolve()
+        const pc = FakeOutboundPC.all[before]
+        const closeSpy = vi.spyOn(pc, 'close')
+        pc.iceConnectionState = 'failed'
+        pc.oniceconnectionstatechange?.()
+        expect(closeSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('a stale pc failure after a newer attempt does not fire', async () => {
       vi.stubGlobal('RTCPeerConnection', FakeOutboundPC)
       const failures: Array<[string, string]> = []

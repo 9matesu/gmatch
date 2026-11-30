@@ -2,7 +2,7 @@
 // the only booru client — the social feed carries peer media over the swarm
 // (docs/ARCHITECTURE-P2P.md) and never asks a booru for it.
 import type { BooruPost } from '../game/types'
-import { isQueryBlocked, isUserExcluded, getUserExcludes } from '../game/tagFilter'
+import { anyTagBlocked, isQueryBlocked, isUserExcluded, getUserExcludes } from '../game/tagFilter'
 import { blockedPair, getCoRules, isFeedIntent } from '../game/tagCooccur'
 import { matchesQuery as matchMatchesQuery, parseQuery } from '../game/matchRule'
 import { endRound, markStage, startRound } from './queryTiming'
@@ -219,13 +219,22 @@ function loadSeen(): void {
     if (typeof localStorage === 'undefined') return
     const raw = localStorage.getItem(SEEN_KEY)
     if (!raw) return
-    const d = JSON.parse(raw) as { ids?: unknown; urls?: unknown }
+    const d = JSON.parse(raw) as { ids?: unknown; urls?: unknown; ledger?: unknown }
     if (Array.isArray(d.ids)) for (const id of d.ids) seenIds.add(String(id))
     if (Array.isArray(d.urls)) for (const u of d.urls) seenUrls.add(String(u))
-    // Rebuild the reshow ledger from persisted order (ids/urls memoized in
-    // lockstep, so index pairing holds; worst case a mismatched pair still
-    // points at a real seen image).
-    if (Array.isArray(d.ids) && Array.isArray(d.urls)) {
+    if (Array.isArray(d.ledger)) {
+      seenLedger.length = 0
+      for (const e of d.ledger as Array<{ id?: unknown; url?: unknown; tag?: unknown; tags?: unknown }>) {
+        if (!e || typeof e.id !== 'string' || typeof e.url !== 'string') continue
+        seenLedger.push({
+          id: e.id,
+          url: e.url,
+          tag: typeof e.tag === 'string' ? e.tag : undefined,
+          tags: Array.isArray(e.tags) ? (e.tags as unknown[]).filter((t): t is string => typeof t === 'string') : undefined,
+        })
+      }
+    } else if (Array.isArray(d.ids) && Array.isArray(d.urls)) {
+      // Fallback for ledgers written by an older build (ids/urls only, no tag).
       const n = Math.min(d.ids.length, d.urls.length, SEEN_CAP)
       for (let i = 0; i < n; i++) {
         seenLedger.push({ id: String(d.ids[i]), url: String(d.urls[i]) })
@@ -250,7 +259,7 @@ function persistSeen(): void {
 function writeSeen(): void {
   try {
     if (typeof localStorage === 'undefined') return
-    localStorage.setItem(SEEN_KEY, JSON.stringify({ ids: [...seenIds], urls: [...seenUrls] }))
+    localStorage.setItem(SEEN_KEY, JSON.stringify({ ids: [...seenIds], urls: [...seenUrls], ledger: seenLedger.map((e) => ({ id: e.id, url: e.url, tag: e.tag, tags: e.tags })) }))
   } catch {
     /* storage unavailable — memory still works for this session */
   }
@@ -329,7 +338,7 @@ export function __resetFeedState(): void {
 // reshow when the pool is truly exhausted (non-stop feed, last resort).
 // Entries carry the retrieval query so recall prefers same-tag history;
 // pre-tag entries (persisted) recall as untagged.
-const seenLedger: Array<{ id: string; url: string; tag?: string }> = []
+const seenLedger: Array<{ id: string; url: string; tag?: string; tags?: string[] }> = []
 // Consecutive all-seen rounds (reset by any fresh hit). Reshow kicks in
 // only after the pool proves exhausted twice in a row, not on first contact.
 let emptyStreak = 0
@@ -344,7 +353,7 @@ function remember(posts: BooruPost[], tag?: string): BooruPost[] {
     if (seenIds.has(p.id) || seenUrls.has(p.url)) continue
     seenIds.add(p.id)
     seenUrls.add(p.url)
-    seenLedger.push({ id: p.id, url: p.url, tag })
+    seenLedger.push({ id: p.id, url: p.url, tag, tags: p.tags })
     fresh.push(p)
   }
   // Cap the persistent sets (insertion-ordered, so oldest drops first).
@@ -393,6 +402,7 @@ export function recallSeen(limit: number, preferTag?: string, rand: () => number
   const out: BooruPost[] = []
   for (const s of [...shuffle(same), ...shuffle(rest)]) {
     if (out.length >= n) break
+    if (anyTagBlocked(s.tags ?? [])) continue
     out.push({ id: s.id, url: s.url, tags: [], rating: 'e', repeat: true as const })
   }
   reshowCursor = (reshowCursor + out.length) % seenLedger.length
