@@ -34,6 +34,7 @@ export function mergeRosterPresence(
       tags: [],
       cards: [],
       card_count: 0,
+      crossNode: true,
     })
   }
   return extra.length ? [...nodeUsers, ...extra] : nodeUsers
@@ -47,6 +48,9 @@ export interface OnlineUser {
   tags: string[]
   cards?: PlayerCardPreview[]
   card_count?: number
+  /** True when this peer came from cross-node presence, not this node's DB.
+   *  The arena can show them, but it cannot queue or pair with them. */
+  crossNode?: boolean
 }
 
 /**

@@ -25,7 +25,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import type { SettingsOpenTarget } from './components/settings/GMatchSettingsModal';
 import { ImageViewer } from "./components/ImageViewer";
 import { IdleOverlay } from "./components/IdleOverlay";
-import { useP2P, retryPeerTransport } from "./hooks/useP2P";
+import { useP2P, retryPeerTransport, isCrossNodePeer } from "./hooks/useP2P";
 import { useFeedController } from './features/feed/useFeedController';
 import { markBootReady } from './bootStatus';
 import { warmStoreData } from './services/storePrefetch';
@@ -482,6 +482,12 @@ export default function Home() {
 
   const sendInvite = useCallback(async (userId: string) => {
     await notifications.requestNotificationPermission();
+    // A duel invite is minted on THIS node's DB. A peer visible only through
+    // presence lives on another node and has no row here, so the server would
+    // 409 "not online right now" and contradict the roster badge. Say why.
+    if (isCrossNodePeer(userId, getApiBaseUrl())) {
+      return { ok: false, error: 'This player is on another node. Join the same server to duel.' };
+    }
     return lobby.sendInvite(userId);
   }, [lobby, notifications]);
 

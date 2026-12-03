@@ -58,6 +58,10 @@ describe('mergeRosterPresence (arena = player count)', () => {
     const merged = mergeRosterPresence(node, records, (id) => id !== 'offline-3', 'self')
     expect(merged.map((u) => u.id)).toEqual(['local-1', 'cross-2'])
     expect(merged[1]).toMatchObject({ display_name: 'Sleeves', pfp_url: 'urn:sha256:abc', card_count: 0 })
+    // A presence peer is from another node: the arena shows them but cannot
+    // queue or pair with them.
+    expect(merged[1].crossNode).toBe(true)
+    expect(merged[0].crossNode).toBeUndefined()
   })
 })
 

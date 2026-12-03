@@ -16,6 +16,22 @@ describe('PlayerRoster profile pictures', () => {
     localStorage.clear();
   });
 
+  it('marks a cross-node peer as Other node, not Online', () => {
+    const players = [
+      {
+        id: 'cross-1',
+        display_name: 'Sleeves',
+        pfp_url: null,
+        tags: [],
+        queueStatus: 'online' as const,
+        crossNode: true,
+      },
+    ];
+    render(<PlayerRoster players={players} selfId="self-id" spectateRequesting={null} />);
+    expect(screen.getByText('Other node')).toBeTruthy();
+    expect(screen.queryByText('Online')).toBeNull();
+  });
+
   it('renders profile picture from player.pfp_url', () => {
     const players = [
       {

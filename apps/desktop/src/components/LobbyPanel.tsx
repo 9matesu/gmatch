@@ -167,6 +167,7 @@ const selfId = identity?.orbitId || ''
       matchRound?: number
       cards?: PlayerCardPreview[]
       card_count?: number
+      crossNode?: boolean
     }> = []
 
     const resolveName = (id: string, directName?: string | null): string | null => {
@@ -241,7 +242,11 @@ const selfId = identity?.orbitId || ''
       const isSelfInMatch = u.id === selfId && Boolean(state?.match)
 
       let queueStatus: 'in_match' | 'in_queue' | 'idle' | 'online' = 'online'
-      if (lm || isSelfInMatch || qp?.status === 'in_match') {
+      // A presence-only peer lives on another node. The arena can show them,
+   // but this node's queue and match tables cannot include them.
+      if (u.crossNode) {
+        queueStatus = 'online'
+      } else if (lm || isSelfInMatch || qp?.status === 'in_match') {
         queueStatus = 'in_match'
       } else if (qp?.status === 'waiting' && (qp.auto_queue ?? true)) {
         queueStatus = 'in_queue'
@@ -257,6 +262,7 @@ const selfId = identity?.orbitId || ''
         cards: u.cards || [],
         card_count: u.card_count ?? 0,
         queueStatus,
+        crossNode: u.crossNode,
         activeMatchId: lm?.id || (isSelfInMatch ? state?.match?.id : undefined),
         matchRound: lm?.round_seq || (isSelfInMatch ? state?.match?.round_seq : undefined),
       })

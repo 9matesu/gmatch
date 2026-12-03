@@ -27,6 +27,7 @@ interface PlayerInfo {
   matchRound?: number
   cards?: PlayerCardPreview[]
   card_count?: number
+  crossNode?: boolean
 }
 
 type Segment =
@@ -164,8 +165,11 @@ function PlayerTile({
       <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
       <span
+        title={player.crossNode ? 'This player is on another node. Join the same server to duel.' : undefined}
         className={`absolute top-1.5 left-1.5 z-20 text-2xs font-semibold px-1.5 py-0.5 rounded whitespace-nowrap ${
-          isPlaying
+          player.crossNode
+            ? 'bg-surface-raised/90 text-retro-muted'
+            : isPlaying
             ? 'bg-surface-raised/90 text-retro-accent'
             : player.queueStatus === 'in_queue'
             ? 'bg-surface-raised/90 text-retro-warning'
@@ -174,7 +178,9 @@ function PlayerTile({
             : 'bg-surface-raised/90 text-retro-online'
         }`}
       >
-        {isPlaying
+        {player.crossNode
+          ? 'Other node'
+          : isPlaying
           ? `R${player.matchRound || 1}/5`
           : !presentOnline
           ? 'Offline'
