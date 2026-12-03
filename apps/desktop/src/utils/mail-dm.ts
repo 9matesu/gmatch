@@ -417,6 +417,51 @@ export type DmBody =
   | { t: 'dm_react'; id: string; emoji: string; op: 'add' | 'remove'; ts: number; e?: string; em?: DmEmoteRef }
   | { t: 'dm_typing'; at: number; e?: string }
   | FeedingDmBody
+  | DuelDmBody
+
+export type DuelBodyKind = 'duel_card' | 'duel_reveal'
+
+interface DuelWireBase {
+  k: DuelBodyKind
+  /** Message id. */
+  id: string
+  /** Match id. */
+  m: string
+  /** Idempotency transition id. */
+  t: string
+  /** Round the transition belongs to. */
+  r: number
+  e?: string
+}
+
+export type DuelDmBody =
+  | (DuelWireBase & { k: 'duel_card'; ref: string; value: number })
+  | (DuelWireBase & { k: 'duel_reveal' })
+
+export function encodeDuelBody(body: DuelDmBody): string {
+  const { e, ...wire } = body
+  return JSON.stringify({ ...wire, ...epochField(e) })
+}
+
+function decodeDuelBody(raw: Record<string, unknown>, epoch: { e?: string }): DuelDmBody | null {
+  const k = raw.k
+  if (k !== 'duel_card' && k !== 'duel_reveal') return null
+  const part = (v: unknown, max: number): string | null =>
+    typeof v === 'string' && v.length > 0 && v.length <= max && FEEDING_ID_RE.test(v) ? v : null
+  const id = part(raw.id, FEEDING_LIMITS.id)
+  const m = part(raw.m, FEEDING_LIMITS.id)
+  const t = part(raw.t, FEEDING_LIMITS.transitionId)
+  const r = finite(raw.r)
+  if (!id || !m || !t || r === null || !Number.isInteger(r) || r < 1 || r > 5) return null
+  const base: DuelWireBase = { k, id, m, t, r, ...epoch }
+  if (k === 'duel_card') {
+    const ref = raw.ref
+    const value = finite(raw.value)
+    if (typeof ref !== 'string' || !isContentAddress(ref) || value === null || !Number.isInteger(value) || value < 0 || value > 100) return null
+    return { ...base, k, ref: ref.toLowerCase(), value }
+  }
+  return { ...base, k }
+}
 
 /**
  * Feeding-challenge transitions ride the SAME sealed lane as DMs. The existing
@@ -577,8 +622,12 @@ export function decodeBody(json: string): DmBody | null {
   const e = typeof parsed.e === 'string' && isEpoch(parsed.e) ? parsed.e : undefined
   const base = e ? { e } : {}
 
-  // Feeding transitions discriminate on `k` (their `t` is the transition id).
-  if ('k' in parsed) return decodeFeedingBody(parsed, base)
+  // Feeding/duel transitions discriminate on `k` (their `t` is the transition id).
+  if ('k' in parsed) {
+    const k = parsed.k
+    if (typeof k === 'string' && k.startsWith('duel_')) return decodeDuelBody(parsed, base)
+    return decodeFeedingBody(parsed, base)
+  }
 
   if (t === 'dm_typing') {
     const at = finite(parsed.at)
@@ -645,6 +694,7 @@ export interface DmManagerDeps {
   onTyping?: (peerId: string, at: number) => void
   /** Sealed feeding-challenge transition. Consumed here, never a chat row. */
   onFeeding?: (peerId: string, body: FeedingDmBody) => void
+  onDuel?: (peerId: string, body: DuelDmBody) => void
 }
 
 /** The subset of MailClient the manager needs (keeps tests free of sockets). */
@@ -1057,7 +1107,8 @@ export class DmManager {
     // Returning true keeps them out of the room/signal chain and out of the
     // DM thread (no row, no unread badge, no fabricated delivery state).
     if ('k' in body) {
-      this.deps.onFeeding?.(peerId, body)
+      if (body.k.startsWith('duel_')) this.deps.onDuel?.(peerId, body as DuelDmBody)
+      else this.deps.onFeeding?.(peerId, body as FeedingDmBody)
       return true
     }
 
