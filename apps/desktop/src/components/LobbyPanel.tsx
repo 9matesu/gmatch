@@ -19,6 +19,8 @@ import { MatchChat } from './MatchChat'
 import { LeagueBoard } from './lobby/LeagueBoard'
 import { PlayerRoster, type PlayerCardPreview } from './lobby/PlayerRoster'
 import { QueueControls } from './lobby/QueueControls'
+import { DistributedInvites } from './lobby/DistributedInvites'
+import { useDistributedArena } from '../hooks/useDistributedArena'
 import { CardTile } from './home/CardTile'
 import { openCardDetail } from '../utils/openCard'
 
@@ -59,6 +61,7 @@ const selfId = identity?.orbitId || ''
   const [dismissedExpired, setDismissedExpired] = useState(false)
   const [league, setLeague] = useState<LeagueEntry[]>([])
   const [showLeagueTab, setShowLeagueTab] = useState(false)
+  const distributedArena = useDistributedArena(identity)
 
   // Load league ranks
   useEffect(() => {
@@ -509,6 +512,7 @@ const selfId = identity?.orbitId || ''
       {/* 01 — Online Players Roster & League (hidden while in a match) */}
       {!match && (
         <>
+          <DistributedInvites state={distributedArena} />
           <section className="module">
             <div className="module-header flex flex-wrap items-center gap-2 justify-between">
               <div className="flex items-center gap-2">
