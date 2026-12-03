@@ -14,6 +14,7 @@ const OPERATION_TYPES = new Set([
   'comment.create', 'comment.delete', 'reaction.add', 'reaction.remove',
   'follow.add', 'follow.remove', 'report.create',
   'profile.update',
+  'game.invite',
 ])
 
 export interface SocialOperation {
@@ -160,6 +161,11 @@ function validateOperationPayload(type: string, payload: Record<string, unknown>
       }
       return true
     }
+    // A distributed duel invite: the actor challenges a USER (their orbit id).
+    // Like a follow, it needs no local row for the target; the arena projects
+    // invites from the accepted log so two peers on different nodes can meet.
+    case 'game.invite':
+      return hasOnlyKeys(payload, ['targetId']) && validHexId(payload.targetId)
     default: return false
   }
 }
@@ -368,6 +374,15 @@ export function authorizeValidatedOperation(
       entry.actorId === operation.actorId && entry.payload.targetType === targetType &&
       entry.payload.targetId === targetId && !removed.has(entry.operationId))
     return active ? 'actor already has an active like' : null
+  }
+  if (operation.type === 'game.invite') {
+    const targetId = operation.payload.targetId as string
+    if (targetId === operation.actorId) return 'cannot challenge yourself'
+    // One open invite per (actor, target): a duplicate is refused. A later
+    // cancel/withdraw op can free the slot (phase 1b).
+    const active = acceptedHistory.some((entry) => entry.type === 'game.invite' &&
+      entry.actorId === operation.actorId && entry.payload.targetId === targetId)
+    return active ? 'already challenged this player' : null
   }
   const adds = operation.payload.targetAddOperationIds as string[]
   const first = byId(adds[0])

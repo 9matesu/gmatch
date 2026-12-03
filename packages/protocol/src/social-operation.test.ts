@@ -26,6 +26,33 @@ function createFixture() {
 }
 
 describe('proposed social operation v1', () => {
+  it('authorizes a distributed duel invite and refuses self/duplicate', () => {
+    const invite = (seq: number, prev: string | null, target: string) => createSocialOperation({
+      protocol: 'gmatch-social',
+      version: 1,
+      type: 'game.invite',
+      actorId: IDENTITY.orbitId,
+      signingKey: IDENTITY.publicKeyHex,
+      actorSequence: seq,
+      previousOperationId: prev,
+      createdAt: 1,
+      objectId: `game_invite_${target}`,
+      payload: { targetId: target },
+    }, IDENTITY.privateKeyHex)
+
+    const first = invite(1, null, OTHER.orbitId)
+    expect(validateSocialOperation(first)).toBeNull()
+    expect(authorizeSocialOperation(first, [])).toBeNull()
+
+    // Self-challenge is refused.
+    const self = invite(1, null, IDENTITY.orbitId)
+    expect(authorizeSocialOperation(self, [])).toBe('cannot challenge yourself')
+
+    // A second invite to the same target is refused while the first stands.
+    const second = invite(2, first.operationId, OTHER.orbitId)
+    expect(authorizeSocialOperation(second, [first])).toBe('already challenged this player')
+  })
+
   it('matches the fixed operation ID and signature vector', () => {
     const operation = createFixture()
     expect(operation.operationId).toBe('e9ff6abe1464a887d72a691741284f148eab6f59039c1da517a3b98a247bc8de')
