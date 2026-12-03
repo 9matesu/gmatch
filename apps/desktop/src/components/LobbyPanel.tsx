@@ -13,8 +13,6 @@ import { SpectateModal } from './SpectateModal'
 import { useToast } from './Toast'
 import { useConfirm } from './ConfirmDialog'
 import { MatchChat } from './MatchChat'
-import { EmptyState } from './EmptyState'
-import { WifiOff } from 'lucide-react'
 
 
 
@@ -334,15 +332,6 @@ const selfId = identity?.orbitId || ''
     return ordered
   }, [mergedPlayers])
 
-  // WP2: the distributed arena (signed mesh invites/matches) is the PRIMARY
-  // view whenever it has any activity; the node roster below is the fallback.
-  const hasDistributed =
-    distributedArena.matches.length > 0 ||
-    distributedArena.incoming.length > 0 ||
-    distributedArena.outgoing.length > 0
-  // Honest offline: no distributed activity, no online peer, no node queue.
-  const isOffline = !hasDistributed && !mergedPlayers.some((p) => p.id !== selfId)
-
   // Render segments: dueling pairs are grouped as one unit so a single
   // combined SPECTATE row renders above each matched pair, followed by the
   // two player tiles. Everyone else renders as an individual tile.
@@ -528,41 +517,8 @@ const selfId = identity?.orbitId || ''
       {/* 01 — Online Players Roster & League (hidden while in a match) */}
       {!match && (
         <>
-          {/* PRIMARY ARENA — distributed (signed mesh) invites & duels. A peer
-              on any node is a real challenge; the node roster below is the
-              same-node fallback. */}
-          {hasDistributed ? (
-            <section className="module">
-              <div className="module-header flex flex-wrap items-center gap-2 justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="module-title">Arena</span>
-                  <span className="module-subtitle">Distributed duels</span>
-                </div>
-              </div>
-              <div className="module-body space-y-3">
-                <DistributedInvites state={distributedArena} matches={distributedArena.matches} onAccept={(fromId, inviteId) => { void distributedArena.acceptInvite(fromId, inviteId) }} />
-                <DuelPanel duels={duel.duels} selfId={selfId} myCards={myCards} onPlayCard={(m, c) => { void duel.playCard(m, c) }} onReveal={(m) => { void duel.reveal(m) }} />
-              </div>
-            </section>
-          ) : isOffline ? (
-            <section className="module">
-              <div className="module-header flex flex-wrap items-center gap-2 justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="module-title">Arena</span>
-                </div>
-              </div>
-              <div className="module-body">
-                <EmptyState
-                  icon={WifiOff}
-                  title="Offline"
-                  description="No peers are reachable and the node queue is empty. Distributed duels appear here once a peer connects."
-                  compact
-                />
-              </div>
-            </section>
-          ) : null}
-
-          {/* SECONDARY — node roster & same-node queue (fallback arena) */}
+          <DistributedInvites state={distributedArena} matches={distributedArena.matches} onAccept={(fromId, inviteId) => { void distributedArena.acceptInvite(fromId, inviteId) }} />
+          <DuelPanel duels={duel.duels} selfId={selfId} myCards={myCards} onPlayCard={(m, c) => { void duel.playCard(m, c) }} onReveal={(m) => { void duel.reveal(m) }} />
           <section className="module">
             <div className="module-header flex flex-wrap items-center gap-2 justify-between">
               <div className="flex items-center gap-2">
