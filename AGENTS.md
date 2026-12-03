@@ -72,6 +72,11 @@ Root commands fan out with `--workspaces --if-present`.
 
 ## UI rules (mandatory)
 
+- **ZERO manual setup. Ever.** The user is assumed non-technical. NEVER require
+  joining by code, pasting a URL, editing config, or any "advanced" step. All
+  connection, discovery and repair must be automatic and seamless. If a feature
+  cannot work without a manual step, it is not done — move the state to a
+  reachable relay instead. This is a hard product rule, not a preference.
 - **Never add micro-copy, anywhere.** Micro-copy means any explanatory secondary
   text below `TYPE.sub`: helper sentences, "take your time" lines, captions that
   restate a control, or "click to…" hints. Do not write it in new code; do not

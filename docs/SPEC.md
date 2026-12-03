@@ -1441,6 +1441,12 @@ what it lives in.
 
 ## 12. Server topology (per-install node, opt-in client mode)
 
+> **ZERO manual setup (hard rule).** The user is non-technical. The app MUST
+> connect, discover and repair itself. NEVER require joining by code, pasting a
+> URL, editing config, or any "advanced" step. If a feature cannot work without
+> a manual step, it is not done: move that state to a reachable relay (the blind
+> rendezvous Worker) instead of asking the user to configure anything.
+
 - Every packaged copy bundles its OWN server: `apps/desktop/scripts/stage-api.cjs`
   stages a self-contained API (`packages/{crypto,shared}` + `apps/api` + prod
   deps + `bun.exe`) at `api-stage/`; electron-builder ships it as
