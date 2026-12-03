@@ -24,6 +24,16 @@ describe('DistributedInvites', () => {
     expect(screen.getByText(/Waiting on/)).toBeTruthy()
   })
 
+  it('hides an invite that already became a match', () => {
+    render(<DistributedInvites
+      state={{ incoming: [{ id: 'i1', from: 'alice', to: 'me', createdAt: 1 }], outgoing: [] }}
+      matches={[{ id: 'm1', hostId: 'alice', opponentId: 'me', inviteId: 'i1', createdAt: 2 }]}
+      onAccept={noop}
+    />)
+    expect(screen.queryByText(/challenged you/)).toBeNull()
+    expect(screen.getByText(/Duel vs/)).toBeTruthy()
+  })
+
   it('accept calls onAccept with the inviter and invite id', () => {
     const onAccept = vi.fn()
     render(<DistributedInvites
