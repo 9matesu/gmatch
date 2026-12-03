@@ -257,6 +257,21 @@ export async function publishReport(
     await acceptedHistory(log))
 }
 
+/**
+ * Challenge a peer to a distributed duel. The invite is a signed operation, so
+ * it reaches the target over the mesh even when the two are on different nodes.
+ * The arena projects invites from the accepted log (see distributedArena.ts).
+ */
+export async function publishGameInvite(
+  identity: OrbitIdentityLike,
+  targetId: string,
+  log: SocialOperationLog,
+): Promise<SocialOperation> {
+  return appendSocial(identity, log, 'game.invite', `game_invite_${targetId}`,
+    { targetId },
+    await acceptedHistory(log))
+}
+
 export interface ProfileFields {
   displayName?: string
   bio?: string
