@@ -13,6 +13,7 @@ import { LobbyPanel } from '../LobbyPanel';
 import CustomSourcesModal from '../grid/CustomSourcesModal';
 import type { MainViewType } from '../home/CommandIsland';
 import { orbitFetch } from '../../utils/api';
+import type { DuelDmBody } from '../../utils/mail-dm';
 
 type ToastFn = (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 type GamesSubTab = 'duel' | 'babecock' | 'ranks' | 'idle';
@@ -28,6 +29,7 @@ export function GamesView({
   lobby,
   toggleAutoQueue,
   sendInvite,
+  sendDuel,
   soundEnabled,
   toast,
   setSelectedProfileUser,  setLobbyLightboxUrl,
@@ -54,6 +56,7 @@ export function GamesView({
   lobby: ReturnType<typeof useLobby>;
   toggleAutoQueue: (enabled: boolean) => Promise<{ ok: boolean; error?: string }>;
   sendInvite: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+  sendDuel: (peerId: string, body: DuelDmBody) => Promise<boolean>;
   soundEnabled: boolean;
   toast: ToastFn;
   setSelectedProfileUser: (user: User) => void;
@@ -110,6 +113,7 @@ export function GamesView({
           lobby={lobby}
           toggleAutoQueue={toggleAutoQueue}
           sendInvite={sendInvite}
+          sendDuel={sendDuel}
           identity={identity}
           myCards={myCards}
         hasActiveDeck={hasActiveDeck}

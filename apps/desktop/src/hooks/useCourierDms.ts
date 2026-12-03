@@ -4,6 +4,7 @@ import { MailClient, type MailSocket } from '../utils/mail-client'
 import { DmManager, DmStore, scopedKey, type DmMessage, type DmEmoteRef } from '../utils/mail-dm'
 import type { CardShare } from '../utils/cardChat'
 import { seal1to1, open1to1 } from '@orbit/protocol'
+import { encodeDuelBody, type DuelDmBody } from '../utils/mail-dm'
 import { sendSwarmFrame, setSwarmDmHandler } from '../utils/p2pSwarm'
 import { DominationMeshManager } from '../utils/dominationMeshManager'
 import { deliveryToken } from '@orbit/protocol'
@@ -66,6 +67,8 @@ export interface CourierDeps {
   onNotify?: (msg: DmMessage) => void
   /** Inbound room message arrived. */
   onRoomMessage?: (msg: RoomMessage, room: Room) => void
+  /** Inbound distributed duel frame arrived (sealed, signature-verified). */
+  onDuel?: (peerId: string, body: DuelDmBody) => void
   /** Receiver local consent lookup for mesh domination actions. Closed by
    *  default: without this, every inbound action is declined. */
   dominationConsent?: (action: string) => boolean
@@ -102,6 +105,7 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
   /** peer -> last typing ping (transient; swept, never persisted). */
   const [typingAt, setTypingAt] = useState<Record<string, number>>({})
   const clientRef = useRef<MailClient | null>(null)
+  const facadeRef = useRef<MailClient | null>(null)
   const managerRef = useRef<DmManager | null>(null)
   const domMgrRef = useRef<DominationMeshManager | null>(null)
   const roomsRef = useRef<RoomManager | null>(null)
@@ -158,6 +162,7 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
       },
     }
     const mailAsClient = facade as unknown as MailClient
+    facadeRef.current = mailAsClient
     const roomMgr = new RoomManager({
       identity,
       mail: mailAsClient,
@@ -175,6 +180,7 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
         emitFeedingInbound(peerId, body)
         depsRef.current.onFeeding?.(peerId, body)
       },
+      onDuel: (peerId, body) => depsRef.current.onDuel?.(peerId, body),
       onIncoming: (m) => {
         // A delivered message ends the "typing" state: whatever they were
         // typing has arrived. Without this the bubble lingers for its TTL.
@@ -328,6 +334,16 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
     if (!managerRef.current) return null
     return managerRef.current.send(peerId, text, attachmentId, ownDisplayName() || undefined, opts)
   }, [])
+
+  /** Send a sealed distributed-duel frame (mesh copy + mailbox). */
+  const sendDuel = useCallback(async (peerId: string, body: DuelDmBody): Promise<boolean> => {
+    const client = facadeRef.current
+    const peer = storeRef.current?.peerKeys(peerId)
+    if (!client || !peer?.publicKeyHex || !peer?.encryptionPubHex || !identity) return false
+    const recipient = { publicKeyHex: peer.publicKeyHex, encryptionPubHex: peer.encryptionPubHex }
+    const opts = { to: peerAddressToken(recipient, deliveryToken) }
+    try { await client.send(encodeDuelBody(body), 'mail', recipient, opts); return true } catch { return false }
+  }, [identity])
 
   const pull = useCallback(async () => {
     await clientRef.current?.pull()
@@ -495,5 +511,5 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
 
   const courierActive = useMemo(() => mode === 'courier' && !!identity, [mode, identity])
 
-  return { mode, courierActive, send, pull, threadFor, registerPeerKeys, meshSend, peerAddressable, threads, rooms, createRoom, createRoomWithId, inviteToRoom, sayInRoom, leaveRoom, roomMessages, edit, remove, react, type, markRead, isTyping, resendFailed }
+  return { mode, courierActive, send, sendDuel, pull, threadFor, registerPeerKeys, meshSend, peerAddressable, threads, rooms, createRoom, createRoomWithId, inviteToRoom, sayInRoom, leaveRoom, roomMessages, edit, remove, react, type, markRead, isTyping, resendFailed }
 }

@@ -21,6 +21,9 @@ import { PlayerRoster, type PlayerCardPreview } from './lobby/PlayerRoster'
 import { QueueControls } from './lobby/QueueControls'
 import { DistributedInvites } from './lobby/DistributedInvites'
 import { useDistributedArena } from '../hooks/useDistributedArena'
+import { useDistributedDuel } from '../hooks/useDistributedDuel'
+import { DuelPanel } from './lobby/DuelPanel'
+import type { DuelDmBody } from '../utils/mail-dm'
 import { CardTile } from './home/CardTile'
 import { openCardDetail } from '../utils/openCard'
 
@@ -45,9 +48,10 @@ interface Props {
   // Override functions that request notification permission
   toggleAutoQueue?: (enabled: boolean) => Promise<{ ok: boolean; error?: string }>
   sendInvite?: (userId: string) => Promise<{ ok: boolean; error?: string }>
+  sendDuel?: (peerId: string, body: DuelDmBody) => Promise<boolean>
 }
 
-export function LobbyPanel({ lobby, identity, myCards, hasActiveDeck, soundEnabled, onExpandItem, onOpenProfile, users, profilePics, onOpenSpectateItem, onOpenCardChat, onOpenCreateCard, onOpenDeckBuilder, toggleAutoQueue }: Props) {
+export function LobbyPanel({ lobby, identity, myCards, hasActiveDeck, soundEnabled, onExpandItem, onOpenProfile, users, profilePics, onOpenSpectateItem, onOpenCardChat, onOpenCreateCard, onOpenDeckBuilder, toggleAutoQueue, sendDuel }: Props) {
 const { state, joined, autoQueueEnabled, loading, toggleAutoQueue: lobbyToggleAutoQueue, spectateMatch, closeSpectate, spectatingMatchId, spectatingSnapshot, liveMatches, pickCard, decide, quitMatch, activeSpecials, submitSpecialCard, endSpecialMatch, decideSpecialMatch, onlineUsers } = lobby
 
   // Use passed-in override functions if provided, otherwise fall back to lobby functions
@@ -62,6 +66,7 @@ const selfId = identity?.orbitId || ''
   const [league, setLeague] = useState<LeagueEntry[]>([])
   const [showLeagueTab, setShowLeagueTab] = useState(false)
   const distributedArena = useDistributedArena(identity)
+  const duel = useDistributedDuel(identity, sendDuel ?? (async () => false), distributedArena.matches)
 
   // Load league ranks
   useEffect(() => {
@@ -513,6 +518,7 @@ const selfId = identity?.orbitId || ''
       {!match && (
         <>
           <DistributedInvites state={distributedArena} matches={distributedArena.matches} onAccept={(fromId, inviteId) => { void distributedArena.acceptInvite(fromId, inviteId) }} />
+          <DuelPanel duels={duel.duels} selfId={selfId} myCards={myCards} onPlayCard={(m, c) => { void duel.playCard(m, c) }} onReveal={(m) => { void duel.reveal(m) }} />
           <section className="module">
             <div className="module-header flex flex-wrap items-center gap-2 justify-between">
               <div className="flex items-center gap-2">

@@ -23,6 +23,8 @@ export interface GameInviteState {
 export interface GameMatch {
   /** The match operation id. */
   id: string
+  /** The player who opened the match (authoritative host). */
+  hostId: string
   opponentId: string
   inviteId: string
   createdAt: number
@@ -66,7 +68,7 @@ export function projectGameMatches(
     const inviteId = payload?.inviteId
     if (typeof opponentId !== 'string' || typeof inviteId !== 'string' || !op.operationId || typeof op.actorId !== 'string') continue
     if (op.actorId !== selfId && opponentId !== selfId) continue
-    matches.push({ id: op.operationId, opponentId, inviteId, createdAt: op.createdAt ?? 0 })
+    matches.push({ id: op.operationId, hostId: op.actorId, opponentId, inviteId, createdAt: op.createdAt ?? 0 })
   }
   return matches
 }

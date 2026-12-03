@@ -163,6 +163,9 @@ export function useAppChat(ctx: AppChatContext) {
       const key = DOM_ACTION_CONSENT[action];
       return key ? (settings as unknown as Record<string, unknown>)[key] === true : false;
     },
+    onDuel: (peerId, body) => {
+      window.dispatchEvent(new CustomEvent('gmatch:duel-in', { detail: { peerId, body } }))
+    },
     onNotify: (msg) => {
       if (settings.chatNotificationSfx) playMsgReceive()
       const name = usersRef.current.find((u) => u.id === msg.peerId)?.display_name || 'Someone'
