@@ -4184,7 +4184,6 @@ export default function Home() {
                       lobby={lobby}
                       toggleAutoQueue={toggleAutoQueue}
                       sendInvite={sendInvite}
-                      sendDuel={courier.sendDuel}
                       soundEnabled={settings.soundEffects}
                       toast={toast}
                       setSelectedProfileUser={setSelectedProfileUser}
