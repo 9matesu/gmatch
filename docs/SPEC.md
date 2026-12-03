@@ -877,20 +877,6 @@ driven by a single source of truth:
 `userData/blocklist.json` (takes precedence, written only through Settings →
 Blocklist; Settings never touches the repo file).
 
-**Matching rule.** A term matches when it occurs in the tag *aligned to a token
-boundary*, where tokens are underscore-joined words (hyphens and spaces are
-treated as the same boundary). A term may still be a **prefix** of its token, so
-`lolicon`, `shotacon`, `teenager`, `childhood_friends`, `necrophilia` and
-`zoo_philia` all stay blocked. Only a mid-token hit is ignored.
-
-This is deliberately NOT a raw substring test. Substring matching blocked
-`fifteen` (via `teen`), `scrape`/`grape` (via `rape`) and `nineteen` — 6 of 9
-measured false positives on a legal-tag sample, which quietly starves the feed.
-It also blocked `zoom` (`zoo`) and `babydoll` (`baby`), which survive because
-prefix matching is what keeps the real compounds blocked; removing those two
-would leak `zoophilia`/`baby`-prefixed terms, so they are a policy decision, not
-a code one.
-
 The rule is ONE implementation: `packages/shared/src/blocklist.ts`
 (`normalizeTagText` + `hitsAtTokenStart`) — the renderer, the API and the
 protocol all import it, and `isBlacklistedTag` (the shared gate behind
@@ -908,17 +894,6 @@ using the same token-boundary rule. Since 2026-11-29 the renderer has ONE gate
 and the player's excludes through the canonical `tagHitsAnyTerm` predicate —
 feed posts, market discovery, and the picture-cache viewer all call it, so a
 cached picture can no longer slip past a ban.
-
-`loli, shota, child, kid, infant, baby, toddler, school, student, uniform-ish
-minor terms, ageplay, incest, bestiality, zoo, necro, rape, non-consent, gore,
-scat, urine, blood, murder, death`. Also reject posts whose rating is not
-explicit/adult. The list lives in `shared/blocklist.json` (single source of
-truth; also imported by electron/main.cjs and required by src/game/tagFilter.ts)
-and additionally blocks: AI-generated (`ai_generated`), furry/anthro/feral/
-scalie, monochrome/greyscale/sketch/comic media, low-quality markers, and
-count-tag noise (`1girl`, `solo`, `2boys`, ...). The rule is pinned by
-`packages/shared/src/blocklist.test.ts` and `src/game/tagFilter.test.ts` — the
-hard line is the most important tested code in the repo.
 
 ## 9. Prestige — Brainmelt
 
@@ -2036,15 +2011,6 @@ idempotency).
 Three things were technically present and practically invisible: the community
 invite, the notification bell, and posts written while the window sat in the
 background. Each is a one-owner fix, not a second system.
-
-- **E2E fixtures do not leak into the timeline (2026-11-29).** A one-time,
-  version-keyed sweep (`apps/api/src/cleanup-e2e-fixtures.ts`, SystemMeta
-  `e2e_fixture_purge_v1`) deletes public posts whose caption EXACTLY equals a
-  known E2E fixture marker — currently only `cross-node-post-seen-by-electron`
-  — together with their grouped media rows and blobs, capped at 20 rows per
-  caption. It runs once on node boot, never touches a lookalike user post, and
-  re-running it is a no-op. Running the E2E suite again recreates its fixture by
-  design; that is the test's own data, not the install's world.
 
 - **Community invite is one shared lookup.** `services/community.ts` reads the
   node's public `GET /api/discord-invite` (`SystemMeta.discord_invite_url`,
