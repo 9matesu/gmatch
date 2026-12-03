@@ -35,7 +35,10 @@ export function DuelPanel({ duels, selfId, myCards, onPlayCard, onReveal }: Duel
             ) : !myCard && myCards[0] ? (
               <button
                 type="button"
-                onClick={() => onPlayCard(d.matchId, { ref: myCards[0].id, value: 50 })}
+                onClick={() => onPlayCard(d.matchId, {
+                  ref: myCards[0].id,
+                  value: Math.max(0, (myCards[0] as { value?: number }).value ?? (myCards[0] as { score?: number }).score ?? myCards[0].gacha_downloads_count ?? 0),
+                })}
                 className="px-2 py-0.5 text-2xs font-medium bg-retro-accent text-retro-accent-text rounded cursor-pointer"
               >
                 Play card
