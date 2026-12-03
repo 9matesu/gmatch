@@ -23,6 +23,8 @@ beforeEach(() => {
   api.orbitFetch.mockReset()
   api.orbitFetch.mockResolvedValue({ ok: true, json: async () => ({ lanUrls: [] }) })
   _resetNodeAddress()
+  localStorage.removeItem('gmatch.public.node.url')
+  localStorage.removeItem('gmatch.server.register')
   document.cookie = 'gmatch_server_url=; path=/; max-age=0'
   localStorage.removeItem('gmatch.server.register')
 })
@@ -59,6 +61,11 @@ describe('publicNodeHint / dialable addressing', () => {
   it('publishes global IPv6, not link-local or ULA', () => {
     expect(pickShareableHint(['http://[2606:4700::1111]:8790', 'http://192.168.5.2:8790'])).toBe('http://[2606:4700::1111]:8790')
     expect(pickShareableHint(['http://[fe80::1]:8790', 'http://[fc00::1]:8790'])).toBe('')
+  })
+
+  it('prefers the dedicated public node url key', () => {
+    localStorage.setItem('gmatch.public.node.url', 'https://mynode.example:8443')
+    expect(publicNodeHint()).toBe('https://mynode.example:8443')
   })
 
   it('the operator published address reaches the beacon when we own the node', async () => {

@@ -190,22 +190,31 @@ export function ownsLocalNode(lanUrls: string[] = []): boolean {
 export function publicNodeHint(): string | null {
   try {
     if (typeof localStorage === 'undefined') return null
+    // A dedicated key wins: it is the explicit "this is my public address".
+    const direct = localStorage.getItem('gmatch.public.node.url')
+    if (direct && direct.trim()) return normalizePublicOrigin(direct)
     const raw = localStorage.getItem('gmatch.server.register')
     if (!raw) return null
     const parsed = JSON.parse(raw) as { endpoint_hint?: unknown }
     const hint = String(parsed?.endpoint_hint || '').trim()
     if (!hint) return null
-    const u = new URL(/^https?:\/\//i.test(hint) ? hint : `http://${hint}`)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-    if (u.pathname && u.pathname !== '/') return null
-    if (u.search || u.hash) return null
-    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
-    if (!host || host === 'localhost' || host.startsWith('127.') || host === '::1') return null
-    if (host.startsWith('169.254.') || host.startsWith('fe80')) return null
-    return `${u.protocol}//${u.host}`
+    return normalizePublicOrigin(hint)
   } catch {
     return null
   }
+}
+
+function normalizePublicOrigin(value: string): string | null {
+  const hint = value.trim()
+  if (!hint) return null
+  const u = new URL(/^https?:\/\//i.test(hint) ? hint : `http://${hint}`)
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+  if (u.pathname && u.pathname !== '/') return null
+  if (u.search || u.hash) return null
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host || host === 'localhost' || host.startsWith('127.') || host === '::1') return null
+  if (host.startsWith('169.254.') || host.startsWith('fe80')) return null
+  return `${u.protocol}//${u.host}`
 }
 
 /**
