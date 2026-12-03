@@ -137,7 +137,10 @@ export async function setAutoQueue(db: D1Turso, userId: string, enabled: boolean
   }
 }
 
-const ONLINE_CUTOFF_MS = 60 * 1000 // 60 seconds
+// The arena must use the SAME liveness window as GET /api/lobby's online_users
+// and the directory (5 min). A 60s window dropped a player who had opened the
+// arena and gone quiet, so the other player saw "1 waiting" and no opponent.
+const ONLINE_CUTOFF_MS = 5 * 60 * 1000
 
 // How long a queued player may sit idle (last activity) before being dropped
 // from the queue entirely. Wider than ONLINE_CUTOFF so semi-idle players stay

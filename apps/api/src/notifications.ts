@@ -320,8 +320,9 @@ export async function createMatchInvite(
   // GET /api/lobby/invites is not guaranteed to have run first.
   await expireStaleInvites(db, now)
 
-  // Invitee must exist and be online (strict 60s window, matching the roster).
-  const onlineCutoff = new Date(now - 60 * 1000).toISOString()
+  // Invitee must exist and be online. Use the SAME 5-minute window as the
+  // arena roster and getLobbyState, or a player shown online cannot be invited.
+  const onlineCutoff = new Date(now - 5 * 60 * 1000).toISOString()
   const invitee = await db
     .prepare("SELECT 1 FROM Users WHERE id = ? AND last_seen IS NOT NULL AND datetime(last_seen) >= datetime(?)")
     .bind(inviteeId, onlineCutoff)

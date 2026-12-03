@@ -93,6 +93,23 @@ describe('Notifications + Match Invites API', () => {
     expect(res.status).toBe(400)
   })
 
+  it('can challenge a player who is online in the roster but gone quiet for 3 minutes', async () => {
+    const idle = createTestIdentity()
+    await register(idle)
+    for (let i = 0; i < 5; i++) await seedObjectFor(idle)
+    await touchOnline(idle)
+    await env.DB.prepare('UPDATE Users SET last_seen = ? WHERE id = ?')
+      .bind(new Date(Date.now() - 3 * 60 * 1000).toISOString(), idle.orbitId)
+      .run()
+    const body = JSON.stringify({ invitee_id: idle.orbitId })
+    const res = await app.request('/api/lobby/invites', {
+      method: 'POST',
+      headers: auth(inviter, 'POST', '/api/lobby/invites', body),
+      body,
+    }, env)
+    expect(res.status).toBe(201)
+  })
+
   it('rejects challenging an offline player', async () => {
     const body = JSON.stringify({ invitee_id: offline.orbitId })
     const res = await app.request('/api/lobby/invites', {

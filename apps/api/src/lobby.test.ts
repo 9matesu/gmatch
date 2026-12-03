@@ -504,6 +504,23 @@ describe('lobby core: leave, staleness, and images', () => {
     expect(state.players.some((p) => p.user_id === id)).toBe(false)
   })
 
+  it('keeps a recently active queued player visible in the arena roster', async () => {
+    const a = await uid(40)
+    const b = await uid(41)
+    await seedUser(a, 'Alice')
+    await seedUser(b, 'Bob')
+    await joinLobby(env.DB, a)
+    await joinLobby(env.DB, b)
+    // Bob opened the arena three minutes ago and is still online by the
+    // node's 5-minute roster window, but has not sent a request since.
+    const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+    await env._client.execute(`UPDATE Users SET last_seen = ? WHERE id = ?`, [threeMinAgo, b])
+
+    const state = await getLobbyState(env.DB, a, Date.now(), false)
+    expect(state.players.some((p) => p.user_id === b)).toBe(true)
+    expect(state.waiting_count).toBe(2)
+  })
+
   it('cannot leave while in a match', async () => {
     const ids = await seedLobbyUsers(2)
     await advanceLobby(env.DB)
