@@ -53,6 +53,33 @@ describe('proposed social operation v1', () => {
     expect(authorizeSocialOperation(second, [first])).toBe('already challenged this player')
   })
 
+  it('authorizes a distributed match only from an accepted invite', () => {
+    const invite = createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.invite',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: 1, previousOperationId: null, createdAt: 1,
+      objectId: `game_invite_${OTHER.orbitId}`, payload: { targetId: OTHER.orbitId },
+    }, IDENTITY.privateKeyHex)
+    const match = (seq: number, prev: string | null, inviteId: string, opponent: string) => createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.match',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: seq, previousOperationId: prev, createdAt: 1,
+      objectId: `game_match_${inviteId}`, payload: { opponentId: opponent, inviteId },
+    }, IDENTITY.privateKeyHex)
+
+    const good = match(2, invite.operationId, invite.operationId, OTHER.orbitId)
+    expect(authorizeSocialOperation(good, [invite])).toBeNull()
+    // No invite -> refused (sequence 1 so the predecessor check passes).
+    const orphan = match(1, null, invite.operationId, OTHER.orbitId)
+    expect(authorizeSocialOperation(orphan, [])).toBe('invite is unavailable')
+    // Self duel -> refused.
+    const self = match(2, invite.operationId, invite.operationId, IDENTITY.orbitId)
+    expect(authorizeSocialOperation(self, [invite])).toBe('cannot duel yourself')
+    // Duplicate match for the same invite -> refused.
+    const dup = match(3, good.operationId, invite.operationId, OTHER.orbitId)
+    expect(authorizeSocialOperation(dup, [invite, good])).toBe('match already created')
+  })
+
   it('matches the fixed operation ID and signature vector', () => {
     const operation = createFixture()
     expect(operation.operationId).toBe('e9ff6abe1464a887d72a691741284f148eab6f59039c1da517a3b98a247bc8de')

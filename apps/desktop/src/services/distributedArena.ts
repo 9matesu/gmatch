@@ -20,6 +20,14 @@ export interface GameInviteState {
   outgoing: GameInvite[]
 }
 
+export interface GameMatch {
+  /** The match operation id. */
+  id: string
+  opponentId: string
+  inviteId: string
+  createdAt: number
+}
+
 const EMPTY: GameInviteState = { incoming: [], outgoing: [] }
 
 /** Fold accepted `game.invite` ops into the invites around one identity. */
@@ -41,4 +49,24 @@ export function projectGameInvites(
     else if (targetId === selfId) incoming.push(invite)
   }
   return { incoming, outgoing }
+}
+
+/** Fold accepted `game.match` ops into the matches around one identity. */
+export function projectGameMatches(
+  entries: readonly { record: unknown }[],
+  selfId: string | null | undefined,
+): GameMatch[] {
+  if (!selfId) return []
+  const matches: GameMatch[] = []
+  for (const entry of entries) {
+    const op = entry.record as Partial<SocialOperation> | null
+    if (!op || typeof op !== 'object' || op.type !== 'game.match') continue
+    const payload = op.payload as { opponentId?: unknown; inviteId?: unknown } | undefined
+    const opponentId = payload?.opponentId
+    const inviteId = payload?.inviteId
+    if (typeof opponentId !== 'string' || typeof inviteId !== 'string' || !op.operationId || typeof op.actorId !== 'string') continue
+    if (op.actorId !== selfId && opponentId !== selfId) continue
+    matches.push({ id: op.operationId, opponentId, inviteId, createdAt: op.createdAt ?? 0 })
+  }
+  return matches
 }

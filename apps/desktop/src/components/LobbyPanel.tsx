@@ -512,7 +512,7 @@ const selfId = identity?.orbitId || ''
       {/* 01 — Online Players Roster & League (hidden while in a match) */}
       {!match && (
         <>
-          <DistributedInvites state={distributedArena} />
+          <DistributedInvites state={distributedArena} matches={distributedArena.matches} onAccept={(fromId, inviteId) => { void distributedArena.acceptInvite(fromId, inviteId) }} />
           <section className="module">
             <div className="module-header flex flex-wrap items-center gap-2 justify-between">
               <div className="flex items-center gap-2">

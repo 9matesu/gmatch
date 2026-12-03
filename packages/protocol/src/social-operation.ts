@@ -15,6 +15,7 @@ const OPERATION_TYPES = new Set([
   'follow.add', 'follow.remove', 'report.create',
   'profile.update',
   'game.invite',
+  'game.match',
 ])
 
 export interface SocialOperation {
@@ -166,6 +167,11 @@ function validateOperationPayload(type: string, payload: Record<string, unknown>
     // invites from the accepted log so two peers on different nodes can meet.
     case 'game.invite':
       return hasOnlyKeys(payload, ['targetId']) && validHexId(payload.targetId)
+    // A distributed duel created from an accepted invite. `inviteId` is the
+    // invite operation that authorized it; `opponentId` is the other player.
+    case 'game.match':
+      return hasOnlyKeys(payload, ['opponentId', 'inviteId']) &&
+        validHexId(payload.opponentId) && validHexId(payload.inviteId)
     default: return false
   }
 }
@@ -383,6 +389,21 @@ export function authorizeValidatedOperation(
     const active = acceptedHistory.some((entry) => entry.type === 'game.invite' &&
       entry.actorId === operation.actorId && entry.payload.targetId === targetId)
     return active ? 'already challenged this player' : null
+  }
+  if (operation.type === 'game.match') {
+    const opponentId = operation.payload.opponentId as string
+    const inviteId = operation.payload.inviteId as string
+    if (opponentId === operation.actorId) return 'cannot duel yourself'
+    if (acceptedHistory.some((entry) => entry.type === 'game.match' && entry.objectId === operation.objectId)) {
+      return 'match already created'
+    }
+    // The invite must be an accepted game.invite between the two players.
+    const invite = byId(inviteId)
+    if (!invite || invite.type !== 'game.invite') return 'invite is unavailable'
+    const a = invite.actorId
+    const b = (invite.payload as { targetId?: string }).targetId
+    const pair = (x: string, y: string) => (a === x && b === y) || (a === y && b === x)
+    return pair(operation.actorId, opponentId) ? null : 'invite does not match the duel pair'
   }
   const adds = operation.payload.targetAddOperationIds as string[]
   const first = byId(adds[0])

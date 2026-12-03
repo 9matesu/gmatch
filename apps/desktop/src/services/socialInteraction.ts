@@ -272,6 +272,21 @@ export async function publishGameInvite(
     await acceptedHistory(log))
 }
 
+/**
+ * Accept an invite by opening the distributed match. The match is a signed
+ * operation bound to the invite that authorized it; both peers project it.
+ */
+export async function publishGameMatch(
+  identity: OrbitIdentityLike,
+  opponentId: string,
+  inviteId: string,
+  log: SocialOperationLog,
+): Promise<SocialOperation> {
+  return appendSocial(identity, log, 'game.match', `game_match_${inviteId}`,
+    { opponentId, inviteId },
+    await acceptedHistory(log))
+}
+
 export interface ProfileFields {
   displayName?: string
   bio?: string
