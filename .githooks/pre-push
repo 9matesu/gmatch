@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pre-push: run the hard quality gate. No broken commit leaves this machine.
+# Bypass once with: git push --no-verify
+node scripts/quality-gate.mjs || {
+  echo ""
+  echo "pre-push: quality gate failed. Fix the errors or push with --no-verify."
+  exit 1
+}
