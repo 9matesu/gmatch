@@ -16,6 +16,7 @@ const OPERATION_TYPES = new Set([
   'profile.update',
   'game.invite',
   'game.match',
+  'game.end',
 ])
 
 export interface SocialOperation {
@@ -170,6 +171,9 @@ function validateOperationPayload(type: string, payload: Record<string, unknown>
     // A distributed duel created from an accepted invite. `inviteId` is the
     // invite operation that authorized it; `opponentId` is the other player.
     case 'game.match':
+      return hasOnlyKeys(payload, ['opponentId', 'inviteId']) &&
+        validHexId(payload.opponentId) && validHexId(payload.inviteId)
+    case 'game.end':
       return hasOnlyKeys(payload, ['opponentId', 'inviteId']) &&
         validHexId(payload.opponentId) && validHexId(payload.inviteId)
     default: return false
@@ -404,6 +408,21 @@ export function authorizeValidatedOperation(
     const b = (invite.payload as { targetId?: string }).targetId
     const pair = (x: string, y: string) => (a === x && b === y) || (a === y && b === x)
     return pair(operation.actorId, opponentId) ? null : 'invite does not match the duel pair'
+  }
+  if (operation.type === 'game.end') {
+    const opponentId = operation.payload.opponentId as string
+    const inviteId = operation.payload.inviteId as string
+    if (opponentId === operation.actorId) return 'cannot end a duel with yourself'
+    if (acceptedHistory.some((entry) => entry.type === 'game.end' && entry.objectId === operation.objectId)) {
+      return 'duel already ended'
+    }
+    const match = acceptedHistory.find((entry) => entry.type === 'game.match' &&
+      (entry.payload as { inviteId?: string }).inviteId === inviteId)
+    if (!match) return 'match is unavailable'
+    const a = match.actorId
+    const b = (match.payload as { opponentId?: string }).opponentId
+    const pair = (x: string, y: string) => (a === x && b === y) || (a === y && b === x)
+    return pair(operation.actorId, opponentId) ? null : 'only a match participant may end it'
   }
   const adds = operation.payload.targetAddOperationIds as string[]
   const first = byId(adds[0])

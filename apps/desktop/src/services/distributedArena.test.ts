@@ -27,6 +27,14 @@ describe('projectGameInvites', () => {
     expect(projectGameMatches([], null)).toEqual([])
   })
 
+  it('marks a match ended when a game.end op references it', () => {
+    const matches = projectGameMatches([
+      { record: { type: 'game.match', operationId: 'm1', actorId: 'me', payload: { opponentId: 'bob', inviteId: 'inv1' }, createdAt: 1 } },
+      { record: { type: 'game.end', operationId: 'e1', actorId: 'me', payload: { opponentId: 'bob', inviteId: 'inv1' }, createdAt: 2 } },
+    ], 'me')
+    expect(matches[0].ended).toBe(true)
+  })
+
   it('ignores malformed rows and needs a self id', () => {
     expect(projectGameInvites([op('i1', 'alice', 'me')], null)).toEqual({ incoming: [], outgoing: [] })
     expect(projectGameInvites([{ record: { type: 'game.invite', actorId: 'a' } }], 'me')).toEqual({ incoming: [], outgoing: [] })

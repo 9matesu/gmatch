@@ -27,7 +27,7 @@ describe('DistributedInvites', () => {
   it('hides an invite that already became a match', () => {
     render(<DistributedInvites
       state={{ incoming: [{ id: 'i1', from: 'alice', to: 'me', createdAt: 1 }], outgoing: [] }}
-      matches={[{ id: 'm1', hostId: 'alice', opponentId: 'me', inviteId: 'i1', createdAt: 2 }]}
+      matches={[{ id: 'm1', hostId: 'alice', opponentId: 'me', inviteId: 'i1', createdAt: 2, ended: false }]}
       onAccept={noop}
     />)
     expect(screen.queryByText(/challenged you/)).toBeNull()

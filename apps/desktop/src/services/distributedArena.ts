@@ -28,6 +28,8 @@ export interface GameMatch {
   opponentId: string
   inviteId: string
   createdAt: number
+  /** True when an accepted game.end op references this match. */
+  ended: boolean
 }
 
 const EMPTY: GameInviteState = { incoming: [], outgoing: [] }
@@ -59,6 +61,13 @@ export function projectGameMatches(
   selfId: string | null | undefined,
 ): GameMatch[] {
   if (!selfId) return []
+  const endedInvites = new Set<string>()
+  for (const entry of entries) {
+    const op = entry.record as Partial<SocialOperation> | null
+    if (!op || typeof op !== 'object' || op.type !== 'game.end') continue
+    const payload = op.payload as { inviteId?: unknown } | undefined
+    if (typeof payload?.inviteId === 'string') endedInvites.add(payload.inviteId)
+  }
   const matches: GameMatch[] = []
   for (const entry of entries) {
     const op = entry.record as Partial<SocialOperation> | null
@@ -68,7 +77,7 @@ export function projectGameMatches(
     const inviteId = payload?.inviteId
     if (typeof opponentId !== 'string' || typeof inviteId !== 'string' || !op.operationId || typeof op.actorId !== 'string') continue
     if (op.actorId !== selfId && opponentId !== selfId) continue
-    matches.push({ id: op.operationId, hostId: op.actorId, opponentId, inviteId, createdAt: op.createdAt ?? 0 })
+    matches.push({ id: op.operationId, hostId: op.actorId, opponentId, inviteId, createdAt: op.createdAt ?? 0, ended: endedInvites.has(inviteId) })
   }
   return matches
 }

@@ -80,6 +80,38 @@ describe('proposed social operation v1', () => {
     expect(authorizeSocialOperation(dup, [invite, good])).toBe('match already created')
   })
 
+  it('authorizes game.end only for a match participant', () => {
+    const invite = createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.invite',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: 1, previousOperationId: null, createdAt: 1,
+      objectId: `game_invite_${OTHER.orbitId}`, payload: { targetId: OTHER.orbitId },
+    }, IDENTITY.privateKeyHex)
+    const match = createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.match',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: 2, previousOperationId: invite.operationId, createdAt: 1,
+      objectId: `game_match_${invite.operationId}`, payload: { opponentId: OTHER.orbitId, inviteId: invite.operationId },
+    }, IDENTITY.privateKeyHex)
+    const end = (seq: number, prev: string, opponent: string) => createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.end',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: seq, previousOperationId: prev, createdAt: 1,
+      objectId: `game_end_${invite.operationId}`, payload: { opponentId: opponent, inviteId: invite.operationId },
+    }, IDENTITY.privateKeyHex)
+
+    expect(authorizeSocialOperation(end(3, match.operationId, OTHER.orbitId), [invite, match])).toBeNull()
+    expect(authorizeSocialOperation(end(3, match.operationId, IDENTITY.orbitId), [invite, match])).toBe('cannot end a duel with yourself')
+    // Sequence 1 so the predecessor check passes with an empty history.
+    const orphan = createSocialOperation({
+      protocol: 'gmatch-social', version: 1, type: 'game.end',
+      actorId: IDENTITY.orbitId, signingKey: IDENTITY.publicKeyHex,
+      actorSequence: 1, previousOperationId: null, createdAt: 1,
+      objectId: `game_end_${invite.operationId}`, payload: { opponentId: OTHER.orbitId, inviteId: invite.operationId },
+    }, IDENTITY.privateKeyHex)
+    expect(authorizeSocialOperation(orphan, [])).toBe('match is unavailable')
+  })
+
   it('matches the fixed operation ID and signature vector', () => {
     const operation = createFixture()
     expect(operation.operationId).toBe('e9ff6abe1464a887d72a691741284f148eab6f59039c1da517a3b98a247bc8de')
