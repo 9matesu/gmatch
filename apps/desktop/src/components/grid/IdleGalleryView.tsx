@@ -167,7 +167,10 @@ export function useKeepsakeLocalUrls(images: GalleryImage[], vaultUrls: Record<s
       for (const img of images) {
         const u = img.url || ''
         if (!u) continue
-        if (vaultUrls[u]) continue // vault owns this one
+        // A playable vault value owns this one; a bare `vault://` reference a
+        // browser cannot load must NOT mask bytes the object store holds —
+        // resolve it too, so the tile has a local fallback.
+        if (vaultUrls[u] && !vaultUrls[u].startsWith('vault://')) continue
         const existing = live.current.get(u)
         if (existing) { next.set(u, existing); continue }
         if (img.saveState !== 'persisted') continue
@@ -267,6 +270,30 @@ export async function retryKeepsake(img: GalleryImage): Promise<void> {
     // pin cache otherwise answers "null" without trying) and must wake the
     // tile's object-store resolution once the bytes land.
     vaultForgetFailure(img.url)
+    // Local-first: this device's durable object store may already hold the
+    // bytes (IndexedDB IS the vault in browser/dev). Probing only the
+    // Electron-backed vault answered "absent" and re-downloaded picture bytes
+    // that were already on disk.
+    const { getLocalObject, registerLocalObject, sha256HexBlob } = await import('../../utils/p2pSwarm')
+    const heldBlob =
+      (img.localRef ? await getLocalObject(img.localRef).catch(() => null) : null) ||
+      (img.url ? await getLocalObject(img.url).catch(() => null) : null)
+    if (heldBlob) {
+      let ref = img.localRef || ''
+      if (!ref) {
+        ref = await sha256HexBlob(heldBlob)
+        registerLocalObject(ref, heldBlob)
+      }
+      useGame.setState((s) => ({
+        gallery: s.gallery.map((g) =>
+          g.id === img.id ? { ...g, saveState: 'persisted' as const, localRef: ref } : g,
+        ),
+      }))
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('orbit-keepsake-updated', { detail: { id: img.id, url: img.url } }))
+      }
+      return
+    }
     // The vault is PERMANENT: check it by content address BEFORE any download.
     // A keep whose bytes the vault already holds is reconciled in place, so a
     // stale `failed` flag never turns into a pointless re-fetch (or a retry
@@ -607,7 +634,13 @@ export default function IdleGalleryView({
   const httpUrlMap = useVaultHttpUrls(vaultTileUrls)
   const getTileUrl = (img: GalleryImage): string => {
     const raw = tileUrlById.get(img.id) || ''
-    if (raw.startsWith('vault://')) return httpUrlMap[raw] || raw
+    if (raw.startsWith('vault://')) {
+      // A vault:// reference the http converter cannot play (browser dev has
+      // no bridge) must not mask bytes this device already holds in the
+      // object store — fall back to the local blob before showing a ref the
+      // tile can never load.
+      return httpUrlMap[raw] || localUrls[img.url || ''] || raw
+    }
     return raw
   }
 

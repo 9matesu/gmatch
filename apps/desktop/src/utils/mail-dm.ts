@@ -167,6 +167,17 @@ async function wireAttachmentId(id: string | undefined): Promise<string | undefi
   return hash || id
 }
 
+/** A shared card's art is media like any other: the recipient's node will not
+ *  know the sender's local object id, so the wire carries the content address
+ *  (sha256) — the same conversion the attachment id already gets. The LOCAL
+ *  copy keeps its own id; only the sealed body sees the content address. */
+async function wireCardShare(card: CardShare | null | undefined): Promise<CardShare | undefined> {
+  if (!card) return undefined
+  if (!card.mediaId) return card
+  const mediaId = await wireAttachmentId(card.mediaId)
+  return mediaId && mediaId !== card.mediaId ? { ...card, mediaId } : card
+}
+
 export interface PeerKeys {
   publicKeyHex: string
   encryptionPubHex: string
@@ -874,7 +885,7 @@ export class DmManager {
     try {
       // The recipient never has our node's row: seal the content address so
       // they can verify swarm bytes instead of 404ing on a local object id.
-      const wire = { ...msg, attachmentId: await wireAttachmentId(msg.attachmentId) }
+      const wire = { ...msg, attachmentId: await wireAttachmentId(msg.attachmentId), card: await wireCardShare(msg.card) }
       const env = await this.sendBody(peerId, encodeDmBody(wire, this.epochId()))
       msg.status = 'sent'
       msg.envelopeId = env.id
@@ -913,7 +924,7 @@ export class DmManager {
         this.retryAttempts.set(key, (this.retryAttempts.get(key) ?? 0) + 1)
         setRetrying(msg.id, true)
         try {
-          const wire = { ...msg, attachmentId: await wireAttachmentId(msg.attachmentId) }
+          const wire = { ...msg, attachmentId: await wireAttachmentId(msg.attachmentId), card: await wireCardShare(msg.card) }
           const env = await this.sendBody(peer, encodeDmBody(wire, this.epochId()))
           this.deps.store.update(peer, msg.id, (m) => {
             m.status = 'sent'

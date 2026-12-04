@@ -1,6 +1,6 @@
 import { orbitFetch, type OrbitIdentityLike } from '../utils/api'
 import { buildMagnetUri } from '../utils/magnet'
-import { registerLocalObject } from '../utils/p2pSwarm'
+import { announceHeldObjects, registerLocalObject } from '../utils/p2pSwarm'
 import { resolveVideoMime, sniffFileHead } from '../utils/media'
 import { enqueueOutbox, flushPostOutbox } from './postOutbox'
 import { shouldEmitSocialOperation } from './socialPublish'
@@ -159,6 +159,10 @@ export async function forgeMediaLocally(
     isChat: options.isChat ?? false,
   })
   registerLocalObject(contentHash, file)
+  // Advertise the bytes NOW: a peer already online asks on SWARM_HAVE instead
+  // of waiting for the next boot hydration or PEER_ONLINE wave. No transport
+  // yet (browser dev / pre-swarm) makes this a cheap no-op.
+  announceHeldObjects()
 
   // 2. Keep a local reference for instant render (session object URL).
   // NOTE: the Electron vault is URL-keyed for http(s) fetches only — it

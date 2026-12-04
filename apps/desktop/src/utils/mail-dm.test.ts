@@ -19,6 +19,18 @@ import {
 } from './mail-dm'
 import { saveEmote } from './customEmotes'
 
+// The wire conversion hashes bytes this device holds. The object store and
+// the digest are seams here: the digest itself is pinned in
+// contentAddressedMedia.test.ts, and these tests only prove WHICH id travels.
+vi.mock('./p2pSwarm', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('./p2pSwarm')>()
+  return {
+    ...mod,
+    getLocalObject: vi.fn(async () => null),
+    sha256HexBlob: vi.fn(async () => 'f'.repeat(64)),
+  }
+})
+
 // jsdom in this repo does not expose localStorage; stub it like the other
 // persistence tests (onboardingState.test.ts pattern).
 const storage: Record<string, string> = {}
@@ -493,6 +505,58 @@ describe('DM reply, edit, delete, reactions, receipts, typing', () => {
     }
     deliverAlice(mgr, JSON.stringify({ t: 'dm', id: 'shared', text: 'gmatch:card:v1:x', ts: 9, c: card }))
     expect(store.thread(alice.orbitId)[0].card).toEqual(card)
+  })
+
+  it('send() puts the card art content address on the wire; the local row keeps its object id', async () => {
+    // The recipient's node has never heard of OUR random object id: a card
+    // share carrying it renders as a dead tile on the other machine. The
+    // sealed body must carry the sha256 (the only address that travels
+    // between worlds) while the local copy keeps the id it renders from.
+    const { mgr, mail, store } = managerFor(alice)
+    store.rememberPeer(bob.orbitId, { publicKeyHex: bob.publicKeyHex, encryptionPubHex: bob.encryptionPubHex })
+    const { getLocalObject } = await import('./p2pSwarm')
+    vi.mocked(getLocalObject).mockImplementation(async (id) => (id === 'card-art-send' ? new Blob(['art']) : null))
+    const card = {
+      id: 'c-send', mediaId: 'card-art-send', name: 'Dragon', tags: ['fire'],
+      description: 'hot', rarity: 'gold', value: 2500, creatorId: 'me',
+    }
+    const msg = await mgr.send(bob.orbitId, 'gmatch:card:v1:x', undefined, undefined, { card })
+    expect(msg.status).toBe('sent')
+    expect(decodeBody(mail.sent[0].body)).toMatchObject({ c: { id: 'c-send', mediaId: 'f'.repeat(64) } })
+    expect(store.thread(bob.orbitId)[0].card?.mediaId).toBe('card-art-send')
+  })
+
+  it('resendFailed() converts the card art too — the replay is addressable as well', async () => {
+    const { mgr, mail, store } = managerFor(alice)
+    const card = {
+      id: 'c-resend', mediaId: 'card-art-resend', name: 'Fox', tags: [],
+      description: '', rarity: 'silver', value: 600, creatorId: 'me',
+    }
+    // No peer key yet: the card message fails and waits in the local outbox.
+    const first = await mgr.send(bob.orbitId, 'gmatch:card:v1:x', undefined, undefined, { card })
+    expect(first.status).toBe('failed')
+    expect(mail.sent).toHaveLength(0)
+    const { getLocalObject } = await import('./p2pSwarm')
+    vi.mocked(getLocalObject).mockImplementation(async (id) => (id === 'card-art-resend' ? new Blob(['art']) : null))
+    store.rememberPeer(bob.orbitId, { publicKeyHex: bob.publicKeyHex, encryptionPubHex: bob.encryptionPubHex })
+    expect(await mgr.resendFailed(bob.orbitId)).toBe(1)
+    expect(decodeBody(mail.sent[0].body)).toMatchObject({ c: { id: 'c-resend', mediaId: 'f'.repeat(64) } })
+    expect(store.thread(bob.orbitId)[0].card?.mediaId).toBe('card-art-resend')
+  })
+
+  it('a card whose art bytes this device does not hold keeps its id — never an invented address', async () => {
+    const { mgr, mail, store } = managerFor(alice)
+    store.rememberPeer(bob.orbitId, { publicKeyHex: bob.publicKeyHex, encryptionPubHex: bob.encryptionPubHex })
+    const { getLocalObject } = await import('./p2pSwarm')
+    vi.mocked(getLocalObject).mockImplementation(async () => null)
+    const card = {
+      id: 'c-miss', mediaId: 'card-art-missing', name: 'Ghost', tags: [],
+      description: '', rarity: 'common', value: 100, creatorId: 'me',
+    }
+    await mgr.send(bob.orbitId, 'gmatch:card:v1:x', undefined, undefined, { card })
+    // No local bytes means no digest exists: the legacy id travels unchanged
+    // rather than a fabricated hash the recipient could never verify.
+    expect(decodeBody(mail.sent[0].body)).toMatchObject({ c: { mediaId: 'card-art-missing' } })
   })
 
   it('carries a bounded custom-emote ref in a reaction and remembers its hash', () => {

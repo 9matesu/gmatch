@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { hashFileSha256, forgeMediaLocally, httpUrlOrUndefined } from './mediaForge'
 import { listOutbox } from './postOutbox'
 
+// The HAVE advertisement is the behavior under test in one case below; the
+// rest of the swarm module stays real (registration is asserted for real).
+vi.mock('../utils/p2pSwarm', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../utils/p2pSwarm')>()
+  return { ...mod, announceHeldObjects: vi.fn(() => 0) }
+})
+
 const mem = new Map<string, string>()
 const storageStub = {
   getItem: (k: string) => mem.get(k) ?? null,
@@ -104,6 +111,21 @@ describe('mediaForge (local-first seeding)', () => {
     const stored = await getLocalObject(result.id)
     expect(stored).not.toBeNull()
     expect(stored?.size).toBe(file.size)
+  })
+
+  it('advertises the fresh bytes immediately so an already-online peer can ask', async () => {
+    // Without this the HAVE wave waits for boot hydration or the next
+    // PEER_ONLINE event — a peer that is already connected never learns the
+    // bytes exist and the DM attachment stalls until one of those fires.
+    const { announceHeldObjects } = await import('../utils/p2pSwarm')
+    vi.mocked(announceHeldObjects).mockClear()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'obj-have', content_hash: 'abc', magnet_uri: 'magnet:?xt=urn:btih:abc' }),
+    }))
+    const identity = { orbitId: 'u', publicKeyHex: 'a'.repeat(64), privateKeyHex: 'b'.repeat(64) }
+    await forgeMediaLocally(new File(['bytes'], 'p.jpg', { type: 'image/jpeg' }), identity as any)
+    expect(vi.mocked(announceHeldObjects)).toHaveBeenCalled()
   })
 })
 

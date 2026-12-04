@@ -772,6 +772,56 @@ describe('IdleGalleryView', () => {
     expect(persistKeepsake).not.toHaveBeenCalled()
   })
 
+  it('a retry resolves from the object store without any network or vault write', async () => {
+    // IndexedDB IS the vault in browser/dev: bytes this device already holds
+    // must satisfy a retry locally. The old path probed only the
+    // Electron-backed vault (absent here), so it re-downloaded pictures that
+    // were already on disk.
+    const hash = 'b'.repeat(64)
+    const img: GalleryImage = {
+      id: 'k-object-store', url: 'https://example.com/held.jpg', tags: ['t'], rarityBase: 1,
+      clicks: 0, rarity: 'Common', boughtAt: 1, kind: 'image',
+      saveState: 'failed', localRef: hash,
+    }
+    useGame.setState({ gallery: [img] })
+    const { getLocalObject } = await import('../../utils/p2pSwarm')
+    vi.mocked(getLocalObject).mockImplementation(async (id) => (id === hash ? new Blob(['held-bytes']) : null))
+    const { persistKeepsake } = await import('../../services/keepsake')
+    vi.mocked(persistKeepsake).mockClear()
+    vi.mocked(ensurePermanentMedia).mockClear()
+    render(<IdleGalleryView />)
+    await userEvent.click(screen.getByRole('button', { name: /not saved · retry/i }))
+    await waitFor(() => expect(useGame.getState().gallery[0].saveState).toBe('persisted'))
+    expect(useGame.getState().gallery[0].localRef).toBe(hash)
+    expect(vi.mocked(ensurePermanentMedia)).not.toHaveBeenCalled()
+    expect(persistKeepsake).not.toHaveBeenCalled()
+  })
+
+  it('a vault:// reference the http converter cannot play still renders local object-store bytes', async () => {
+    // The vault lookup answered with a scheme reference and no http
+    // conversion exists in this runtime. Without the local fallback the tile
+    // painted the offline placeholder forever while the bytes sat in the
+    // object store.
+    const hash = 'c'.repeat(64)
+    const url = 'https://example.com/dead-ref.jpg'
+    const img: GalleryImage = {
+      id: 'k-dead-vault-ref', url, tags: ['t'], rarityBase: 1,
+      clicks: 0, rarity: 'Common', boughtAt: 1, kind: 'image',
+      saveState: 'persisted', localRef: hash,
+    }
+    vaultMap[url] = 'vault://f/dead'
+    URL.createObjectURL = vi.fn(() => 'blob:local-test')
+    URL.revokeObjectURL = vi.fn()
+    const { getLocalObject } = await import('../../utils/p2pSwarm')
+    vi.mocked(getLocalObject).mockImplementation(async (id) => (id === hash ? new Blob(['held-bytes']) : null))
+    useGame.setState({ gallery: [img] })
+    const { container } = render(<IdleGalleryView />)
+    await waitFor(() =>
+      expect(container.querySelector('img[data-keepsake-id="k-dead-vault-ref"]')?.getAttribute('src')).toBe('blob:local-test'),
+    )
+    expect(container.querySelector('img[src^="vault://"]')).toBeNull()
+  })
+
   it('opens ONE viewer over the whole sorted gallery; arrows step through every keep', async () => {
     const images = makeGalleryImages(4)
     useGame.setState({ gallery: images })

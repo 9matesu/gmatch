@@ -1,3 +1,23 @@
+/**
+ * The blocklist rule (SPEC §8) — ONE implementation, every caller.
+ *
+ * A tag is rejected when a blocklist term occurs in it ALIGNED TO A TOKEN
+ * BOUNDARY: the tokens of a booru tag vocabulary are underscore-joined words
+ * (hyphens and spaces are the same boundary), and a term may still be a
+ * PREFIX of its token.
+ *
+ * The prefix rule is what keeps every real compound blocked ('lolicon',
+ * 'shotacon', 'teenager', 'childhood_friends', 'necrophilia', 'zoo_philia').
+ * Only a MID-TOKEN hit is ignored — that is exactly the accidental case:
+ * 'fifteen' (teen), 'grape'/'scrape' (rape), 'zoom' (zoo), 'babydoll'
+ * (baby) are legal tags that a raw substring test used to starve.
+ *
+ * The single source of truth for the TERMS is shared/blocklist.json. The
+ * Electron main process cannot import TypeScript, so it carries a CommonJS
+ * mirror of this rule (apps/desktop/electron/blocklistRule.cjs) pinned
+ * against this one by a parity test: a disagreement between the renderer and
+ * the main process is a safety hole, not a cosmetic bug.
+ */
 
 import blocklistData from '../../../shared/blocklist.json'
 
@@ -29,7 +49,18 @@ export function normalizeTagText(raw: string): string {
   return String(raw).toLowerCase().replace(/[\s-]+/g, '_')
 }
 
-
+/**
+ * True when `term` occurs in `tag` STARTING ON A TOKEN BOUNDARY.
+ *
+ * The old rule was a raw substring test, which is wrong in both directions.
+ * It let 'grape' (rape), 'fifteen' (teen) and 'scrape' through as blocked —
+ * a large share of legal tags were being dropped for merely containing the
+ * letters of a banned word, which quietly starves the feed.
+ *
+ * Requiring token alignment fixes those. Crucially a term may still be a
+ * PREFIX of its token, so every real compound stays blocked. What stops
+ * matching is only a mid-token hit.
+ */
 export function hitsAtTokenStart(tag: string, term: string): boolean {
   if (!tag || !term) return false
   let from = 0
