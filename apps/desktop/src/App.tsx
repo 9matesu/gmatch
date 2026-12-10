@@ -4330,7 +4330,7 @@ export default function Home() {
                             // commits — taking `t` unconditionally threw that
                             // fresher data away and produced the "online in the
                             // list, offline in the profile" split.
-                            setSelectedProfileUser(fresherPresence(userObj, t) || ({ id: userId, display_name: 'User' } as User))
+                            setSelectedProfileUser(fresherPresence(userObj, t) || ({ id: userId, display_name: generateFallbackName(userId) } as User))
                           }}
                           onOpenImage={(msg) => setViewerMessage(msg)}
                           onUserContext={(e, peerId, name) => {

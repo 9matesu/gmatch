@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { UserProfileModal } from './UserProfileModal';
-import type { User } from '@orbit/shared';
+import { generateFallbackName, type User } from '@orbit/shared';
 
 vi.mock('../utils/api', () => ({
   orbitFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => [] }),
@@ -112,5 +112,37 @@ describe('UserProfileModal presence sync', () => {
     );
 
     expect(screen.getByText('Online')).toBeInTheDocument();
+  });
+
+  // The opener can hand over a placeholder: the server mints `User_<hex>` for
+  // accounts with no name, and a caller can pass a bare `User`. Rendering
+  // either as `@User` read as if it were who this person is. The modal now
+  // refuses a placeholder and falls back to the id-derived handle — the same
+  // one the roster renders.
+  it('refuses a placeholder display_name and falls back to the id-derived handle', () => {
+    render(
+      <UserProfileModal
+        user={{ ...baseUser, id: 'u-ph-1', display_name: 'User' } as User}
+        onClose={() => {}}
+      />
+    );
+    expect(screen.queryByText('@User')).toBeNull();
+    expect(screen.getByText(`@${generateFallbackName('u-ph-1')}`)).toBeInTheDocument();
+  });
+
+  it('refuses a server-minted User_<hex> placeholder the same way', () => {
+    render(
+      <UserProfileModal
+        user={{ ...baseUser, id: 'u-ph-2', display_name: 'User_1da964' } as User}
+        onClose={() => {}}
+      />
+    );
+    expect(screen.queryByText('@User_1da964')).toBeNull();
+    expect(screen.getByText(`@${generateFallbackName('u-ph-2')}`)).toBeInTheDocument();
+  });
+
+  it('keeps a real display name as-is', () => {
+    render(<UserProfileModal user={baseUser} onClose={() => {}} />);
+    expect(screen.getByText('@Test User')).toBeInTheDocument();
   });
 });

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import type { OrbitIdentity } from '@orbit/crypto';
-import { parseTags, type User, type OrbitObject } from '@orbit/shared';
+import { parseTags, generateFallbackName, type User, type OrbitObject } from '@orbit/shared';
 import { X, Copy, Check, Star, Ban, Send, Grid, MessageCircle, Play, Swords, Flag, Bell } from 'lucide-react';
 import { playPress } from '../utils/sounds';
 import { ObjectImage } from './ObjectImage';
@@ -11,6 +11,7 @@ import { useProfilePostLightbox } from './feed/useProfilePostLightbox';
 import type { FeedPost, PostComment } from './feed/GMatchFeed';
 import { orbitFetch, invalidateCache } from '../utils/api';
 import { isUserOnline, fresherPresence } from '../utils/presence';
+import { isUsableName } from '../utils/displayName';
 import { usePresence } from '../game/presenceStore';
 import { nameFor } from '../game/nameDirectory';
 import { contentHashFromRef } from '../utils/contentAddressedMedia';
@@ -218,7 +219,12 @@ export function UserProfileModal({
   // object is only a fallback: it can be minutes old, so a peer who renamed
   // while we were looking still showed the old name until they saved again.
   void nameTick;
-  const displayName = nameFor(user.id) || user.display_name?.trim() || 'Unknown User';
+  // A placeholder (`User`, `User_abc123`, a viewer's own name) is not a name:
+  // refuse it and fall back to the id-derived handle, the same one the roster
+  // uses — never render `@User` as if it were who this person is.
+  const displayName = nameFor(user.id)
+    || (isUsableName(user.display_name) ? user.display_name.trim() : undefined)
+    || generateFallbackName(user.id);
   // The roster's own `online` flag is the authority for "who is online" — it
   // is the same boolean ChatPlayerList renders as "Active now". Re-checking it
   // against a 90s last_seen window made this modal say "Offline" for a peer
@@ -548,7 +554,7 @@ export function UserProfileModal({
                 <button
                   type="button"
                   onClick={() => {
-                    onReportUser(user.id, user.display_name?.trim() || 'Unknown User');
+                    onReportUser(user.id, displayName);
                     onClose();
                   }}
                   className={`py-2 px-3 border border-danger/25 bg-danger/10 hover:bg-danger/20 text-danger-fg ${TYPE.body} font-medium rounded-md transition duration-150 active:scale-(--scale-press-sm) cursor-pointer flex items-center justify-center gap-1.5`}
