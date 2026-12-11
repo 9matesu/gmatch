@@ -1453,6 +1453,17 @@ select.bg-transparent {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+/* View switch entrance: each top-level view mounts fresh on navigation, so
+   a short opacity+rise on mount animates the switch without remounting the
+   scroll container (scroll position and feed state survive). */
+.mobile-app-scroll > * {
+  animation: orbit-fade-in 180ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-app-scroll > * {
+    animation: none;
+  }
+}
 @keyframes orbit-slide-up {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }

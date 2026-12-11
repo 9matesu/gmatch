@@ -188,7 +188,7 @@ describe('WatchPartyView Component', () => {
     expect(screen.queryByTestId('now-playing-preview')).toBeNull()
   })
 
-  it('keeps secondary room facts behind a single Details disclosure', () => {
+  it('shows secondary room facts immediately (no disclosure to open)', () => {
     mockParties = [
       {
         id: 'party-1',
@@ -208,14 +208,9 @@ describe('WatchPartyView Component', () => {
     ]
 
     render(<WatchPartyView identity={identity} profilePics={{}} />)
-    const details = screen.getByText('Details').closest('details') as HTMLDetailsElement
-    expect(details).toBeTruthy()
-    expect(details.open).toBe(false)
+    // No disclosure wrapper: who is in the room is visible without a click.
+    expect(screen.queryByText('Details')?.closest('details') ?? null).toBeNull()
     expect(screen.getByText('In this room')).toBeDefined()
-
-    fireEvent.click(screen.getByText('Details'))
-    expect(details.open).toBe(true)
-    // The now-playing card also names the media; scope to the disclosure.
-    expect(within(details).getByText('Cool Video')).toBeDefined()
+    expect(screen.getAllByText('Cool Video').length).toBeGreaterThan(0)
   })
 })

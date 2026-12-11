@@ -474,7 +474,7 @@ export function ObjectImage({
     <img
       src={paintSrc ?? undefined}
       alt={alt}
-      className={className}
+      className={`${className} outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10`}
       loading={loading}
       decoding="async"
       fetchPriority={fetchPriority}

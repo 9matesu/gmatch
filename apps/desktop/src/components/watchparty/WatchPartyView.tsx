@@ -6,7 +6,7 @@
 // disclosure so the player reads title / host / controls / queue only.
 
 import { useEffect, useState } from 'react'
-import { ChevronDown, Clapperboard, Film, Users } from 'lucide-react'
+import { Clapperboard, Film, Users } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { Avatar } from '../Avatar'
 import {
@@ -95,7 +95,9 @@ function NowPlayingCard({ party, identity }: { party: PartyRuntime; identity: Id
   )
 }
 
-/** Secondary room facts: shown only when the player asks for them. */
+/** Room facts, always visible: who is here must never hide behind a
+ *  disclosure — a closed <details> also makes the member list invisible to
+ *  assistive tech and tests alike. */
 function RoomDetails({ party, identity, profilePics }: {
   party: PartyRuntime
   identity: IdentityLike
@@ -110,18 +112,10 @@ function RoomDetails({ party, identity, profilePics }: {
       : 'synced'
 
   return (
-    <details className={cx('border-b', COLOR.edge, 'group/details')}>
-      <summary
-        className={cx(
-          'flex items-center justify-between cursor-pointer list-none',
-          PADDING_X[3], PADDING_Y[2],
-          TYPE.caption, 'font-bold uppercase', TRACKING.wider, COLOR.muted,
-          COLOR.hoverW10, COLOR.hoverFg, MOTION.transition.micro,
-        )}
-      >
+    <div className={cx('border-b', COLOR.edge)}>
+      <p className={cx('flex items-center justify-between', PADDING_X[3], PADDING_Y[2], TYPE.caption, 'font-bold uppercase', TRACKING.wider, COLOR.muted)}>
         Details
-        <ChevronDown className={cx(ICON.sm, MOTION.transition.transform, 'group-open/details:rotate-180')} aria-hidden />
-      </summary>
+      </p>
       <div className={cx(PADDING_X[3], PADDING_Y[2], 'space-y-1')}>
         <p className={cx('flex items-center gap-1.5', MUTED)}>
           <Users className={ICON.sm} aria-hidden />
@@ -148,7 +142,7 @@ function RoomDetails({ party, identity, profilePics }: {
           </ul>
         )}
       </div>
-    </details>
+    </div>
   )
 }
 

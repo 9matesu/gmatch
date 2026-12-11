@@ -28,6 +28,7 @@ import {
   Lock,
   SignOut,
   ForkKnife,
+  Coins,
 } from '@phosphor-icons/react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { User } from '@orbit/shared';
@@ -1956,9 +1957,10 @@ export function GMatchDMs({
                   }}
                   title="Attach an image or video — or just paste one"
                   aria-label="Attach an image or video"
-                className="min-h-11 min-w-11 p-2"
+                className="min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5"
                   >
                 <Images className="w-4 h-4" />
+                <span className="hidden text-2xs font-bold sm:inline">Attach</span>
 </Button>
               ) : null}
               {(openTarget === 'peer' || isQueueGroup) && (
@@ -1967,10 +1969,12 @@ export function GMatchDMs({
                   size="sm"
                   title="Share a card (display only)"
                   aria-label="Share a card"
-                  onClick={() => { playPress(840); void loadCards(); setCardPanel('share'); }}
-                  className="min-h-11 px-2 text-2xs"
+                  aria-pressed={cardPanel === 'share'}
+                  onClick={() => { playPress(840); void loadCards(); setCardPanel(cardPanel === 'share' ? null : 'share'); }}
+                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', cardPanel === 'share' && 'bg-retro-accent/15 text-retro-accent')}
                 >
-                  Card
+                  <GameController className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden text-2xs font-bold sm:inline">Card</span>
                 </Button>
               )}
               {openTarget === 'peer' && (
@@ -1979,10 +1983,12 @@ export function GMatchDMs({
                   size="sm"
                   title="Wager a card over sealed DM"
                   aria-label="Wager a card"
-                  onClick={() => { playPress(840); void loadCards(); setWagerOpen(true); }}
-                  className={classes('min-h-11 px-2 text-2xs', wagerOpen && COLOR.accent)}
+                  aria-pressed={wagerOpen}
+                  onClick={() => { playPress(840); void loadCards(); setWagerOpen((v) => !v); }}
+                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', wagerOpen && 'bg-retro-accent/15 text-retro-accent')}
                 >
-                  Wager
+                  <Coins className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden text-2xs font-bold sm:inline">Wager</span>
                 </Button>
               )}
               {openTarget === 'peer' && activePmPeer && (
@@ -1992,10 +1998,12 @@ export function GMatchDMs({
                   data-testid="feeding-challenge-open"
                   title="Feeding challenge over sealed DM"
                   aria-label="Feeding challenge"
+                  aria-pressed={feedingOpen}
                   onClick={() => { playPress(840); setFeedingOpen(true); }}
-                  className="min-h-11 min-w-11 p-2"
+                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', feedingOpen && 'bg-retro-accent/15 text-retro-accent')}
                 >
                   <ForkKnife className={ICON.md} aria-hidden="true" />
+                  <span className="hidden text-2xs font-bold sm:inline">Feed</span>
                 </Button>
               )}
               <div className={classes(FIELD.shell, 'flex-1 flex items-center gap-2 text-xs focus-within:border-retro-accent')}>

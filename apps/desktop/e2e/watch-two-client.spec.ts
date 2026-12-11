@@ -10,7 +10,10 @@ import { seedApp } from './helpers'
 // and a reload recovers without corrupting the session.
 test.setTimeout(240_000)
 
-const ROOM_NAME = 'E2E Two Client Sync'
+// Unique per attempt: a retry reuses the sidecar DB, and a fixed name made
+// the viewer's list show the previous attempt's zombie room next to the new
+// one (strict-mode violation on the Join button).
+const roomName = () => `E2E Two Client Sync ${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 1e4)}`
 
 const CLIP_CANDIDATES = [
   'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4',
@@ -49,18 +52,18 @@ async function videoState(page: Page): Promise<{ paused: boolean; time: number; 
   })
 }
 
-async function createRoom(page: Page) {
+async function createRoom(page: Page, name: string) {
   await page.getByRole('button', { name: 'Create a new room' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Watch Party' })
   await expect(dialog).toBeVisible({ timeout: 20_000 })
   await dialog.getByLabel('Video URL').fill(clip)
-  await dialog.getByLabel('Party name').fill(ROOM_NAME)
+  await dialog.getByLabel('Party name').fill(name)
   await dialog.getByRole('button', { name: 'START PARTY', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Leave room' })).toBeVisible({ timeout: 60_000 })
 }
 
-async function joinRoom(page: Page) {
-  await page.getByRole('button', { name: `Join room ${ROOM_NAME}` }).click()
+async function joinRoom(page: Page, name: string) {
+  await page.getByRole('button', { name: `Join room ${name}` }).click()
   await expect(page.getByRole('button', { name: 'Leave room' })).toBeVisible({ timeout: 60_000 })
   // Same join-race guard as the persistence spec: the Leave button renders
   // from the local snapshot, but only server-side membership makes our
@@ -90,10 +93,11 @@ test('play, pause, seek, queue, chat and reload stay consistent across two clien
     // The browse list fetches once on mount, so the host creates first and
     // the viewer navigates after: otherwise the viewer waits on a card that
     // its already-loaded list will never show.
+    const name = roomName()
     await host.goto('/#/watch')
-    await createRoom(host)
+    await createRoom(host, name)
     await viewer.goto('/#/watch')
-    await joinRoom(viewer)
+    await joinRoom(viewer, name)
 
     // Both sides render the player for the same entry.
     await expect(slotVideo(host)).toBeVisible({ timeout: 30_000 })
