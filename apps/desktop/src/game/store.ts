@@ -1193,20 +1193,11 @@ export const useGame = create<GameState>((set, get) => ({
     if (s.tags.some((t) => t.name.toLowerCase() === verdict.name)) {
       return { added: false, message: `Already have ${verdict.name}.` }
     }
-    if (s.fetching) return { added: false, message: 'Hold on — feed is busy.' }
-    set({ fetching: true })
-    let probe: { ok: boolean; posts: { length: number } }
-    try {
-      // Silent validation: proving the tag serves must not mark its pool
-      // seen (that would hide those pictures from the very feed being built).
-      probe = await fetchPosts({ tags: verdict.name, limit: 5, page: 0, probe: true, silent: true })
-    } finally {
-      releaseFetch()
-    }
-    if (!probe.ok || probe.posts.length === 0) {
-      return { added: false, message: `No live results for ${verdict.name} — check the spelling.` }
-    }
-    // Probing proved the feed serves it. The first FREE_TAG_PICKS are free,
+    // No waiting on a load: the tag joins NOW (cost decided from local
+    // stats alone), steering the next round via priorityTag below. The
+    // live probe runs in the background afterwards and only warns — a
+    // slow/empty source round must never refuse or delay the add.
+    // The first FREE_TAG_PICKS are free,
     // counted LIFETIME: deleting a tag must not refund a pick (or inflation
     // never rises). After that a new tag costs its level-1 price × inflation.
     const snap = get()
@@ -1234,10 +1225,21 @@ export const useGame = create<GameState>((set, get) => ({
         ? `Custom tag added: ${verdict.name} (free pick ${ownedCount + 1}/${FREE_TAG_PICKS})`
         : `Custom tag bought: ${verdict.name} (${cost} pts)` }],
     })
-    // The Tags tab is now the ONE place a feed starts. Adding the first tag
+    // The panel is now the ONE place a feed starts. Adding the first tag
     // must pull a round immediately, or the clicker would sit on the offline
     // card until something else happened to fetch.
     void get().fetchFeed()
+    // Background probe (silent: it must not mark the pool seen): only warns.
+    void fetchPosts({ tags: verdict.name, limit: 5, page: 0, probe: true, silent: true })
+      .then((probe) => {
+        if (!probe.ok || probe.posts.length === 0) {
+          const cur = get()
+          set({
+            toasts: [...cur.toasts, { id: toastSeq++, msg: `No live results for ${verdict.name} yet — check the spelling.` }],
+          })
+        }
+      })
+      .catch(() => { /* offline probe: the tag stays, results may come later */ })
     return { added: true, message: `Added ${verdict.name} — steering the feed.` }
   },
 

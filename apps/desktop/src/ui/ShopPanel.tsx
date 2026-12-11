@@ -240,7 +240,6 @@ export function TagsTab() {
             <input
               className={TAG_INPUT}
               value={custom}
-              disabled={fetching}
               placeholder="Tag name (e.g. milf, cyberpunk)…"
               aria-label="Search a custom tag"
               onChange={(e) => setCustom(e.target.value)}
@@ -253,7 +252,7 @@ export function TagsTab() {
             />
             <button
               type="button"
-              disabled={fetching || !custom.trim()}
+              disabled={!custom.trim()}
               onClick={submitCustom}
               className="px-3 py-1.5 rounded-lg border border-retro-accent bg-retro-accent/20 hover:bg-retro-accent/30 text-retro-fg text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
             >
@@ -277,9 +276,9 @@ export function TagsTab() {
 }
 
 /**
- * The FEED section's ONE rating-filter line: the source pools and the active
- * count. The tag market and the custom-tag field stay in the full `TagsTab`
- * behind the clicker's Tags modal; the Add control rides in FEED (`TagsAdd`).
+ * The FEED section's rating-filter line: the source pools and the active
+ * count. Adding/managing tags happens inline in that same section — there
+ * is no Tags modal.
  */
 export function TagsMini() {
   const tags = useGame((s) => s.tags)
@@ -319,21 +318,6 @@ export function TagsMini() {
         Active Tags ({owned})
       </span>
     </div>
-  )
-}
-
-/** The FEED section's ONE Add Tag control — opens the full Tags panel. */
-export function TagsAdd({ onAdd }: { onAdd: () => void }) {
-  return (
-    <button
-      type="button"
-      data-testid="tags-add"
-      onClick={() => { playPress(720); onAdd() }}
-      title="Open the Tags panel to manage the tag market and custom tags"
-      className="flex min-h-9 w-full cursor-pointer items-center justify-center rounded-lg border border-edge-strong bg-surface-canvas px-2 text-xs font-semibold text-retro-body transition-colors hover:border-edge-strong hover:text-retro-fg"
-    >
-      Add Tag
-    </button>
   )
 }
 

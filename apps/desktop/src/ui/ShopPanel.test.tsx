@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import ShopPanel, { TagsAdd, TagsMini, TagsTab } from './ShopPanel'
+import ShopPanel, { TagsMini, TagsTab } from './ShopPanel'
 import { useGame } from '../game/store'
 
 vi.mock('../services/booru', () => ({
@@ -113,18 +113,6 @@ describe('TagsMini is the FEED section\'s one rating-filter owner', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^REAL$/ }))
     expect(useGame.getState().allowReal).toBe(false)
-  })
-})
-
-describe('TagsAdd is the FEED section\'s one Add Tag control', () => {
-  it('delegates Add to the modal opener', async () => {
-    const onAdd = vi.fn()
-    render(<TagsAdd onAdd={onAdd} />)
-
-    const button = screen.getByRole('button', { name: /Add Tag/i })
-    expect(button.className).toContain('min-h-9')
-    await userEvent.click(button)
-    expect(onAdd).toHaveBeenCalledTimes(1)
   })
 })
 

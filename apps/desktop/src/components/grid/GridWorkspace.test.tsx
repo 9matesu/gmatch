@@ -413,8 +413,12 @@ describe('GridWorkspace shell and sidebar', () => {
   })
 
 
-  it('opens the full Tags panel from the compact sidebar line', () => {
+  it('adds tags inline in the FEED section — no modal, no waiting on a load', async () => {
+    const addCustomTag = vi.fn(async () => ({ added: true, message: 'Added newtag — steering the feed.' }))
     useGame.setState({
+      // A load in flight must not gate the field.
+      fetching: true,
+      addCustomTag,
       tags: [
         { name: 'milf', level: 1, base: 10, income: 1, weight: 1, selected: true },
         { name: 'cyberpunk', level: 0, base: 10, income: 1, weight: 1 },
@@ -422,15 +426,15 @@ describe('GridWorkspace shell and sidebar', () => {
     } as never)
     render(<GridWorkspace />)
     expect(screen.queryByTestId('tags-modal')).toBeNull()
+    expect(screen.queryByTestId('tags-add')).toBeNull()
+    expect(screen.getByTestId('tag-market-discoveries')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByTestId('tags-add'))
-    const modal = screen.getByTestId('tags-modal')
-    expect(within(modal).getByRole('button', { name: /^REAL$/ })).toBeInTheDocument()
-    expect(within(modal).getByTestId('tag-market-discoveries')).toBeInTheDocument()
-    expect(within(modal).getByRole('button', { name: /Add Tag/i })).toBeInTheDocument()
-
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByTestId('tags-modal')).toBeNull()
+    const input = screen.getByRole('textbox', { name: /Custom tag/i })
+    expect(input).not.toBeDisabled()
+    fireEvent.change(input, { target: { value: 'newtag' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add tag/i }))
+    await waitFor(() => expect(addCustomTag).toHaveBeenCalledWith('newtag'))
+    await waitFor(() => expect(screen.getByDisplayValue('')).toBe(input))
   })
 
   it('portals the ban picker to body above every modal', () => {

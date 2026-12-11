@@ -13,6 +13,7 @@ import {
   HardDrive,
   Images,
   MagnifyingGlass,
+  Plus,
   Prohibit,
   SidebarSimple,
   SpeakerHigh,
@@ -24,7 +25,7 @@ import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { feedQuery } from '../../game/tags'
+import { feedQuery, tagCost } from '../../game/tags'
 import { nextDryKos, type MintTicket } from '../../game/mint'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
@@ -34,7 +35,7 @@ import IdleGalleryView from './IdleGalleryView'
 import TagBrowser from './TagBrowser'
 import { ClickerCacheView } from './ClickerCacheView'
 import IdleRail from './IdleRail'
-import { TagsAdd, TagsMini, TagsTab } from '../../ui/ShopPanel'
+import { TagsMini } from '../../ui/ShopPanel'
 import { ClickerStats } from '../../ui/StatsPanel'
 import { playPress } from '../../utils/sounds'
 import {
@@ -42,7 +43,6 @@ import {
   COLOR,
   MONO,
   MOTION,
-  PADDING,
   RECIPE,
   TRACKING,
   TYPE,
@@ -273,8 +273,9 @@ export default function GridWorkspace({
   const [galleryOpen, setGalleryOpen] = useState(false)
   const [browserOpen, setBrowserOpen] = useState(false)
   const [cacheOpen, setCacheOpen] = useState(false)
-  // The compact sidebar line opens the FULL tag panel (market + custom) here.
-  const [tagsModalOpen, setTagsModalOpen] = useState(false)
+  // Inline tag add lives in the FEED section — no modal, no waiting on a load.
+  const [customTag, setCustomTag] = useState('')
+  const [tagNote, setTagNote] = useState<string | null>(null)
   // UI-only: the sidebar column collapses to zero and the media expands. The
   // CSS owns the geometry; this boolean is the whole state of the toggle.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -286,14 +287,14 @@ export default function GridWorkspace({
   useEscapeClose(galleryOpen, () => setGalleryOpen(false))
   useEscapeClose(browserOpen, () => setBrowserOpen(false))
   useEscapeClose(cacheOpen, () => setCacheOpen(false))
-  useEscapeClose(tagsModalOpen, () => setTagsModalOpen(false))
 
   // Read-only projection the ban picker needs. Every readout is owned by the
   // sidebar's STATS section; the rarity chip lives on the picture itself.
   const current = useGame((s) => s.current)
   const ownedTags = useGame((s) => s.tags)
   const toggleTag = useGame((s) => s.toggleTag)
-  const points = useGame((s) => s.points)
+  const buyTag = useGame((s) => s.buyTag)
+  const addCustomTag = useGame((s) => s.addCustomTag)
   const userExcludes = useGame((s) => s.userExcludes)
   const banTag = useGame((s) => s.banTag)
   const advanceFeed = useGame((s) => s.advanceFeed)
@@ -840,7 +841,60 @@ export default function GridWorkspace({
             )}
           </div>
           <TagsMini />
-          <TagsAdd onAdd={() => setTagsModalOpen(true)} />
+          {/* Add a tag right here: joins immediately, never waits on a load
+              or a probe (the probe only warns afterwards, in the store). */}
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const q = customTag.trim()
+              if (!q) return
+              setTagNote(null)
+              void addCustomTag(q).then((r) => {
+                setTagNote(r.message)
+                if (r.added) setCustomTag('')
+              })
+            }}
+          >
+            <input
+              aria-label="Custom tag"
+              placeholder="Tag name"
+              value={customTag}
+              onChange={(e) => setCustomTag(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-edge bg-surface-canvas px-2.5 py-2 font-mono text-xs text-retro-fg outline-none transition-colors placeholder:text-retro-muted focus:border-retro-accent"
+            />
+            <button
+              type="submit"
+              aria-label="Add tag"
+              title="Add tag"
+              disabled={!customTag.trim()}
+              className="relative flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-retro-accent bg-retro-accent/20 px-2.5 text-xs font-bold text-retro-fg disabled:cursor-not-allowed disabled:opacity-40 after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']"
+            >
+              <Plus size={14} weight="bold" />
+              Add
+            </button>
+          </form>
+          {tagNote && <div className="text-xs text-retro-muted">{tagNote}</div>}
+          {ownedTags.filter((t) => t.level <= 0).length > 0 && (
+            <details data-testid="tag-market-discoveries">
+              <summary className={`${MONO} cursor-pointer text-2xs font-bold uppercase tracking-wider text-retro-muted`}>
+                Market ({ownedTags.filter((t) => t.level <= 0).length})
+              </summary>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {ownedTags.filter((t) => t.level <= 0).map((t) => (
+                  <button
+                    key={t.name}
+                    type="button"
+                    onClick={() => buyTag(t.name)}
+                    title={`${t.name} · buy for ${tagCost(t.base, t.level)} pts`}
+                    className="relative shrink-0 cursor-pointer rounded-full border border-dashed border-edge-strong bg-surface-canvas px-2 py-1 font-mono text-xs text-retro-muted transition-colors hover:border-retro-accent hover:text-retro-fg after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
         </SidebarSection>
       </aside>
 
@@ -939,34 +993,6 @@ export default function GridWorkspace({
           </div>
         </div>,
         document.body,
-      )}
-
-      {/* The compact sidebar line's single destination: the FULL tag panel.
-          Market/custom live here only — never duplicated in the sidebar. */}
-      {tagsModalOpen && (
-        <div
-          className={classes(RECIPE.modalOverlay, 'items-center justify-center')}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Tags"
-          data-testid="tags-modal"
-          onClick={() => setTagsModalOpen(false)}
-        >
-          <div
-            className={classes('relative flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden', COLOR.panel, PADDING[5])}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-edge pb-2">
-              <h3 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>Tags</h3>
-              <button type="button" onClick={() => setTagsModalOpen(false)} className={MODAL_CLOSE} aria-label="Close tags">
-                <X size={14} weight="bold" />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto pt-3 styled-scrollbar">
-              <TagsTab />
-            </div>
-          </div>
-        </div>
       )}
 
       {/* The only right-side slide-out: game actions (layout/stats/settings). */}

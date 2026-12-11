@@ -427,23 +427,26 @@ product path.
   (`fetchBooru.clearCooldown`) so the very next clicker fetch uses it without a
   restart or a wait.
 
-### 6b. Feed/market queries (no hardcodes, Tags tab is the entry point)
+### 6b. Feed/market queries (no hardcodes, clicker panel is the entry point)
 
 - No hardcoded/default tags anywhere. A feed begins when the player adds a tag
-  in the Tags tab (custom tag, validity-gated + live-probed, owned level 1 and
-  feed-selected for free). Feed query = top-4 owned tags round-robin, one tag
+  in the clicker panel FEED section (inline form, no modal; validity-gated,
+  owned level 1 and feed-selected, added immediately with no wait on a load).
+  Feed query = top-4 owned tags round-robin, one tag
   per fetch; market query = top-3 owned tags. Nothing owned → the clicker shows
   the honest offline card and the market stays empty until a tag is added or a
   drained foe seeds one (`discoverTags`).
 
 ### 6c. Custom tags (user spec: free-form search → add when valid)
 
-- The Tags tab has a custom-tag box: input is normalized (lowercase,
-  spaces/dashes → underscores, `[a-z0-9_]` only) and gated by
-  `validateCustomTag` (blocklist + noise, 2–40 chars) — never the network.
-- Valid + not-a-dupe tags are probed live (`fetchPosts`, limit 5); with results
-  the tag joins owned at level 1, feed-selected, free. No results (or a blocked
-  tag) shows the reason inline and adds nothing.
+- The clicker panel FEED section has the custom-tag box inline (active tags,
+  pools, add form, market offers — one hierarchy, no modal): input is
+  normalized (lowercase, spaces/dashes → underscores, `[a-z0-9_]` only) and
+  gated by `validateCustomTag` (blocklist + noise, 2–40 chars) — never the
+  network, and never disabled by an in-flight load.
+- A valid, not-a-dupe tag joins owned at level 1, feed-selected, immediately;
+  the live probe (`fetchPosts`, limit 5) runs afterwards in the background
+  and only warns when it finds nothing — it never refuses or delays the add.
 - Motion posts (`kind: video`, redgifs mp4/webm) play inline in the Goon Panel
   with the poster still; gifs stay on `<img>`. Gallery cells render `<video>`
   thumbs for video keepsakes and re-feature them with kind intact.
