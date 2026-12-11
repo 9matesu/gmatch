@@ -107,6 +107,7 @@ function Harness({ chatOpen, mainView }: { chatOpen: boolean; mainView: MainView
     setGroupPickerOpen: () => {},
     activeGroupId: null,
     setActiveGroupId: () => {},
+    activeRoomId: null,
     setActiveRoomId: () => {},
     chatMessages: [],
     lobby: {} as AppChatContext['lobby'],

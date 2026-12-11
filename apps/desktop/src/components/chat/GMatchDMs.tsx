@@ -207,6 +207,8 @@ export function GMatchDMs({
   users = NO_USERS,
   roster,
   cards,
+  openWagerForPeerId,
+  onOpenWagerConsumed,
 }: {
   identity: OrbitIdentity | null;
   chatMessages?: ChatMessage[];
@@ -294,6 +296,10 @@ export function GMatchDMs({
   roster?: PeerRoster;
   /** Owned cards for sharing/staking; fetched once from /api/cards when absent. */
   cards?: CanonicalCard[];
+  /** Cross-node duel invite landed here (Arena): open the stake picker for
+   *  this peer once, then clear via onOpenWagerConsumed. */
+  openWagerForPeerId?: string | null;
+  onOpenWagerConsumed?: () => void;
 }) {
   const [inputText, setInputText] = useState('');
   // ONE hook instance for the whole chat surface: the overlay and the header
@@ -352,6 +358,31 @@ export function GMatchDMs({
   // ── Card share + wager + custom emotes (all local / sealed-lane only) ──
   const [cardLibrary, setCardLibrary] = useState<CanonicalCard[] | null>(null);
   const [cardPanel, setCardPanel] = useState<'share' | 'stake' | null>(null);
+  const [gamesOpen, setGamesOpen] = useState(false);
+  const gamesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!gamesOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (!gamesRef.current?.contains(e.target as Node)) setGamesOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setGamesOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [gamesOpen])
+  // Arena cross-node invite: the moment this peer's DM is the open surface,
+  // prime the stake picker and clear the request (once).
+  useEffect(() => {
+    if (openWagerForPeerId && activePmPeer?.orbitId === openWagerForPeerId) {
+      void loadCards()
+      setCardPanel('stake')
+      onOpenWagerConsumed?.()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openWagerForPeerId, activePmPeer?.orbitId])
   const [stakeMatchId, setStakeMatchId] = useState<string | null>(null);
   const [giftOpen, setGiftOpen] = useState(false);
   const [emotes, setEmotes] = useState<Record<string, CustomEmote>>({});
@@ -1718,23 +1749,7 @@ export function GMatchDMs({
                                   {msg.editedAt && (
                                     <span className="text-2xs text-retro-muted">Edited</span>
                                   )}
-                                  {isOwn && !msg.deletedAt && openTarget === 'peer' && msg.courierStatus && (
-                                    isPendingDm(msg) ? (
-                                      onDeleteMessage && (
-                                        <Button variant="ghost" size="sm" onClick={() => cancelMessage(msg)}
-                                          title="Cancel send" aria-label="Cancel send" className="relative after:absolute after:-inset-[10px] after:content-[''] p-0.5">
-                                          <X className="w-3 h-3" />
-                                        </Button>
-                                      )
-                                    ) : (
-                                      onDeleteForEveryone && (
-                                        <Button variant="ghost" size="sm" onClick={() => cancelMessage(msg)}
-                                          title="Delete for everyone" aria-label="Delete for everyone" className="relative after:absolute after:-inset-[10px] after:content-[''] p-0.5">
-                                          <X className="w-3 h-3" />
-                                        </Button>
-                                      )
-                                    )
-                                  )}
+
                                 </div>
                               )}
                               {/* One-click own-message actions on hover: the context
@@ -1749,8 +1764,8 @@ export function GMatchDMs({
                                     </Button>
                                   )}
                                   {onDeleteForEveryone && activePmPeer && (
-                                    <Button variant="ghost" size="sm" onClick={() => void handleDeleteForEveryone(msg)}
-                                      title="Delete for everyone" aria-label="Delete this message for everyone" className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
+                                    <Button variant="ghost" size="sm" onClick={() => cancelMessage(msg)}
+                                      title="Delete for everyone" aria-label={isPendingDm(msg) ? 'Cancel send' : 'Delete this message for everyone'} className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
                                       <Trash className="w-3.5 h-3.5" />
                                     </Button>
                                   )}
@@ -1850,7 +1865,7 @@ export function GMatchDMs({
               <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-2xs font-semibold uppercase tracking-wider text-retro-muted">
-                    {cardPanel === 'stake' ? 'Choose your stake' : 'Share a card — display only'}
+                    {cardPanel === 'stake' ? 'Choose your stake' : 'Share a card'}
                   </span>
                   <Button variant="ghost" size="sm" className="min-h-11 min-w-11" aria-label="Close card picker" onClick={() => { setCardPanel(null); setStakeMatchId(null); }}><X className="w-3 h-3" /></Button>
                 </div>
@@ -1912,10 +1927,8 @@ export function GMatchDMs({
                       void loadCards(); setCardPanel('stake'); setStakeMatchId(incomingCommit.matchId);
                     }}>Accept</Button>
                   </div>
-                ) : (
-                  <p className="text-2xs text-retro-body">Choose one of your cards to stake over sealed DM.</p>
-                )}
-                <p className="text-2xs text-retro-muted">Bragging rights only — no cards or points move automatically.</p>
+                ) : null}
+
               </div>
             )}
 
@@ -1925,11 +1938,11 @@ export function GMatchDMs({
                   placeholder=":key:" aria-label="Emote key" className="w-24" />
                 <Button size="sm" variant="primary" className="min-h-11" onClick={() => void addEmote()}>Choose JPEG</Button>
                 <Button size="sm" variant="ghost" className="min-h-11 min-w-11" aria-label="Close emote editor" onClick={() => { setEmotePanel(false); setEmoteKeyDraft(''); }}><X className="w-3 h-3" /></Button>
-                <span className="truncate text-2xs text-retro-muted">≤10 KB · JPEG · stored on this device</span>
+
               </div>
             )}
 
-            <form onSubmit={handleSend} className="p-3 border-t border-edge bg-glass-w5 flex items-center gap-2 shrink-0">
+            <form onSubmit={handleSend} className="px-3 py-2 border-t border-edge shrink-0">
               {laneUnavailableReason ? (
                 <FeedbackState
                   layout="strip"
@@ -1941,6 +1954,7 @@ export function GMatchDMs({
                 />
               ) : (
               <>
+              <div className={classes(FIELD.shell, 'focus-within:border-retro-accent')}>
               {(activePmPeer && openTarget === 'peer') || openTarget === 'group' || isLobbyGroup ? (
                 <Button
                   variant="ghost"
@@ -1964,49 +1978,63 @@ export function GMatchDMs({
 </Button>
               ) : null}
               {(openTarget === 'peer' || isQueueGroup) && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title="Share a card (display only)"
-                  aria-label="Share a card"
-                  aria-pressed={cardPanel === 'share'}
-                  onClick={() => { playPress(840); void loadCards(); setCardPanel(cardPanel === 'share' ? null : 'share'); }}
-                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', cardPanel === 'share' && 'bg-retro-accent/15 text-retro-accent')}
-                >
-                  <GameController className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden text-2xs font-bold sm:inline">Card</span>
-                </Button>
+                <div className="relative shrink-0" ref={gamesRef}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title="Games"
+                    aria-label="Games"
+                    aria-haspopup="menu"
+                    aria-expanded={gamesOpen}
+                    onClick={() => { playPress(840); setGamesOpen((v) => !v); }}
+                    className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', (gamesOpen || cardPanel || wagerOpen || feedingOpen) && 'bg-retro-accent/15 text-retro-accent')}
+                  >
+                    <GameController className="w-4 h-4" aria-hidden="true" />
+                    <span className="hidden text-2xs font-bold sm:inline">Games</span>
+                  </Button>
+                  {gamesOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Games"
+                      className="absolute bottom-full left-0 z-[var(--z-dropdown)] mb-2 w-48 overflow-hidden rounded-xl border border-edge bg-surface-raised shadow-xl animate-orbit-fade-in"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="Share a card"
+                        onClick={() => { playPress(840); void loadCards(); setCardPanel(cardPanel === 'share' ? null : 'share'); setGamesOpen(false); }}
+                        className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-xs font-bold text-retro-fg hover:bg-glass-w8 cursor-pointer"
+                      >
+                        <GameController className="w-4 h-4" aria-hidden="true" /> Share a card
+                      </button>
+                      {openTarget === 'peer' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label="Wager a card"
+                          onClick={() => { playPress(840); void loadCards(); setWagerOpen((v) => !v); setGamesOpen(false); }}
+                          className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-xs font-bold text-retro-fg hover:bg-glass-w8 cursor-pointer"
+                        >
+                          <Coins className="w-4 h-4" aria-hidden="true" /> Wager a card
+                        </button>
+                      )}
+                      {openTarget === 'peer' && activePmPeer && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="feeding-challenge-open"
+                          aria-label="Feeding challenge"
+                          onClick={() => { playPress(840); setFeedingOpen(true); setGamesOpen(false); }}
+                          className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-xs font-bold text-retro-fg hover:bg-glass-w8 cursor-pointer"
+                        >
+                          <ForkKnife className={ICON.md} aria-hidden="true" /> Feeding challenge
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
-              {openTarget === 'peer' && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title="Wager a card over sealed DM"
-                  aria-label="Wager a card"
-                  aria-pressed={wagerOpen}
-                  onClick={() => { playPress(840); void loadCards(); setWagerOpen((v) => !v); }}
-                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', wagerOpen && 'bg-retro-accent/15 text-retro-accent')}
-                >
-                  <Coins className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden text-2xs font-bold sm:inline">Wager</span>
-                </Button>
-              )}
-              {openTarget === 'peer' && activePmPeer && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-testid="feeding-challenge-open"
-                  title="Feeding challenge over sealed DM"
-                  aria-label="Feeding challenge"
-                  aria-pressed={feedingOpen}
-                  onClick={() => { playPress(840); setFeedingOpen(true); }}
-                  className={classes('min-h-11 min-w-11 px-2.5 inline-flex items-center gap-1.5', feedingOpen && 'bg-retro-accent/15 text-retro-accent')}
-                >
-                  <ForkKnife className={ICON.md} aria-hidden="true" />
-                  <span className="hidden text-2xs font-bold sm:inline">Feed</span>
-                </Button>
-              )}
-              <div className={classes(FIELD.shell, 'flex-1 flex items-center gap-2 text-xs focus-within:border-retro-accent')}>
+              <div className="min-w-0 flex-1">
                 <Textarea
                   ref={textareaRef}
                   rows={1}
@@ -2046,7 +2074,7 @@ export function GMatchDMs({
                   placeholder={openTarget === 'room' ? `Message ${activeRoom?.name || 'room'} (sealed)…` : openTarget === 'group' ? 'Message group...' : isLobbyGroup ? 'Message Lobby Lounge...' : isQueueGroup ? 'Message Card Queue...' : activePmPeer ? `Message ${displayNameFor(activePmPeer.orbitId, activePmPeer.name)}...` : 'Message...'}
                   aria-label="Write a message"
                   bare
-                className="max-h-32 py-0.5 leading-normal styled-scrollbar"
+                className="max-h-28 py-0.5 text-xs leading-snug styled-scrollbar"
               />
 </div>
               <Button
@@ -2056,10 +2084,11 @@ export function GMatchDMs({
                 aria-label="Send message"
                 title="Send message"
               disabled={!inputText.trim() && !pendingAttachment}
-                className="min-h-11 min-w-11 p-2"
+                className="min-h-11 min-w-11 p-2 rounded-full shrink-0"
               >
 <PaperPlaneRight className="w-4 h-4" />
 </Button>
+              </div>
               </>
               )}
             </form>

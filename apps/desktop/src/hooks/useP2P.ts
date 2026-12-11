@@ -1600,7 +1600,12 @@ export function useP2P(identity: OrbitIdentity | null) {
     const onVisible = () => { if (document.visibilityState === 'visible') void loadLobbyHistory() }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
+    // Periodic re-read: a lobby-chat WS frame lost during a socket reconnect
+    // gap otherwise never returns until the next focus change. The merge is
+    // by id, so a re-read can only add, never duplicate or drop.
+    const interval = setInterval(() => { void loadLobbyHistory() }, 15_000)
     return () => {
+      clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }

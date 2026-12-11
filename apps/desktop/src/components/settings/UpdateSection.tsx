@@ -32,6 +32,9 @@ export function UpdateSection({ toast }: {
   toast?: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }) {
   const bridge = window.gmatch;
+  // Browser/dev has no updater to drive: the whole section (and its legacy
+  // release.json check) is desktop-only, never a prompt in the browser build.
+  if (!bridge) return null;
   // Copy only: which hash command to show next to the manual download link.
   const os = bridge?.platform || (/Windows/i.test(navigator.userAgent) ? 'win32' : 'linux');
   const updater = Boolean(bridge?.updateCheck && bridge?.onUpdateStatus);

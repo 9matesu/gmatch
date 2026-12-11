@@ -112,12 +112,11 @@ describe('UpdateSection (legacy fallback without updater bridge)', () => {
     expect(await screen.findByText(/verify before running/i)).toBeInTheDocument()
   })
 
-  it('renders fallback update section without any bridge (pure browser)', async () => {
+  it('renders nothing without any bridge (pure browser dev has no updater to nag with)', async () => {
     render(<UpdateSection toast={() => {}} />)
     await new Promise((r) => setTimeout(r, 20))
-    expect(screen.getByRole('button', { name: /check for updates/i })).toBeInTheDocument()
-    // Changelog surfaces were removed in 1.7.1.
-    expect(screen.queryByRole('button', { name: /what's new/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /check for updates/i })).toBeNull()
+    expect(screen.queryByText(/installed:/i)).toBeNull()
   })
 })
 

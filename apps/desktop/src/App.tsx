@@ -484,9 +484,13 @@ export default function Home() {
     await notifications.requestNotificationPermission();
     // A duel invite is minted on THIS node's DB. A peer visible only through
     // presence lives on another node and has no row here, so the server would
-    // 409 "not online right now" and contradict the roster badge. Say why.
+    // 409 "not online right now" and contradict the roster badge. Cross-node
+    // duels ride the sealed-DM wager instead (commit/reveal over the mesh +
+    // mailbox, works across nodes with no shared server): open that DM with
+    // the stake picker ready — that IS the invite.
     if (isCrossNodePeer(userId, getApiBaseUrl())) {
-      return { ok: false, error: 'This player is on another node. Join the same server to duel.' };
+      window.dispatchEvent(new CustomEvent('gmatch:open-duel-dm', { detail: { peerId: userId } }));
+      return { ok: true };
     }
     return lobby.sendInvite(userId);
   }, [lobby, notifications]);
@@ -1233,6 +1237,17 @@ export default function Home() {
       localStorage.setItem(key, '1');
     } catch { return; }
   }, [identity, isLoaded]);
+
+  // Boot vault repair: sweep not-yet-verified keeps into durable local
+  // storage once per session, whether or not the Vault view ever opens.
+  // (It used to live behind the gallery's mount, which is why posts and
+  // keepsakes only appeared after the user opened the Vault.)
+  useEffect(() => {
+    if (!identity || !isLoaded) return
+    void import('./components/grid/IdleGalleryView')
+      .then(({ repairKeepsakeVault }) => repairKeepsakeVault(useIdleGame.getState().gallery))
+      .catch(() => { /* repair is best-effort; tiles keep their retry affordance */ })
+  }, [identity, isLoaded]);
   const [identityModalMode, setIdentityModalMode] = useState<'export' | 'login' | 'logout' | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
@@ -1367,6 +1382,68 @@ export default function Home() {
   const [pmPeer, setPmPeer] = useState<ChatPeer | null>(null)
   /** Normalized partner id; '' when no conversation is open. */
   const pmPeerId = pmPeer?.id ?? ''
+  // Drop-anywhere feedback + routing: dragging files over the window shows
+  // one full-screen cue; releasing routes by context (chat surfaces to the
+  // attachment modal, feed/profile to a new post with the media) and never
+  // lets the browser navigate away. Drops landing on a DropZone still belong
+  // to that zone — it stops propagation at its own onDrop.
+  const [fileDragActive, setFileDragActive] = useState(false)
+  useEffect(() => {
+    let depth = 0
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    const onEnter = (e: DragEvent) => { if (!hasFiles(e)) return; depth += 1; setFileDragActive(true) }
+    const onLeave = (e: DragEvent) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (depth === 0) setFileDragActive(false) }
+    const onOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault() }
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth = 0
+      setFileDragActive(false)
+      const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'))
+      if (files.length === 0) return
+      if (mainView === 'messages' || chatOpen) {
+        setAttachmentModal({ isOpen: true, target: 'pm', peerId: pmPeerId || undefined, initialFiles: files })
+      } else if (mainView === 'feed' || mainView === 'profile') {
+        setCreatePostInitialData({
+          mediaList: files.map((file) => ({
+            id: `drop-${Date.now()}-${file.name}`,
+            previewUrl: URL.createObjectURL(file),
+            file,
+            kind: file.type.startsWith('video/') ? 'video' as const : 'image' as const,
+            mimeType: file.type,
+          })),
+        })
+        setShowCreatePostModal(true)
+      }
+    }
+    window.addEventListener('dragenter', onEnter)
+    window.addEventListener('dragleave', onLeave)
+    window.addEventListener('dragover', onOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragenter', onEnter)
+      window.removeEventListener('dragleave', onLeave)
+      window.removeEventListener('dragover', onOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [mainView, chatOpen, pmPeerId])
+  // Cross-node duel invite (see sendInvite): open the peer's DM and prime
+  // GMatchDMs to open its stake picker there.
+  const [pendingWagerPeer, setPendingWagerPeer] = useState<string | null>(null)
+  useEffect(() => {
+    const onOpenDuelDm = (e: Event) => {
+      const peerId = (e as CustomEvent<{ peerId?: string }>).detail?.peerId
+      if (!peerId) return
+      const found = findUserById(users, peerId)
+      const peer = toChatPeer(found) || toChatPeer({ orbitId: peerId, name: generateFallbackName(peerId) })
+      if (!peer) return
+      setPmPeer(peer)
+      setMainView('messages')
+      setPendingWagerPeer(peer.id)
+    }
+    window.addEventListener('gmatch:open-duel-dm', onOpenDuelDm)
+    return () => window.removeEventListener('gmatch:open-duel-dm', onOpenDuelDm)
+  }, [users])
   // Open the Instagram-style profile popup for a user id (resolved from the
   // online roster when possible, otherwise a minimal fallback object).
   const openProfileById = useCallback((id: string) => {
@@ -1659,9 +1736,15 @@ export default function Home() {
         if (!res.ok || cancelled) return
         const data = await res.json().catch(() => null)
         if (!cancelled && Array.isArray(data?.posts) && data.posts.length > 0) {
-          // A cross-node author has no node row: the node answers 0 and must
-          // not erase the posts the feed projection already holds.
-          setSelectedProfilePosts(data.posts as FeedPost[])
+          // Merge, never replace: a cross-node author's peer-projected posts
+          // have no node row, and a node subset replacing them erased every
+          // post the node did not carry. Node rows win per id.
+          const byId = new Map(fallbackPosts.map((p) => [p.id, p]))
+          for (const p of data.posts as FeedPost[]) byId.set(p.id, p)
+          const merged = [...byId.values()]
+          setSelectedProfilePosts((prev) => (
+            prev.length === merged.length && prev.every((post, i) => post === merged[i]) ? prev : merged
+          ))
         }
       })
       .catch(() => { })
@@ -1703,7 +1786,11 @@ export default function Home() {
         if (!res.ok || cancelled) return
         const data = await res.json().catch(() => null)
         if (!cancelled && Array.isArray(data?.posts)) {
-          setMyProfilePosts(data.posts as FeedPost[])
+          // Merge with the projection fallback (peer/outbox posts have no
+          // node row yet): replacing erased them from profile AND feed.
+          const byId = new Map(fallbackPosts.map((p) => [p.id, p]))
+          for (const p of data.posts as FeedPost[]) byId.set(p.id, p)
+          setMyProfilePosts([...byId.values()])
         }
       })
       .catch(() => { })
@@ -2525,6 +2612,7 @@ export default function Home() {
     setGroupPickerOpen,
     activeGroupId,
     setActiveGroupId,
+    activeRoomId,
     setActiveRoomId,
     chatMessages,
     lobby,
@@ -4286,6 +4374,8 @@ export default function Home() {
                               setPmPeer(null)
                             }
                           }}
+                          openWagerForPeerId={pendingWagerPeer}
+                          onOpenWagerConsumed={() => setPendingWagerPeer(null)}
                           onReportMessage={reportPmMessage}
                           onReportUser={reportPmUser}
                           onDeleteMessage={(messageId, peerId) => { if (peerId) void deletePmMessage(messageId, peerId) }}
@@ -4807,6 +4897,17 @@ export default function Home() {
                   // Silent: see the guest-branch note above.
                 }}
               />
+              {fileDragActive && (
+                <div
+                  data-testid="global-drop-overlay"
+                  className="pointer-events-none fixed inset-0 z-[var(--z-picker)] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+                >
+                  <div className="rounded-2xl border-2 border-dashed border-retro-accent bg-surface-raised/90 px-8 py-6 text-center animate-orbit-fade-in">
+                    <p className="text-sm font-bold text-retro-fg">Drop to add</p>
+                    <p className="mt-1 text-xs text-retro-muted">Release anywhere — it lands where you are</p>
+                  </div>
+                </div>
+              )}
               <AttachmentUploadModal
                 isOpen={attachmentModal?.isOpen ?? false}
                 onClose={closeAttachmentModal}

@@ -47,6 +47,10 @@ import { logger } from '../utils/logger'
 const DM_SEEN_KEY = 'gmatch_dm_seen_v1';
 const ROOM_SEEN_KEY = 'gmatch_room_seen_v1';
 const LAST_DM_PEER_KEY = 'gmatch_last_dm_peer_v1';
+const LAST_CHAT_SURFACE_KEY = 'gmatch_last_chat_surface_v1';
+type LastChatSurface =
+  | { kind: 'dm' | 'lobby' | 'queue'; id: string; name?: string; pfp?: string }
+  | { kind: 'group' | 'room'; id: string };
 
 export interface AppChatContext {
   identity: OrbitIdentity | null
@@ -112,6 +116,7 @@ export interface AppChatContext {
   setGroupPickerOpen: React.Dispatch<React.SetStateAction<boolean>>
   activeGroupId: string | null
   setActiveGroupId: React.Dispatch<React.SetStateAction<string | null>>
+  activeRoomId: string | null
   setActiveRoomId: React.Dispatch<React.SetStateAction<string | null>>
   chatMessages: ChatMessage[]
   lobby: ReturnType<typeof useLobby>
@@ -150,6 +155,7 @@ export function useAppChat(ctx: AppChatContext) {
     setGroupPickerOpen,
     activeGroupId,
     setActiveGroupId,
+    activeRoomId,
     setActiveRoomId,
     chatMessages,
     lobby,
@@ -637,6 +643,25 @@ export function useAppChat(ctx: AppChatContext) {
     } catch { /* private mode: remembering is a nicety */ }
   }, [pmPeer, identity?.orbitId])
 
+  // Remember the last SURFACE (dm/group/room/lobby/queue), not just the last
+  // DM: reopening chat used to strand a room/group dweller in a stale DM.
+  useEffect(() => {
+    try {
+      const surface: LastChatSurface | null = activeRoomId
+        ? { kind: 'room', id: activeRoomId }
+        : activeGroupId
+          ? { kind: 'group', id: activeGroupId }
+          : pmPeer
+            ? pmPeer.id === 'global_lobby'
+              ? { kind: 'lobby', id: pmPeer.id, name: pmPeer.name, pfp: pmPeer.pfp }
+              : pmPeer.id === 'card_queue'
+                ? { kind: 'queue', id: pmPeer.id, name: pmPeer.name, pfp: pmPeer.pfp }
+                : { kind: 'dm', id: pmPeer.id, name: pmPeer.name, pfp: pmPeer.pfp }
+            : null
+      if (surface) writeScopedJson(LAST_CHAT_SURFACE_KEY, identity?.orbitId ?? null, surface)
+    } catch { /* private mode: remembering is a nicety */ }
+  }, [pmPeer, activeGroupId, activeRoomId, identity?.orbitId])
+
   // Reopen the last conversation when chat OPENS, not just on boot: a player
   // who went back to the thread list and came back used to land on the lobby
   // (or whichever thread happened to hold the newest message). The signature
@@ -648,7 +673,18 @@ export function useAppChat(ctx: AppChatContext) {
     const signature = `${identity?.orbitId ?? ''}|${chatSurfaceOpen ? '1' : '0'}`
     if (chatOpenSignatureRef.current === signature) return
     chatOpenSignatureRef.current = signature
-    if (!chatSurfaceOpen || !identity || pmPeer) return
+    if (!chatSurfaceOpen || !identity || pmPeer || activeGroupId || activeRoomId) return
+    const surface = readScopedJson<LastChatSurface | null>(LAST_CHAT_SURFACE_KEY, identity.orbitId, null)
+    if (surface?.kind === 'room') { openRoomChat(surface.id); return }
+    if (surface?.kind === 'group') { setActiveGroupId(surface.id); return }
+    if (surface) {
+      const peer = toChatPeer(surface)
+      if (peer) {
+        setPmPeer(peer)
+        if (surface.kind === 'dm') void loadPmMessages(peer.id)
+        return
+      }
+    }
     const stored = readScopedJson<{ id?: string; name?: string; pfp?: string } | null>(
       LAST_DM_PEER_KEY,
       identity.orbitId,
@@ -659,7 +695,7 @@ export function useAppChat(ctx: AppChatContext) {
     if (!peer) return
     setPmPeer(peer)
     void loadPmMessages(peer.id)
-  }, [chatSurfaceOpen, identity, pmPeer, loadPmMessages])
+  }, [chatSurfaceOpen, identity, pmPeer, activeGroupId, activeRoomId, loadPmMessages, openRoomChat, setActiveGroupId])
 
   const sendPm = useCallback(async (
     peerId: string,
@@ -1000,6 +1036,8 @@ export function useAppChat(ctx: AppChatContext) {
       try {
         const stored = readScopedJson<{ id?: string } | null>(LAST_DM_PEER_KEY, identity.orbitId, null)
         if (stored?.id === peerId) writeScopedJson(LAST_DM_PEER_KEY, identity.orbitId, null)
+        const surface = readScopedJson<LastChatSurface | null>(LAST_CHAT_SURFACE_KEY, identity.orbitId, null)
+        if (surface?.kind === 'dm' && surface.id === peerId) writeScopedJson(LAST_CHAT_SURFACE_KEY, identity.orbitId, null)
       } catch { /* private mode: nothing to clear */ }
       setPmPeer(null)
       setPmMessagesByPeer(prev => {

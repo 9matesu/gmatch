@@ -20,7 +20,8 @@ import { pointFromRect } from './PostContextMenu';
 import { displayMedia, readPostContent } from './postModel';
 import { PostBody } from './PostBody';
 import { ObjectImage } from '../ObjectImage';
-import { isVideoPost, resolveMediaUrl } from '../../utils/media';
+import { Avatar } from '../Avatar';
+import { isVideoPost } from '../../utils/media';
 import { formatCount, formatRelativeDate } from '../../utils/formatDate';
 import { formatLikedBy } from '../../utils/likedBy';
 import { custodyStatus } from '../../utils/durableCustody';
@@ -148,7 +149,6 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
   };
 
   const authorAvatar = profilePics[post.author_id] || post.author_avatar;
-  const resolvedAuthorAvatar = authorAvatar ? resolveMediaUrl(authorAvatar) : '';
   // Positive-only presence: a green dot when the author is genuinely online
   // (the shared store's sighting), nothing when there is no sighting — the
   // sheet never invents an "offline" state for an author nobody has seen.
@@ -165,11 +165,10 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
         >
           <div className={classes('relative shrink-0', 'w-8 h-8 p-[1px]', RADIUS.pill, COLOR.glassW12, 'border', COLOR.edge)}>
             <div className={classes('w-full h-full overflow-hidden flex items-center justify-center', RADIUS.pill, COLOR.panelGlass, TYPE.body, WEIGHT.semibold, COLOR.fg)}>
-              {authorAvatar ? (
-                <img src={resolvedAuthorAvatar} alt="" className="w-full h-full object-cover" />
-              ) : (
-                post.author_name.charAt(0).toUpperCase()
-              )}
+              {/* Shared Avatar: content-addressed peers resolve through the
+                  verified ladder (or the geometric fallback), never a raw
+                  node-local <img> that 404s cross-node. */}
+              <Avatar id={post.author_id} imageUrl={authorAvatar || null} fill />
             </div>
             {authorOnline && (
               <span

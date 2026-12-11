@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({ holders: new Map<string, number>() }))
 
 vi.mock('../../utils/p2pSwarm', () => ({
   DURABLE_REPLICATION_EVENT: 'orbit-durable-replication',
+  // Avatar (via useObjectImage) subscribes to peer-online retries.
+  PEER_ONLINE_EVENT: 'orbit-peer-online',
   durableCustodyHolders: (id: string) => state.holders.get(id) ?? 1,
 }))
 vi.mock('../ObjectImage', () => ({

@@ -21,7 +21,8 @@ import {
   Download,
   Trash2,
   CheckSquare,
-  Square,
+  Circle,
+  Check,
   Film,
   Repeat,
   Sparkles,
@@ -240,7 +241,12 @@ const retryingKeepsakes = new Set<string>()
  *  best-effort. The vault bridge dedupes by content hash, so a re-run after
  *  an eviction re-fetches only what is actually missing. */
 let bootRepairRan = false
-async function repairKeepsakeVault(gallery: GalleryImage[]): Promise<void> {
+/** Boot-time vault repair: every not-yet-verified keep is swept into durable
+ *  local storage once per session. Exported so App can run it at boot —
+ *  tying it to this view's mount meant posts/keeps stayed unrecovered until
+ *  the user happened to open the Vault ("posts only load after I open the
+ *  vault" was this effect, not a sync feature). */
+export async function repairKeepsakeVault(gallery: GalleryImage[]): Promise<void> {
   if (bootRepairRan) return
   bootRepairRan = true
   const missing = gallery.filter((g) => g.url && g.saveState !== 'persisted' && !retryingKeepsakes.has(g.id))
@@ -284,6 +290,13 @@ export async function retryKeepsake(img: GalleryImage): Promise<void> {
         ref = await sha256HexBlob(heldBlob)
         registerLocalObject(ref, heldBlob)
       }
+      // IDB alone is not the vault: write the hash-addressed disk copy too,
+      // or a later IDB eviction leaves the record 'persisted' with no bytes
+      // anywhere ("Missing locally" with nothing to recover from).
+      try {
+        const put = typeof window !== 'undefined' ? window.gmatch?.vaultPutBytes : undefined
+        if (put) await put(ref, heldBlob.type || 'application/octet-stream', await heldBlob.arrayBuffer(), img.url)
+      } catch { /* best effort — IDB copy is already durable */ }
       useGame.setState((s) => ({
         gallery: s.gallery.map((g) =>
           g.id === img.id ? { ...g, saveState: 'persisted' as const, localRef: ref } : g,
@@ -1104,13 +1117,13 @@ export default function IdleGalleryView({
                       toggleSelect(img.id)
                     }}
                     aria-label={isSelected ? 'Deselect image' : 'Select image'}
-                    className={`absolute left-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md backdrop-blur-md transition cursor-pointer after:absolute after:-inset-2.5 after:content-[""] ${
+                    className={`absolute left-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full backdrop-blur-md transition cursor-pointer after:absolute after:-inset-2.5 after:content-[""] ${
                       isSelected
                         ? 'bg-success/90 text-retro-fg opacity-100 shadow-md ring-1 ring-white/30'
                         : 'bg-black/60 text-retro-fg/70 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
                     }`}
                   >
-                    {isSelected ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+                    {isSelected ? <Check className="w-3.5 h-3.5" strokeWidth={3} /> : <Circle className="w-3.5 h-3.5" />}
                   </button>
 
                   {/* Thumbnail click to view */}
