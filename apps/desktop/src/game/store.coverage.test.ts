@@ -180,10 +180,12 @@ describe('addCustomTag validation messages', () => {
     expect(mocked).not.toHaveBeenCalled()
   })
 
-  it('refuses while the feed is busy', async () => {
+  it('adds while the feed is busy — no waiting on a load', async () => {
     useGame.setState({ fetching: true })
     const r = await useGame.getState().addCustomTag('fresh_tag')
-    expect(r).toEqual({ added: false, message: 'Hold on — feed is busy.' })
+    expect(r.added).toBe(true)
+    expect(useGame.getState().tags.some((t) => t.name === 'fresh_tag')).toBe(true)
+    // The in-flight round still owns the lock; the new round is latched.
     expect(useGame.getState().fetching).toBe(true)
   })
 })

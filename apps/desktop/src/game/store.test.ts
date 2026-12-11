@@ -721,12 +721,12 @@ describe('addCustomTag', () => {
     expect(mocked).not.toHaveBeenCalled()
   })
 
-  it('rejects tags with no live results', async () => {
+  it('adds tags with no live results immediately (the probe only warns)', async () => {
     mocked.mockClear()
     mocked.mockResolvedValue({ posts: [], source: null, ok: false, offline: true })
     const r = await useGame.getState().addCustomTag('zz_no_such_tag')
-    expect(r.added).toBe(false)
-    expect(r.message).toContain('No live results')
+    expect(r.added).toBe(true)
+    expect(useGame.getState().tags.some((t) => t.name === 'zz_no_such_tag' && t.level === 1)).toBe(true)
   })
 
   it('adds a probed tag owned + selected, dupes are refused', async () => {
@@ -1269,32 +1269,62 @@ describe('tag-intent cache flush (solo/remove = no old-tag images)', () => {
     expect(useGame.getState().toggleTag('bbb')).toBe(true)
     expect(useGame.getState().queue.map((p) => p.id)).toEqual(['s1'])
   })
+
+  it('reselecting a tag autofetches a list and appends it behind the queue', async () => {
+    const multi = vi.mocked(fetchPostsMulti)
+    multi.mockClear()
+    multi.mockResolvedValue({
+      posts: [
+        { id: 'n1', url: 'https://x/n1.jpg', tags: ['bbb'] },
+        { id: 'n2', url: 'https://x/n2.jpg', tags: ['bbb'] },
+      ],
+      source: 't',
+      ok: true,
+    })
+    useGame.setState({
+      tags: owned().map((t) => (t.name === 'bbb' ? { ...t, selected: false } : t)),
+      queue: [mine],
+      current: { id: 'cur', url: 'https://x/cur.jpg', tags: ['aaa'] },
+      grid: [],
+      fetching: false,
+      priorityTag: null,
+      recentQueryKeys: [],
+      recentTags: [],
+    })
+    expect(useGame.getState().toggleTag('bbb')).toBe(true)
+    await vi.waitFor(() => expect(multi).toHaveBeenCalled())
+    await vi.waitFor(() => expect(useGame.getState().queue).toHaveLength(3))
+    const s = useGame.getState()
+    expect(s.queue[0].id).toBe('s1')
+    expect(s.queue.map((p) => p.id).sort()).toEqual(['n1', 'n2', 's1'])
+    expect(s.current?.id).toBe('cur')
+  })
 })
 
 describe('fetch lock has one owner', () => {
-  it('a KO during a stalled tag probe still schedules a later feed round', async () => {
+  it('a KO during a stalled round still schedules a later feed round', async () => {
     const probe = vi.mocked(fetchPosts)
     const round = vi.mocked(fetchPostsMulti)
     probe.mockClear()
     round.mockClear()
+    probe.mockResolvedValue({ posts: [], source: null, ok: false, offline: true })
     let finish!: (r: BooruResponse) => void
-    probe.mockImplementationOnce(() => new Promise<BooruResponse>((resolve) => { finish = resolve }))
+    round.mockImplementationOnce(() => new Promise<BooruResponse>((resolve) => { finish = resolve }))
     // One owned tag so the follow-up round has a real query to run.
-    useGame.setState({ tags: [setupTag('gangbang')], current: null, queue: [] })
+    useGame.setState({ tags: [setupTag('gangbang')], current: null, queue: [], fetching: false })
 
-    const pending = useGame.getState().addCustomTag('bimbo')
+    // The tag joins immediately; its round owns the lock now.
+    const r = await useGame.getState().addCustomTag('bimbo')
+    expect(r.added).toBe(true)
     expect(useGame.getState().fetching).toBe(true)
-    // The probe owns the lock; the KO only latches the rerun.
+    // The KO only latches the rerun.
     useGame.getState().advanceFeed()
     expect(useGame.getState().fetching).toBe(true)
     const before = feedRerunCount
 
-    // No results: the probe does not start a round itself.
-    finish({ posts: [], source: null, ok: false, offline: true })
-    await pending
-    expect(useGame.getState().fetching).toBe(false)
-    expect(feedRerunCount).toBe(before + 1)
-    expect(round).toHaveBeenCalled()
+    finish({ posts: [{ id: 'p1', url: 'https://x/p1.jpg', tags: ['bimbo'] }], source: 't', ok: true })
+    await vi.waitFor(() => expect(feedRerunCount).toBe(before + 1))
+    expect(round).toHaveBeenCalledTimes(2)
   })
 })
 

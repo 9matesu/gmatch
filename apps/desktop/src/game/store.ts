@@ -545,6 +545,18 @@ function warmFoe(post: BooruPost | null): void {
   }
 }
 
+/**
+ * Cache the bytes of a whole fetched batch through the bounded background
+ * lane, so every picture in the queue is already local when its turn comes.
+ */
+function warmBatch(posts: BooruPost[]): void {
+  try {
+    imageCache.prefetchImages?.(posts.map((p) => p.url).filter(Boolean))
+  } catch {
+    /* no cache bridge — on-demand resolve still serves the stage */
+  }
+}
+
 /** Fill empty grid squares from the queue head (fresh HP per cell). Pure. */
 function fillGrid(
   grid: GridCell[],
@@ -1121,6 +1133,9 @@ export const useGame = create<GameState>((set, get) => ({
       })
     } else {
       set({ tags })
+      // Tag turned on: pull a fresh list for it now, instead of waiting
+      // for the queue to run dry. The round appends behind the current foe.
+      void get().fetchFeed()
     }
     return true
   },
@@ -1159,6 +1174,7 @@ export const useGame = create<GameState>((set, get) => ({
       grid: s.grid.filter((c) => !drop(c.post)),
       current: s.current && drop(s.current) ? null : s.current,
     })
+    void get().fetchFeed()
     return true
   },
 
@@ -1171,6 +1187,7 @@ export const useGame = create<GameState>((set, get) => ({
     void imageCache.clearFeedCache()
     const name = `${a} ${b}`
     set({ tags: next, priorityTag: name, toasts: pushToast(s, `Merged into ${name} — combined search, best level kept.`) })
+    void get().fetchFeed()
     return true
   },
 
@@ -1434,20 +1451,27 @@ export const useGame = create<GameState>((set, get) => ({
               fetching: false,
             })
             warmFoe(filled.grid[0]?.post ?? null)
+            warmBatch(usablePosts)
             return
           }
+          // Append, never replace: a background round (tag change, top-up)
+          // must not throw away the queue the player is about to walk. Only
+          // an empty queue takes the round's head as the new current foe.
+          const queueBefore = get().queue
+          const queued = queueBefore.length > 0
           set({
-            current: usablePosts[0],
-            queue: usablePosts.slice(1),
-            foeHp: foe,
-            foeMaxHp: foe,
-            foeClicks: 0,
+            current: queued ? get().current : usablePosts[0],
+            queue: queued ? [...queueBefore, ...usablePosts] : usablePosts.slice(1),
+            foeHp: queued ? get().foeHp : foe,
+            foeMaxHp: queued ? get().foeMaxHp : foe,
+            foeClicks: queued ? get().foeClicks : 0,
             feedCursor: cursor,
             feedOffline: false,
             feedEmptyFresh: false,
             fetching: false,
           })
-          warmFoe(usablePosts[1] ?? null)
+          warmFoe(queued ? queueBefore[0] : usablePosts[1] ?? null)
+          warmBatch(usablePosts)
         } else {
           scheduleFeedRetry()
           set({ fetching: false })
@@ -1524,6 +1548,9 @@ export const useGame = create<GameState>((set, get) => ({
         feedOffline: false,
       })
       warmFoe(next)
+      // Top up in the background while the queue runs low, so the stage
+      // never stalls on an empty queue between foes.
+      if (queue.length >= 1 && queue.length <= 4 && !get().fetching) void get().fetchFeed()
     } else {
       if (s.current) set({ past: pushPast(s.past, s.current) })
       void s.fetchFeed()

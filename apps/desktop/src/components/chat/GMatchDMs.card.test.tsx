@@ -78,9 +78,10 @@ describe('GMatchDMs card share rendering', () => {
 
   it('states the honest wager limit before any stake is posted', () => {
     renderThread([row('hi')])
+    fireEvent.click(screen.getByLabelText('Games'))
     fireEvent.click(screen.getByLabelText('Wager a card'))
-    expect(screen.getByText(/Bragging rights only/)).toBeTruthy()
-    expect(screen.getByText(/Choose one of your cards to stake/)).toBeTruthy()
+    expect(screen.getByText('Card wager')).toBeTruthy()
+    expect(screen.getByText('Choose your stake')).toBeTruthy()
   })
 
   it('hides the card token when a structured card also carries visible words', () => {

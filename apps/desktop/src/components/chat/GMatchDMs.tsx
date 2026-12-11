@@ -381,7 +381,6 @@ export function GMatchDMs({
       setCardPanel('stake')
       onOpenWagerConsumed?.()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openWagerForPeerId, activePmPeer?.orbitId])
   const [stakeMatchId, setStakeMatchId] = useState<string | null>(null);
   const [giftOpen, setGiftOpen] = useState(false);
@@ -2021,7 +2020,7 @@ export function GMatchDMs({
                           type="button"
                           role="menuitem"
                           aria-label="Wager a card"
-                          onClick={() => { playPress(840); void loadCards(); setWagerOpen((v) => !v); setGamesOpen(false); }}
+                          onClick={() => { playPress(840); void loadCards(); setWagerOpen(true); setCardPanel('stake'); setGamesOpen(false); }}
                           className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-xs font-bold text-retro-fg hover:bg-glass-w8 cursor-pointer"
                         >
                           <Coins className="w-4 h-4" aria-hidden="true" /> Wager a card

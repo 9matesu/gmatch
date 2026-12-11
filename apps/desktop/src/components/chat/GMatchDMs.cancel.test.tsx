@@ -44,7 +44,7 @@ describe('DM cancel affordance', () => {
 
   it('tombstones a sent message for everyone instead of silently removing it', () => {
     const { onDeleteMessage, onDeleteForEveryone } = renderThread([own('sent', 'delivered')])
-    screen.getByRole('button', { name: 'Delete for everyone' }).click()
+    screen.getByRole('button', { name: 'Delete this message for everyone' }).click()
     expect(onDeleteForEveryone).toHaveBeenCalledWith('peer', 'sent')
     expect(onDeleteMessage).not.toHaveBeenCalled()
   })

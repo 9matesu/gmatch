@@ -447,6 +447,12 @@ product path.
 - A valid, not-a-dupe tag joins owned at level 1, feed-selected, immediately;
   the live probe (`fetchPosts`, limit 5) runs afterwards in the background
   and only warns when it finds nothing — it never refuses or delays the add.
+- Every tag change autofetches: toggling a tag on, solo, delete, merge and
+  add all start a round at once. Rounds APPEND to the queue behind the
+  current foe (an empty queue takes the round head as current); advancing
+  tops the queue up in the background once it falls to 4, so the stage
+  never stalls between foes. Each fetched batch also warms its bytes into
+  the encrypted cache through the bounded prefetch lane.
 - Motion posts (`kind: video`, redgifs mp4/webm) play inline in the Goon Panel
   with the poster still; gifs stay on `<img>`. Gallery cells render `<video>`
   thumbs for video keepsakes and re-feature them with kind intact.

@@ -860,15 +860,20 @@ describe('GoonPanel KO contract (deliberate captures only)', () => {
   })
 
   it('a KO reports dry and keeps nothing automatically (Capture/Keep are explicit)', () => {
-    const onKo = vi.fn()
-    const { container } = render(<GoonPanel onKo={onKo} />)
-    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    try {
+      const onKo = vi.fn()
+      const { container } = render(<GoonPanel onKo={onKo} />)
+      fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
 
-    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
+      press(container.querySelector('button[aria-label="Attack the current foe"]')!)
 
-    expect(onKo).toHaveBeenCalledWith(false)
-    expect(useGame.getState().defeated).toBe(1)
-    expect(useGame.getState().gallery).toHaveLength(0)
+      expect(onKo).toHaveBeenCalledWith(false)
+      expect(useGame.getState().defeated).toBe(1)
+      expect(useGame.getState().gallery).toHaveLength(0)
+    } finally {
+      rand.mockRestore()
+    }
   })
 
   it('does not report onKo on a non-KO click', () => {
@@ -883,18 +888,23 @@ describe('GoonPanel KO contract (deliberate captures only)', () => {
   })
 
   it('a grid KO reports dry and keeps nothing automatically', () => {
-    useGame.setState({
-      viewMode: '1x2',
-      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
-      current: post('mint-foe'),
-    } as never)
-    const onKo = vi.fn()
-    render(<GoonPanel onKo={onKo} />)
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    try {
+      useGame.setState({
+        viewMode: '1x2',
+        grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
+        current: post('mint-foe'),
+      } as never)
+      const onKo = vi.fn()
+      render(<GoonPanel onKo={onKo} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
+      fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
 
-    expect(onKo).toHaveBeenCalledWith(false)
-    expect(useGame.getState().gallery).toHaveLength(0)
+      expect(onKo).toHaveBeenCalledWith(false)
+      expect(useGame.getState().gallery).toHaveLength(0)
+    } finally {
+      rand.mockRestore()
+    }
   })
 })
 
