@@ -12,6 +12,8 @@
  * No second cache: bytes stay where the vault/gallery/clipboard put them.
  */
 
+import { resolveXStatusMedia, xStatusApiUrl } from '../../utils/xVideoUrl';
+
 export type MediaPickerSource = 'browse' | 'upload' | 'url' | 'clipboard' | 'camera';
 
 export type MediaSelection =
@@ -75,7 +77,16 @@ export async function selectionToFile(
 ): Promise<File | null> {
   if (sel.kind === 'file') return sel.file;
   try {
-    const res = await fetch(sel.url);
+    // An X/Twitter status page is not media: resolve it to the direct file
+    // first (the same resolver the clicker uses), or the fetch below lands
+    // on an HTML page and every caller reports a broken URL.
+    let fetchUrl = sel.url;
+    if (xStatusApiUrl(sel.url)) {
+      const resolved = await resolveXStatusMedia(sel.url);
+      if (!resolved.ok) return null;
+      fetchUrl = resolved.url;
+    }
+    const res = await fetch(fetchUrl);
     if (!res.ok) return null;
     const declared = (res.headers.get('content-type') || '').toLowerCase();
     // A URL is not a promise of media: error pages and hotlink walls come

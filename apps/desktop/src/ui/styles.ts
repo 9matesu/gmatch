@@ -63,7 +63,7 @@ export const STAGE_FRAME = RECIPE.stageFrame
  * clicker keeps the same shape with the SOLID canvas token instead.
  */
 export const CLICKER_STAGE_FRAME = classes(
-  'overflow-hidden select-none',
+  'relative overflow-hidden select-none',
   RADIUS.control,
   'border',
   COLOR.edge,

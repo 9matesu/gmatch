@@ -128,6 +128,18 @@ describe('peer transport-selection registry', () => {
     expect(reg.isDirectAttemptOverdue('p')).toBe(true)
   })
 
+  it('an overdue attempt reads relay to labels without losing the in-flight state', () => {
+    const clock = fixedClock()
+    const reg = createTransportRegistry({ now: clock.now, directDeadlineMs: 5000 })
+    reg.startDirectAttempt('p')
+    clock.tick(6000)
+    expect(reg.phaseFor('p')).toBe('relay')
+    // Still internally connecting: a second dial stays a no-op until the
+    // tick's markDirectFailed lands, so no double-dial sneaks in via the label.
+    reg.startDirectAttempt('p')
+    expect(reg.snapshot().get('p')!.directAttempts).toBe(1)
+  })
+
   it('cleanup clears state; an unknown peer stays idle forever', () => {
     const reg = createTransportRegistry({ now: fixedClock().now })
     reg.startDirectAttempt('p')

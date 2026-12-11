@@ -56,6 +56,9 @@ export interface BooruPost {
   kind?: 'image' | 'video'
   /** True when reshown from no-repeat memory after pool exhaustion. */
   repeat?: boolean
+  /** Drained on a KO (history only): going back to it shows no battle, so a
+   *  back-arrow revisit can Keep/Capture it but never re-farm its bonus. */
+  beaten?: boolean
 }
 
 /** Single/grid view for the feed stage (supports 1x1, 1x2, 2x2, 3x3). */

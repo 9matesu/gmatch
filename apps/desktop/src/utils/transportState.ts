@@ -120,7 +120,7 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
   // gathering, so a viable direct path was declared relay before it opened.
   const deadline = options.directDeadlineMs ?? 30_000
   const baseRetry = options.baseRetryMs ?? 1_500
-  const maxRetry = options.maxRetryMs ?? 30_000
+  const maxRetry = options.maxRetryMs ?? 120_000
   const peers = new Map<string, PeerTransportEntry>()
   const listeners = new Set<() => void>()
 
@@ -162,7 +162,16 @@ export function createTransportRegistry(options: TransportRegistryOptions = {}):
       return () => { listeners.delete(listener) }
     },
     snapshot() { return peers },
-    phaseFor(peerId) { return peers.get(peerId)?.phase ?? 'idle' },
+    phaseFor(peerId) {
+      const e = peers.get(peerId)
+      if (!e) return 'idle'
+      // An overdue attempt reads as relay even before the tick demotes it:
+      // labels render from this on roster updates, and a tick throttled in a
+      // hidden window must never leave a peer showing "connecting…" forever.
+      // The stored phase stays connecting-direct until the tick fails it.
+      if (e.phase === 'connecting-direct' && now() - e.lastChangeAt > deadline) return 'relay'
+      return e.phase
+    },
     isDirectViaRadmin(peerId) {
       const e = peers.get(peerId)
       return e?.phase === 'direct' && e.directViaRadmin

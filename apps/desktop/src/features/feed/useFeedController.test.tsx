@@ -552,7 +552,7 @@ describe('useFeedController liveness', () => {
     vi.useRealTimers()
   })
 
-  it('re-reads every ~10s while visible, skips hidden windows and stops on unmount', async () => {
+  it('re-reads every ~10s visible or hidden, and stops on unmount', async () => {
     let reads = 0
     vi.mocked(orbitFetch).mockImplementation(async () => {
       reads += 1
@@ -578,16 +578,20 @@ describe('useFeedController liveness', () => {
     await act(async () => { vi.advanceTimersByTime(10_000) })
     expect(reads).toBe(2)
 
+    // Hidden windows keep polling (the browser throttles the timer itself):
+    // a peer post must land while the player is backgrounded, not only after
+    // they return to a focused home page.
     hidden = true
     await act(async () => { vi.advanceTimersByTime(20_000) })
-    expect(reads).toBe(2)
+    expect(reads).toBeGreaterThan(2)
 
     hidden = false
     await act(async () => { vi.advanceTimersByTime(10_000) })
-    expect(reads).toBe(3)
+    const settledReads = reads
+    expect(settledReads).toBeGreaterThan(2)
 
     unmount()
     await act(async () => { vi.advanceTimersByTime(30_000) })
-    expect(reads).toBe(3)
+    expect(reads).toBe(settledReads)
   })
 })

@@ -34,7 +34,7 @@ afterEach(() => {
 })
 
 describe('clicker keep persists bytes before "saved" (Phase 5)', () => {
-  it('KO kicks byte persistence and flips the keep to local on success', async () => {
+  it('a KO keeps nothing automatically; the explicit keep persists and flips to local', async () => {
     useGame.setState({
       current: { id: 'k1', url: 'https://x/k1.jpg', tags: ['a'] },
       imageReady: true,
@@ -42,6 +42,9 @@ describe('clicker keep persists bytes before "saved" (Phase 5)', () => {
       foeMaxHp: 1,
     })
     useGame.getState().clickImage()
+    expect(useGame.getState().gallery).toHaveLength(0)
+
+    expect(useGame.getState().addGalleryImage('https://x/k1.jpg', ['a'])).toBe(true)
     const keep = useGame.getState().gallery.at(-1)!
     expect(keep.saveState).toBe('downloading')
     await vi.waitFor(() => {
@@ -59,13 +62,7 @@ describe('clicker keep persists bytes before "saved" (Phase 5)', () => {
 
   it('failed persistence marks the keep failed (source kept for retry)', async () => {
     vi.mocked(persistKeepsake).mockResolvedValueOnce({ status: 'failed', reason: 'fetch' })
-    useGame.setState({
-      current: { id: 'k2', url: 'https://x/k2.jpg', tags: ['a'] },
-      imageReady: true,
-      foeHp: 1,
-      foeMaxHp: 1,
-    })
-    useGame.getState().clickImage()
+    useGame.getState().addGalleryImage('https://x/k2.jpg', ['a'])
     const keep = useGame.getState().gallery.at(-1)!
     await vi.waitFor(() => {
       const g = useGame.getState().gallery.find((x) => x.id === keep.id)
@@ -75,16 +72,10 @@ describe('clicker keep persists bytes before "saved" (Phase 5)', () => {
   })
 })
 
-describe('a drained-foe keep waits for the vault read-back', () => {
+describe('an explicit keep waits for the vault read-back', () => {
   it('is NOT persisted when the vault cannot read the bytes back', async () => {
     vi.stubGlobal('window', { gmatch: { vaultGet: async () => null } })
-    useGame.setState({
-      current: { id: 'k3', url: 'https://x/k3.jpg', tags: ['a'] },
-      imageReady: true,
-      foeHp: 1,
-      foeMaxHp: 1,
-    })
-    useGame.getState().clickImage()
+    useGame.getState().addGalleryImage('https://x/k3.jpg', ['a'])
     const keep = useGame.getState().gallery.at(-1)!
     await vi.waitFor(() => {
       expect(useGame.getState().gallery.find((g) => g.id === keep.id)?.saveState).toBe('failed')
@@ -100,13 +91,7 @@ describe('a drained-foe keep waits for the vault read-back', () => {
         vaultGet: async (key: string) => (key === ref ? { local: `vault://f/${ref}` } : null),
       },
     })
-    useGame.setState({
-      current: { id: 'k4', url: 'https://x/k4.jpg', tags: ['a'] },
-      imageReady: true,
-      foeHp: 1,
-      foeMaxHp: 1,
-    })
-    useGame.getState().clickImage()
+    useGame.getState().addGalleryImage('https://x/k4.jpg', ['a'])
     const keep = useGame.getState().gallery.at(-1)!
     await vi.waitFor(() => {
       expect(useGame.getState().gallery.find((g) => g.id === keep.id)?.saveState).toBe('persisted')

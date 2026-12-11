@@ -203,7 +203,8 @@ async function phaseLinux() {
   const logPath = path.join(tmp, 'main.log')
   const scriptPath = path.join(tmp, 'gmatch-update.sh')
   const marker = path.join(tmp, 'relaunched.txt')
-  const script = buildUpdaterScript({ source, target, logPath, platform: 'linux' })
+  // parentPid 0: no wait — the test process itself stays alive by design.
+  const script = buildUpdaterScript({ source, target, logPath, platform: 'linux', parentPid: 0 })
   // Neutralize the relaunch (we do not want to exec a fake AppImage).
   fs.writeFileSync(scriptPath, script.split(`'${target}' >/dev/null 2>&1 &`).join(`echo swapped > '${marker}'`))
   const child = spawn('/bin/sh', [scriptPath], { stdio: 'ignore' })

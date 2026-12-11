@@ -53,14 +53,17 @@ describe('GameCard (one premium TCG card)', () => {
 
   it('keeps the Pokemon HoloCard art surface (signed bytes resolved)', () => {
     vi.mocked(useObjectImage).mockReturnValue(result({ url: 'blob:image' }))
-    render(<GameCard objectId="m-1" identity={identity} width={150} height={210} name="X" />)
-    expect(screen.getByTestId('holo').getAttribute('data-url')).toBe('blob:image')
+    const { container } = render(<GameCard objectId="m-1" identity={identity} width={150} height={210} name="X" />)
+    // Art is a static img fill; the HoloCard background stays transparent so
+    // the picture never swims with the pointer (foil shines over it).
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:image')
+    expect(screen.getByTestId('holo').getAttribute('data-url')).toMatch(/^data:image\/svg\+xml,/)
   })
 
   it('uses the direct snapshot URL leg when signed bytes have no url yet', () => {
     vi.mocked(useObjectImage).mockReturnValue(result())
-    render(<GameCard objectId="m-1" src="https://example.test/art.png" identity={identity} width={150} height={210} name="X" />)
-    expect(screen.getByTestId('holo').getAttribute('data-url')).toBe('https://example.test/art.png')
+    const { container } = render(<GameCard objectId="m-1" src="https://example.test/art.png" identity={identity} width={150} height={210} name="X" />)
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.test/art.png')
     expect(screen.queryByRole('status', { name: /card back/i })).toBeNull()
   })
 

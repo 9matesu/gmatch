@@ -1221,8 +1221,9 @@ export default function Home() {
     return () => { dead = true; };
   }, [identity?.orbitId]);
 
-  // First login: open the Help modal exactly once per identity — the tour's
-  // replacement as first-run guidance. Returning users are never interrupted.
+  // Help never auto-opens: it is one click away (? / Ctrl+H / menu) and the
+  // What's New tab lives inside it. Marking seen stays so hasSeenHelp keeps
+  // its meaning for any other first-run gate.
   useEffect(() => {
     if (!identity || !isLoaded) return;
     if (!isOnboardingComplete(readOnboardingState(identity.orbitId))) return;
@@ -1231,7 +1232,6 @@ export default function Home() {
       if (localStorage.getItem(key) === '1') return;
       localStorage.setItem(key, '1');
     } catch { return; }
-    setShowHelpModal(true);
   }, [identity, isLoaded]);
   const [identityModalMode, setIdentityModalMode] = useState<'export' | 'login' | 'logout' | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -1526,10 +1526,13 @@ export default function Home() {
   const [pmMessagesByPeer, setPmMessagesByPeer] = useState<Record<string, ChatMessage[]>>({})
 
   const [feedSort, setFeedSort] = useState<FeedSort>(() => {
-    try { const s = localStorage.getItem('orbit_feed_sort'); return isFeedSort(s) ? s : DEFAULT_FEED_SORT } catch { return DEFAULT_FEED_SORT }
+    // v2 key: the pre-v2 default was 'trending' persisted for everyone, so
+    // existing installs would keep For You forever. v2 starts everyone on
+    // Latest (the new default); the picker still owns the choice after.
+    try { const s = localStorage.getItem('orbit_feed_sort_v2'); return isFeedSort(s) ? s : DEFAULT_FEED_SORT } catch { return DEFAULT_FEED_SORT }
   })
   useEffect(() => {
-    try { localStorage.setItem('orbit_feed_sort', feedSort) } catch { }
+    try { localStorage.setItem('orbit_feed_sort_v2', feedSort) } catch { }
   }, [feedSort])
 
   // Feed (timeline projection + snapshot repository) lives in

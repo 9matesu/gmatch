@@ -117,6 +117,17 @@ export async function persistKeepsake(
     } catch {
       /* vault optional — IndexedDB copy already durable */
     }
+    // The URL pin alone is not findable by content ref: ensurePermanentMedia
+    // verifies by HASH, and a url-keyed vault row only binds its hash on a
+    // later read of that same row — so clicker keeps verified 'failed'
+    // forever despite durable IDB bytes ("vault doesn't save"). Write the
+    // hash-addressed copy too (same bridge call saveMediaAsKeepsake uses).
+    try {
+      const put = typeof window !== 'undefined' ? window.gmatch?.vaultPutBytes : undefined;
+      if (put) await put(hash, mime, await file.arrayBuffer(), url);
+    } catch {
+      /* best effort — the IDB copy above is already verified durable */
+    }
     return { status: 'local', ref: hash, bytes: file.size, via: 'idb' };
   } catch (err) {
     return { status: 'failed', reason: err instanceof Error ? err.message : 'fetch' };

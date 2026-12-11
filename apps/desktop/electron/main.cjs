@@ -1589,6 +1589,13 @@ app.on('before-quit', () => {
   // (otherwise a fast close loses the measurement entirely).
   try { bootMetrics?.finish('quit') } catch { /* diagnostics only */ }
   apiSidecar.stopApi(); mediaqSidecar.stopMediaq(); try { if (secureKV) secureKV.flush() } catch { /* best effort */ }
+  // Force-exit backstop: some before-quit handler can hold the quit open
+  // indefinitely (a wallpaper restore whose OS command never settles was the
+  // field report: X / taskbar-close did nothing, only Task Manager worked,
+  // and the updater relaunched into the still-running old process). Sidecars
+  // are already stopped above; app.exit skips the stuck handler chain.
+  const forceExit = setTimeout(() => { try { app.exit(0) } catch { /* already gone */ } }, 5000)
+  forceExit.unref?.()
 })
 app.on('will-quit', () => {
   apiSidecar.stopApi()

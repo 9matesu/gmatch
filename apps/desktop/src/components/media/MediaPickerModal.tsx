@@ -19,6 +19,7 @@ import { useVaultHttpUrls, useVaultUrls } from '../../services/vault';
 import { releaseLocalUrl, resolveFreshLocalUrl } from '../../services/keepsake';
 import { resolveGalleryTileUrl, useKeepsakeLocalUrls } from '../grid/IdleGalleryView';
 import { resolveContentAddressedMedia } from '../../utils/contentAddressedMedia';
+import { resolveXStatusMedia, xStatusApiUrl } from '../../utils/xVideoUrl';
 import { registerLocalObject } from '../../utils/p2pSwarm';
 import { Button, Input } from '../../ui/kit';
 import { COLOR, classes } from '../../ui/tokens';
@@ -123,10 +124,31 @@ export function MediaPickerPanel({
     return () => window.removeEventListener('paste', onPaste);
   }, [sources, takeFile]);
 
-  const previewUrlInput = () => {
+  const previewUrlInput = async () => {
     const url = urlInput.trim();
     if (!plausibleMediaUrl(url)) {
       setError('That is not a usable http(s)/data URL.');
+      return;
+    }
+    // An X/Twitter status link is a page, not media: resolve it to the
+    // direct file behind it (same resolver as selectionToFile and the
+    // clicker), so the preview and the picked selection carry playable
+    // media instead of a dead page URL.
+    if (xStatusApiUrl(url)) {
+      const resolved = await resolveXStatusMedia(url);
+      if (!resolved.ok) {
+        setError(resolved.reason === 'no-media'
+          ? 'That post has no direct photo or video to add.'
+          : 'Could not resolve that X link to media — check the link and your connection.');
+        return;
+      }
+      if (accept.includes('image') && !accept.includes('video') && resolved.kind === 'video') {
+        setError('This caller takes images only — that link looks like a video.');
+        return;
+      }
+      setError(null);
+      setSelectedKeepId(null);
+      setPending({ kind: 'url', url: resolved.url, source: 'url' });
       return;
     }
     if (accept.includes('image') && !accept.includes('video') && /\.(mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url)) {

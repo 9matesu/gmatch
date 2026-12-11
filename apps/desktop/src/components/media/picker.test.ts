@@ -140,7 +140,26 @@ describe('selectionToFile', () => {
     vi.unstubAllGlobals();
   });
 
-  it('returns null for empty bodies', async () => {
+  it('resolves an X status link to its direct media before fetching', async () => {
+    const bytes = new Blob(['vid'], { type: 'video/mp4' });
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('api.vxtwitter.com')) {
+        return new Response(JSON.stringify({
+          media_extended: [{ type: 'video', variants: [{ content_type: 'video/mp4', bitrate: 100, url: 'https://video.twimg.com/vid.mp4' }] }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(bytes, { status: 200, headers: { 'content-type': 'video/mp4' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const out = await selectionToFile({ kind: 'url', url: 'https://x.com/user/status/123/video/1', source: 'url' });
+    expect(out?.type).toBe('video/mp4');
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('api.vxtwitter.com/user/status/123'))).toBe(true);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]) === 'https://video.twimg.com/vid.mp4')).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('returns null (never throws) for empty bodies', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([]), { status: 200 })));
     const out = await selectionToFile({ kind: 'url', url: 'https://x.com/empty.png', source: 'url' });
     expect(out).toBeNull();

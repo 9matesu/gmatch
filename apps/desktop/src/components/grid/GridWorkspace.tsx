@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import {
   ArrowsIn,
   ArrowsOut,
+  BookmarkSimple,
+  Camera,
   CaretLeft,
   CaretRight,
   Eye,
@@ -22,7 +24,7 @@ import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { nextDryKos, type MintTicket } from '../../game/mint'
+import { CAPTURE_SHARD_COST, nextDryKos, type MintTicket } from '../../game/mint'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
 import { getCurrentIdentity } from '../../hooks/useIdentity'
@@ -288,6 +290,7 @@ export default function GridWorkspace({
   // Read-only projection the ban picker needs. Every readout is owned by the
   // sidebar's STATS section; the rarity chip lives on the picture itself.
   const current = useGame((s) => s.current)
+  const shards = useGame((s) => s.shards)
   const userExcludes = useGame((s) => s.userExcludes)
   const banTag = useGame((s) => s.banTag)
   const advanceFeed = useGame((s) => s.advanceFeed)
@@ -382,9 +385,8 @@ export default function GridWorkspace({
   // The ticket handed to Edit, plus the close hook App registered for the
   // CreateCardModal. A cancel releases the busy flag without removing the
   // ticket; only an identified creation consumes the ticket.
-  const editedTicketRef = useRef<{ id: string; source?: string } | null>(null)
+  const editedTicketRef = useRef<{ id: string; source?: string; capture?: boolean } | null>(null)
   const unregisterForgeRef = useRef<(() => void) | null>(null)
-  const handleMint = useCallback((ticket: MintTicket) => setTickets((prev) => [...prev, ticket]), [])
   const handleKo = useCallback((minted: boolean) => setDryKos((d) => nextDryKos(d, minted)), [])
   // The shell's AgeGateModal is the single 18+ gate (plan 5.5): mirror it
   // into the clicker store so the feed and the click game unlock together.
@@ -416,8 +418,10 @@ export default function GridWorkspace({
 
   /** The gallery row a ticket was minted from — the drained foe's real tags. */
   const rowFor = useCallback(
-    (ticket: MintTicket) => gallery.find((g) => g.url === ticket.source),
-    [gallery],
+    // Fresh read, not the render-time slice: Capture adds the gallery row in
+    // the same tick it opens the forge, and a stale closure would miss it.
+    (ticket: MintTicket) => useGame.getState().gallery.find((g) => g.url === ticket.source),
+    [],
   )
 
   /**
@@ -522,8 +526,12 @@ export default function GridWorkspace({
         detail.ticketId === edited.id ||
         (!!edited.source && detail.mediaObjectId === edited.source)
       if (!matches) return
+      const wasCapture = edited.capture === true
       releaseEdit()
       setTickets((prev) => prev.filter((t) => t.id !== edited.id))
+      // A capture is charged only now — a real card exists. Cancelling the
+      // forge never reaches here, so a cancelled capture costs nothing.
+      if (wasCapture) useGame.getState().spendShards(CAPTURE_SHARD_COST)
       toast('Minted card.', 'success')
     }
     window.addEventListener('orbit-cards-refresh', onCardsRefresh)
@@ -565,7 +573,7 @@ export default function GridWorkspace({
       // is disabled while the creator is open (Edit → Accept must not double-forge).
       forgingRef.current.add(ticket.id)
       setForgingIds([...forgingRef.current])
-      editedTicketRef.current = { id: ticket.id, source: ticket.source }
+      editedTicketRef.current = { id: ticket.id, source: ticket.source, capture: ticket.capture }
       // App calls this if the creator closes WITHOUT creating a card: the
       // ticket stays, but Accept/Decline stop being blocked by a dead edit.
       unregisterForgeRef.current?.()
@@ -578,6 +586,37 @@ export default function GridWorkspace({
     },
     [rowFor, onCreateCard, onCloseForge, releaseEdit, toast],
   )
+
+  // Stage Capture/Keep: the player chooses what enters the vault. Keep is
+  // free (bytes only); Capture additionally opens the card forge (name +
+  // description there) and is charged CAPTURE_SHARD_COST shards only when a
+  // card is actually created (see the orbit-cards-refresh handler above).
+  const keptCurrent = !!current && gallery.some((g) => g.url === current.url)
+  const keepCurrent = useCallback(() => {
+    const post = useGame.getState().current
+    if (!post) return
+    playPress(750)
+    if (useGame.getState().addGalleryImage(post.url, post.tags)) toast('Kept in gallery.', 'success')
+  }, [toast])
+  const captureCurrent = useCallback(() => {
+    const post = useGame.getState().current
+    if (!post) return
+    if (useGame.getState().shards < CAPTURE_SHARD_COST) {
+      toast(`Capture costs ${CAPTURE_SHARD_COST} shard — no card created.`, 'error')
+      return
+    }
+    playPress(760)
+    useGame.getState().addGalleryImage(post.url, post.tags)
+    const row = useGame.getState().gallery.find((g) => g.url === post.url)
+    // Straight into the forge — never through the QTE queue, or the 5s mint
+    // modal and the creator would stack on the same capture.
+    handleEdit({
+      id: `capture:${post.id}:${Date.now()}`,
+      rarity: row?.rarity ?? 'Common',
+      source: post.url,
+      capture: true,
+    })
+  }, [handleEdit, toast])
 
   const openGallery = () => {
     playPress(750)
@@ -605,12 +644,43 @@ export default function GridWorkspace({
           treatment the Watch theater uses, but with a SOLID fill. */}
       <div className={classes('stage', CLICKER_STAGE_FRAME)} data-testid="stage">
         <GoonPanel
-          onMint={handleMint}
           onKo={handleKo}
           dryKos={dryKos}
           motionMuted={motionMuted}
           blurMedia={blurMedia}
         />
+        {/* Deliberate save, bottom-right of the picture: Keep is free and
+            vault-only; Capture forges a named card for CAPTURE_SHARD_COST
+            shards (charged on creation). Siblings of GoonPanel, so a press
+            here never scores on the foe behind them. */}
+        {current && (
+          <div data-testid="clicker-capture-row" className="absolute right-2 bottom-2 z-40 flex gap-1">
+            <button
+              type="button"
+              data-testid="clicker-keep"
+              aria-label={keptCurrent ? 'Already kept in gallery' : 'Keep this picture in your gallery'}
+              title={keptCurrent ? 'Already in your gallery' : 'Keep in gallery — free, no card'}
+              disabled={keptCurrent}
+              onClick={keepCurrent}
+              className="relative flex items-center gap-1.5 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold text-retro-fg cursor-pointer disabled:cursor-default disabled:opacity-50 after:absolute after:-inset-[10px] after:content-['']"
+            >
+              <BookmarkSimple size={14} weight="bold" />
+              {keptCurrent ? 'Kept' : 'Keep'}
+            </button>
+            <button
+              type="button"
+              data-testid="clicker-capture"
+              aria-label={`Capture this picture as a card — costs ${CAPTURE_SHARD_COST} shard, charged when the card is created`}
+              title={`Capture as a card — ${CAPTURE_SHARD_COST} shard on creation. Name and describe it in the forge.`}
+              disabled={shards < CAPTURE_SHARD_COST}
+              onClick={captureCurrent}
+              className="relative flex items-center gap-1.5 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold text-retro-fg cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 after:absolute after:-inset-[10px] after:content-['']"
+            >
+              <Camera size={14} weight="bold" />
+              Capture · {CAPTURE_SHARD_COST}
+            </button>
+          </div>
+        )}
       </div>
 
       <aside className="sidebar" data-testid="sidebar" aria-label="Clicker sidebar">

@@ -12,6 +12,7 @@
 import { devFetchable } from '../services/imageCache'
 import { vaultHttpUrl, vaultGet } from '../services/vault'
 import { resolveVideoMime, sniffFileHead } from './media'
+import { resolveXStatusMedia, xStatusApiUrl } from './xVideoUrl'
 
 interface CacheBridge { cacheImage?: (url: string) => Promise<{ local?: string } | null> }
 const bridge = (): CacheBridge | null =>
@@ -20,6 +21,13 @@ const bridge = (): CacheBridge | null =>
 export async function mediaUrlToCachedFile(url: string): Promise<File> {
   const original = url.trim()
   let source = original
+  // An X/Twitter status page is not media bytes: resolve it to the direct
+  // file first, or every downstream fetch lands on HTML and the forge fails.
+  if (xStatusApiUrl(source)) {
+    const resolved = await resolveXStatusMedia(source)
+    if (!resolved.ok) throw new Error('That X link has no direct media to cache.')
+    source = resolved.url
+  }
   if (source.startsWith('vault://')) {
     try {
       const http = await vaultHttpUrl(source)

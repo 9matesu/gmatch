@@ -255,14 +255,27 @@ function buildWindowsScript({ source, target, logPath }) {
  * relaunches on BOTH outcomes (on failure the OLD file is still in place), and
  * self-deletes. The renderer hands it to /bin/sh with no console to hide.
  */
-function buildPosixScript({ source, target, logPath }) {
+function buildPosixScript({ source, target, logPath, parentPid = 0 }) {
   const src = shellQuote(source)
   const dst = shellQuote(target)
   const log = shellQuote(logPath)
   const logLine = (text) => `echo ${shellQuote(text)} >> ${log}`
-  return [
+  const lines = [
     '#!/bin/sh',
     '# Portable self-update swap: retry after the app quits, relaunch, self-delete.',
+  ]
+  // Linux/macOS allow renaming over a RUNNING executable, so unlike Windows
+  // (move fails while locked, the retry loop below naturally waits out the
+  // quit) the swap+relaunch would race the still-exiting app: the new
+  // process hits the single-instance lock and focuses the OLD version. Wait
+  // for the parent (the app's main process) to be gone first, bounded.
+  const pid = Number(parentPid)
+  if (Number.isInteger(pid) && pid > 0) {
+    lines.push(`PARENT_PID=${pid}`)
+    lines.push('WAITED=0')
+    lines.push('while kill -0 "$PARENT_PID" 2>/dev/null && [ "$WAITED" -lt 60 ]; do sleep 1; WAITED=$((WAITED + 1)); done')
+  }
+  lines.push(
     'TRIES=0',
     'MOVED=0',
     'while [ "$TRIES" -lt 30 ]; do',
@@ -284,14 +297,15 @@ function buildPosixScript({ source, target, logPath }) {
     `echo "[updater] finished Tries=$TRIES" >> ${log}`,
     'rm -f "$0"',
     '',
-  ].join('\n')
+  )
+  return lines.join('\n')
 }
 
 /** One entry point: the swap script for the OS that will run it. */
-function buildUpdaterScript({ source, target, logPath, platform = process.platform }) {
+function buildUpdaterScript({ source, target, logPath, platform = process.platform, parentPid = process.pid }) {
   return platform === 'win32'
     ? buildWindowsScript({ source, target, logPath })
-    : buildPosixScript({ source, target, logPath })
+    : buildPosixScript({ source, target, logPath, parentPid })
 }
 
 module.exports = {

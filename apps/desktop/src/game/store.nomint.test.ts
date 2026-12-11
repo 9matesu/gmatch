@@ -32,7 +32,7 @@ beforeEach(() => {
 const mintCalls = () => fetchCalls.filter((u) => u.includes('/api/cards') || u.includes('/api/objects'))
 
 describe('clicker KO never mints cards (Phase 2)', () => {
-  it('1x1 KO saves a keepsake with zero card/object network traffic', () => {
+  it('1x1 KO keeps nothing automatically, with zero card/object network traffic', () => {
     useGame.setState({
       current: { id: 'ko1', url: 'https://x/ko1.jpg', tags: ['a'] },
       imageReady: true,
@@ -42,12 +42,13 @@ describe('clicker KO never mints cards (Phase 2)', () => {
     const before = useGame.getState().gallery.length
     useGame.getState().clickImage()
     const s = useGame.getState()
-    expect(s.gallery.length).toBe(before + 1)
-    expect(s.gallery[s.gallery.length - 1].url).toBe('https://x/ko1.jpg')
+    expect(s.gallery.length).toBe(before)
+    // The drained foe is in history, beaten — Keep/Capture act on it there.
+    expect(s.past.at(-1)).toMatchObject({ id: 'ko1', beaten: true })
     expect(mintCalls()).toEqual([])
   })
 
-  it('grid KO saves a keepsake with zero card/object network traffic', () => {
+  it('grid KO keeps nothing automatically, with zero card/object network traffic', () => {
     const post = (id: string) => ({ id, url: `https://x/${id}.jpg`, tags: ['a'] })
     useGame.setState({
       queue: Array.from({ length: 12 }, (_, i) => post(`g${i}`)),
@@ -58,7 +59,7 @@ describe('clicker KO never mints cards (Phase 2)', () => {
     let killed = false
     for (let i = 0; i < 200 && !killed; i++) killed = useGame.getState().clickCell(0).killed
     expect(killed).toBe(true)
-    expect(useGame.getState().gallery.length).toBeGreaterThan(before)
+    expect(useGame.getState().gallery.length).toBe(before)
     expect(mintCalls()).toEqual([])
   })
 })

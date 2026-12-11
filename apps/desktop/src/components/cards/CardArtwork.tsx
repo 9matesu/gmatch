@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { HoloCard } from 'react-holo-card-effect/dist/index.js'
 import { Loader2 } from 'lucide-react'
 import { useObjectImage } from '../../hooks/useObjectImage'
@@ -15,21 +15,26 @@ interface IdentityLike {
 
 /**
  * The ONE premium card surface, shared by the tile, the detail view, the
- * market, the duel and the spectator arena. HoloCard paints its image as a CSS
- * `background-image`, so a bare id (signed bytes) has to be resolved to a URL
- * first. While that fetch is in flight — or when the bytes are a video a CSS
- * background cannot paint — handing it `url=""` makes the card render as a
- * blank blue rectangle. Keep the Pokemon HoloCard (tilt + foil) for every card,
- * but give it a real placeholder URL and paint the honest state as a child
- * over the background.
+ * market, the duel and the spectator arena — one design everywhere a card
+ * appears. The art is a static <img>/<video> child filling the window under
+ * the HoloCard foil: never the HoloCard background, whose position animates
+ * with the pointer and made the picture swim independently of the card.
+ * GameCard owns the one whole-card tilt. A bare id (signed bytes) resolves
+ * to a URL first; while that fetch is in flight the honest state paints as
+ * a child instead of a blank rectangle.
  *
  * `src` is the second leg of the media ladder: a server-resolved snapshot URL
  * (bot / match-local cards, direct keepsake links). Signed bytes resolved from
  * `objectId` always win; a descriptor that yields no bytes falls back to `src`
  * instead of fabricating media.
  */
+/** Transparent stand-in handed to HoloCard: the ART itself is a static
+ *  <img>/<video> child filling the window (below), never the HoloCard
+ *  background — a background animates its position with the pointer, which
+ *  made the picture swim independently of the card. The foil layers still
+ *  shine over the static art, and GameCard owns the one whole-card tilt. */
 const PLACEHOLDER_ART = 'data:image/svg+xml,' + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="340"><rect width="300" height="340" fill="#211799"/></svg>'
+  '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="340"><rect width="300" height="340" fill="transparent"/></svg>'
 )
 
 export function CardArtwork({
@@ -56,11 +61,15 @@ export function CardArtwork({
   const img = useObjectImage(objectId ?? null, identity ?? null)
   const url = img.url ?? src ?? null
   const video = Boolean(url && (img.isVideo || isVideo || isMediaVideo(url)))
+  // A direct snapshot URL can be dead (expired/rotated) while bytes never
+  // resolved: show the honest state, never a broken-image glyph.
+  const [broken, setBroken] = useState(false)
+  useEffect(() => { setBroken(false) }, [url])
 
   return (
     <div className={className} data-card-art="">
       <HoloCard
-        url={url && !video ? url : PLACEHOLDER_ART}
+        url={PLACEHOLDER_ART}
         height={height}
         width={width}
         showSparkles={false}
@@ -76,7 +85,15 @@ export function CardArtwork({
             preload="auto"
             aria-label="Card video"
           />
-        ) : !url ? (
+        ) : url && !broken ? (
+          <img
+            src={url}
+            alt=""
+            draggable={false}
+            onError={() => setBroken(true)}
+            className="absolute inset-0 z-0 h-full w-full object-cover"
+          />
+        ) : !url || broken ? (
           <div
             role="status"
             className={classes(
@@ -88,7 +105,7 @@ export function CardArtwork({
             )}
           >
             <Loader2 className={classes(ICON.md, 'animate-spin')} aria-label="Loading card art" />
-            <span>{img.failed ? 'No preview' : 'Loading card art…'}</span>
+            <span>{img.failed || broken ? 'No preview' : 'Loading card art…'}</span>
           </div>
         ) : null}
         {children}

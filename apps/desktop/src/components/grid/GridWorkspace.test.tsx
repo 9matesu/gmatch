@@ -10,13 +10,11 @@ import { useGame } from '../../game/store'
 // all counters and controls now belong to the pinned sidebar.
 vi.mock('../../ui/GoonPanel', () => ({
   default: ({
-    onMint,
     onKo,
     dryKos,
     motionMuted,
     blurMedia,
   }: {
-    onMint?: (t: { id: string; rarity: string; source?: string }) => void
     onKo?: (minted: boolean) => void
     dryKos?: number
     motionMuted?: boolean
@@ -31,15 +29,6 @@ vi.mock('../../ui/GoonPanel', () => ({
         data-blur={String(!!blurMedia)}
         data-dry={String(dryKos ?? 0)}
       >
-        <button
-          type="button"
-          data-testid="mock-mint"
-          onClick={() =>
-            onMint?.({ id: `foe-${++mocks.mintSeq.n}`, rarity: 'Gold', source: 'https://cdn.test/foe-1.jpg' })
-          }
-        >
-          mint
-        </button>
         <button type="button" data-testid="mock-ko" onClick={() => onKo?.(false)}>
           ko
         </button>
@@ -423,24 +412,6 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.queryByRole('tablist')).toBeNull()
   })
 
-  it('mounts the mint as a centered modal that closes on scrim or Escape', () => {
-    mocks.useRealQte = true
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-
-    const dialog = screen.getByRole('dialog', { name: 'Card found' })
-    expect(document.body).toContainElement(dialog)
-    expect(screen.getByTestId('stage')).not.toContainElement(dialog)
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
-    expect(screen.getByTestId('shared-game-card')).toBeTruthy()
-
-    fireEvent.click(dialog)
-    expect(screen.queryByTestId('card-qte')).toBeNull()
-
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByTestId('card-qte')).toBeNull()
-  })
 
   it('opens the full Tags panel from the compact sidebar line', () => {
     useGame.setState({
@@ -572,21 +543,6 @@ describe('GridWorkspace shell and sidebar', () => {
     expect(screen.getByRole('group', { name: 'Feed layout' })).toBeInTheDocument()
   })
 
-  it('shows at most one minted ticket at a time and never renders a sidebar rack', () => {
-    render(<GridWorkspace />)
-    for (let i = 0; i < 5; i++) fireEvent.click(screen.getByTestId('mock-mint'))
-    expect(screen.queryByTestId('card-rack')).toBeNull()
-    expect(qte().getAllByTestId('qte-ticket')).toHaveLength(1)
-    expect(qte().getByTestId('qte-queue')).toHaveTextContent('+4')
-  })
-
-  it('mounts the QTE outside the sidebar with the honest expiry callback wired', () => {
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    const layer = screen.getByTestId('card-qte')
-    expect(screen.getByTestId('sidebar')).not.toContainElement(layer)
-    expect(layer).toHaveAttribute('data-on-expire', 'true')
-  })
 
   it('opens the same four surfaces from the navigation row', () => {
     render(<GridWorkspace />)
@@ -665,212 +621,38 @@ describe('GridWorkspace shell and sidebar', () => {
   })
 })
 
-describe('GridWorkspace darkroom mint', () => {
-  it('appends a minted ticket and feeds the STATS card count', () => {
+describe('stage Capture/Keep (deliberate saves only)', () => {
+  const foe = { id: 'foe-1', url: 'https://cdn.test/foe-1.jpg', tags: ['blonde'] }
+
+  it('Keep adds the current foe to the gallery once, free', () => {
+    useGame.setState({ current: foe, shards: 0 } as never)
     render(<GridWorkspace />)
-    expect(screen.getByLabelText('0 card tickets waiting')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-    expect(screen.getByLabelText('1 card ticket waiting')).toBeTruthy()
-    // A non-minting KO changes no readout; the streak stays a stage-only prop.
-    fireEvent.click(screen.getByTestId('mock-ko'))
-    expect(screen.getByTestId('stage-card')).toHaveAttribute('data-dry', '1')
-    expect(screen.getByLabelText('1 card ticket waiting')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('clicker-keep'))
+    expect(useGame.getState().gallery.map((g) => g.url)).toContain(foe.url)
+    expect(useGame.getState().shards).toBe(0)
+    expect(screen.getByTestId('clicker-keep')).toBeDisabled()
   })
 
-  it('Accept forges the source bytes and mints a clicker card, removing only that ticket', async () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.mediaUrlToCachedFile.mockResolvedValue(new File(['x'], 'x.jpg', { type: 'image/jpeg' }))
-    mocks.forgeMediaLocally.mockResolvedValue({ id: 'obj-1' })
-    mocks.createCardFromMedia.mockResolvedValue({ id: 'card-1' })
-
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept minted card: Gold' }))
-    })
-
-    await waitFor(() => expect(screen.queryByTestId('card-qte')).toBeNull())
-    expect(mocks.mediaUrlToCachedFile).toHaveBeenCalledWith('https://cdn.test/foe-1.jpg')
-    expect(mocks.forgeMediaLocally).toHaveBeenCalledWith(
-      expect.any(File),
-      { orbitId: 'me' },
-      expect.objectContaining({ isPublic: false }),
-    )
-    // The clicker! badge tag rides on the minted card.
-    expect(mocks.createCardFromMedia).toHaveBeenCalledWith(
-      { orbitId: 'me' },
-      'obj-1',
-      'blonde',
-      expect.objectContaining({ tags: expect.arrayContaining(['clicker']) }),
-    )
-  })
-
-  it('Accept ignores a second click while the forge is in flight (one card, not two)', async () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.mediaUrlToCachedFile.mockResolvedValue(new File(['x'], 'x.jpg', { type: 'image/jpeg' }))
-    mocks.forgeMediaLocally.mockResolvedValue({ id: 'obj-1' })
-    mocks.createCardFromMedia.mockResolvedValue({ id: 'card-1' })
-
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    const accept = screen.getByRole('button', { name: 'Accept minted card: Gold' })
-    // Two synchronous clicks before the forge resolves.
-    fireEvent.click(accept)
-    fireEvent.click(accept)
-
-    await act(async () => {})
-    expect(mocks.createCardFromMedia).toHaveBeenCalledTimes(1)
-  })
-
-  it('Edit cannot hijack a ticket whose Accept forge is already in flight', () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
+  it('Capture opens the forge and charges 1 shard only when creation confirms', () => {
     const onCreateCard = vi.fn()
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.mediaUrlToCachedFile.mockResolvedValue(new File(['x'], 'x.jpg', { type: 'image/jpeg' }))
-    mocks.forgeMediaLocally.mockResolvedValue({ id: 'obj-1' })
-    mocks.createCardFromMedia.mockResolvedValue({ id: 'card-1' })
-
+    useGame.setState({ current: foe, shards: 2 } as never)
     render(<GridWorkspace onCreateCard={onCreateCard} />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    // The Accept forge is pending. Edit on the SAME ticket used to overwrite
-    // editedTicketRef and open a second creator for one card.
-    fireEvent.click(screen.getByRole('button', { name: 'Accept minted card: Gold' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
-
-    expect(onCreateCard).not.toHaveBeenCalled()
-  })
-
-  it('Accept clears one ticket and the next in the queue takes its place', async () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    mocks.mediaUrlToCachedFile.mockResolvedValue(new File(['x'], 'x.jpg', { type: 'image/jpeg' }))
-    mocks.forgeMediaLocally.mockResolvedValue({ id: 'obj-1' })
-    mocks.createCardFromMedia.mockResolvedValue({ id: 'card-1' })
-
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept minted card: Gold' }))
-    })
-
-    await waitFor(() => expect(qte().queryByTestId('qte-queue')).toBeNull())
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-    expect(mocks.createCardFromMedia).toHaveBeenCalledTimes(1)
-  })
-
-  it('the STATS grid is read-only — only the shard-redeem control is a button', () => {
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    const stats = screen.getByTestId('sidebar-footer')
-    expect(stats.textContent).not.toMatch(/Dry|KOs|Minted/)
-    // The shards readout is deliberately a redeem button; it is the ONE
-    // interactive control in this block. No "Accept all" mint bulk action.
-    const buttons = within(stats).queryAllByRole('button')
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0].getAttribute('aria-label') || buttons[0].textContent || '').toMatch(/redemption|shards/i)
-    expect(screen.queryByRole('button', { name: 'Accept all minted cards' })).toBeNull()
-  })
-
-  it('Edit clears its ticket when the app reports a card was created', () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    const onCreateCard = vi.fn()
-    render(<GridWorkspace onCreateCard={onCreateCard} />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
-
-    expect(onCreateCard).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'https://cdn.test/foe-1.jpg', clicker: true, ticketId: 'foe-1' }),
-    )
-    // Ticket stays until the app confirms creation.
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-
+    fireEvent.click(screen.getByTestId('clicker-capture'))
+    expect(onCreateCard).toHaveBeenCalledTimes(1)
+    const arg = onCreateCard.mock.calls[0][0] as { url: string; clicker: boolean; ticketId: string }
+    expect(arg).toMatchObject({ url: foe.url, clicker: true })
+    expect(arg.ticketId).toMatch(/^capture:/)
+    // Not charged yet: cancelling the forge must cost nothing.
+    expect(useGame.getState().shards).toBe(2)
     act(() => {
-      window.dispatchEvent(new CustomEvent('orbit-cards-refresh', { detail: { ticketId: 'foe-1', cardId: 'card-1' } }))
+      window.dispatchEvent(new CustomEvent('orbit-cards-refresh', { detail: { ticketId: arg.ticketId, cardId: 'card-9' } }))
     })
-    // One card = one ticket removed.
-    expect(screen.queryByTestId('card-qte')).toBeNull()
-    expect(mocks.toast).toHaveBeenCalledWith('Minted card.', 'success')
+    expect(useGame.getState().shards).toBe(1)
   })
 
-  it('a bare or foreign cards-refresh event never consumes the Edit ticket', () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
+  it('Capture is disabled without a shard', () => {
+    useGame.setState({ current: foe, shards: 0 } as never)
     render(<GridWorkspace onCreateCard={vi.fn()} />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
-    const accept = () => screen.getByRole('button', { name: 'Accept minted card: Gold' })
-    expect(accept()).toBeDisabled()
-
-    act(() => {
-      // The global `cardCollection` event carries no detail; another window's
-      // card (or another ticket) must not mint OUR ticket or toast success.
-      window.dispatchEvent(new Event('orbit-cards-refresh'))
-      window.dispatchEvent(new CustomEvent('orbit-cards-refresh', { detail: { ticketId: 'someone-else' } }))
-    })
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-    expect(accept()).toBeDisabled()
-    expect(mocks.toast).not.toHaveBeenCalledWith('Minted card.', 'success')
-  })
-
-  it('cancelling the creator releases the Edit ticket so Accept and Decline re-enable', () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    let cancelForge: (() => void) | undefined
-    const onCloseForge = vi.fn((onClosed: () => void) => {
-      cancelForge = onClosed
-      return () => { cancelForge = undefined }
-    })
-    render(<GridWorkspace onCreateCard={vi.fn()} onCloseForge={onCloseForge} />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
-
-    expect(onCloseForge).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Accept minted card: Gold' })).toBeDisabled()
-    act(() => cancelForge?.())
-    expect(screen.getByRole('button', { name: 'Accept minted card: Gold' })).not.toBeDisabled()
-    // No card was created: the ticket is still there for Accept or Decline.
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Decline minted card: Gold' }))
-    expect(screen.queryByTestId('card-qte')).toBeNull()
-  })
-
-  it('Edit toasts an honest reason when there is no creator to open', () => {
-    useGame.setState({ gallery: [keep('g1')] } as never)
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit minted card: Gold' }))
-
-    expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/cannot edit/i), 'error')
-    // No silent no-op: the ticket is still there.
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-  })
-
-  it('reports an honest failure when the source keepsake is gone', async () => {
-    mocks.getCurrentIdentity.mockReturnValue({ orbitId: 'me' } as never)
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept minted card: Gold' }))
-    })
-    // No gallery row -> nothing forged, ticket kept.
-    expect(mocks.forgeMediaLocally).not.toHaveBeenCalled()
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-  })
-
-  it('Decline removes only that ticket — no forge, no cost and no error toast', () => {
-    render(<GridWorkspace />)
-    fireEvent.click(screen.getByTestId('mock-mint'))
-    fireEvent.click(screen.getByTestId('mock-mint'))
-
-    fireEvent.click(screen.getByRole('button', { name: 'Decline minted card: Gold' }))
-
-    expect(qte().getByText('Gold')).toBeInTheDocument()
-    expect(qte().queryByTestId('qte-queue')).toBeNull()
-    expect(mocks.mediaUrlToCachedFile).not.toHaveBeenCalled()
-    expect(mocks.forgeMediaLocally).not.toHaveBeenCalled()
-    expect(mocks.createCardFromMedia).not.toHaveBeenCalled()
-    expect(mocks.toast).not.toHaveBeenCalledWith(expect.any(String), 'error')
+    expect(screen.getByTestId('clicker-capture')).toBeDisabled()
   })
 })

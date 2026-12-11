@@ -6,8 +6,6 @@ import { render, screen, fireEvent, act, waitFor, within } from '@testing-librar
 import GoonPanel from './GoonPanel'
 import { useGame, __resetFeedRetryForTests } from '../game/store'
 import type { BooruPost, GridCell } from '../game/types'
-import type { CardDrop } from '../game/cardDrop'
-
 vi.mock('../services/booru', () => ({
   searchPosts: vi.fn(async () => []),
   randomPosts: vi.fn(async () => []),
@@ -24,16 +22,6 @@ vi.mock('./CachedImg', () => ({
 
 vi.mock('../utils/sound', () => ({ playHit: vi.fn() }))
 vi.mock('../utils/sounds', () => ({ playHit: vi.fn(), playPress: vi.fn(), playKo: vi.fn() }))
-
-// Card drops are random and unit-tested in game/cardDrop.test.ts; here we only
-// assert the WIRING: one roll per KO, one ticket on a hit, none on a miss.
-const dropRoll = vi.hoisted(() => ({
-  rollCardDrop: vi.fn<() => CardDrop | null>(() => null),
-}))
-vi.mock('../game/cardDrop', () => ({
-  CARD_DROP_RATE: 0.2,
-  rollCardDrop: dropRoll.rollCardDrop,
-}))
 
 const mocks = vi.hoisted(() => ({
   getCurrentIdentity: vi.fn(),
@@ -59,9 +47,6 @@ beforeEach(() => {
   // byte-gated stage still mounts its src-less <img>. The resolution test
   // overrides this with a real gmcache URL.
   mocks.resolveImage.mockImplementation(() => new Promise<string | undefined>(() => {}))
-  // One roll per KO, defaulting to a miss; the mint suite opts into a drop.
-  dropRoll.rollCardDrop.mockReset()
-  dropRoll.rollCardDrop.mockReturnValue(null)
   // useReducedMotion reads matchMedia; jsdom ships none.
   vi.stubGlobal(
     'matchMedia',
@@ -840,11 +825,8 @@ describe('GoonPanel gacha hit sequence', () => {
   })
 })
 
-describe('GoonPanel mint hook', () => {
-  const drop: CardDrop = { rarity: 'Diamond', frame: 'holo', name: 'Diamond Holo Find' }
+describe('GoonPanel KO contract (deliberate captures only)', () => {
   beforeEach(() => {
-    dropRoll.rollCardDrop.mockReset()
-    dropRoll.rollCardDrop.mockReturnValue(null)
     vi.stubGlobal(
       'matchMedia',
       vi.fn().mockImplementation(() => ({
@@ -877,146 +859,45 @@ describe('GoonPanel mint hook', () => {
     } as never)
   })
 
-  it('rolls once per KO and mints one ticket carrying the drop, with a unique id', () => {
-    dropRoll.rollCardDrop.mockReturnValue(drop)
-    const onMint = vi.fn()
+  it('a KO reports dry and keeps nothing automatically (Capture/Keep are explicit)', () => {
     const onKo = vi.fn()
-    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    const { container } = render(<GoonPanel onKo={onKo} />)
     fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
 
     press(container.querySelector('button[aria-label="Attack the current foe"]')!)
 
-    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
-    expect(onMint).toHaveBeenCalledTimes(1)
-    const ticket = onMint.mock.calls[0][0]
-    expect(ticket.id).toBe('mint-foe:1')
-    expect(ticket.rarity).toBe('Diamond')
-    expect(ticket.source).toBe('https://cdn.test/mint-foe.jpg')
-    expect(ticket.drop).toEqual(drop)
-    // The reward toast keeps the foe's OWN pre-KO tier, not the card's rarity.
-    expect(screen.getByTestId('gacha-reveal').textContent).toMatch(/Common|Copper|Silver|Gold|Diamond/)
-    // A minted card resets the dry streak in the shell (nextDryKos(d, true)).
-    expect(onKo).toHaveBeenCalledWith(true)
-  })
-
-  it('never mints when the roll misses, but still reports the dry KO', () => {
-    dropRoll.rollCardDrop.mockReturnValue(null)
-    const onMint = vi.fn()
-    const onKo = vi.fn()
-    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
-    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
-
-    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
-
-    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
-    expect(onMint).not.toHaveBeenCalled()
     expect(onKo).toHaveBeenCalledWith(false)
+    expect(useGame.getState().defeated).toBe(1)
+    expect(useGame.getState().gallery).toHaveLength(0)
   })
 
-  it('does not roll or fire onMint/onKo on a non-KO click', () => {
-    dropRoll.rollCardDrop.mockReturnValue(drop)
+  it('does not report onKo on a non-KO click', () => {
     useGame.setState({ foeHp: 100 } as never)
-    const onMint = vi.fn()
     const onKo = vi.fn()
-    const { container } = render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    const { container } = render(<GoonPanel onKo={onKo} />)
     fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
 
     press(container.querySelector('button[aria-label="Attack the current foe"]')!)
 
-    expect(dropRoll.rollCardDrop).not.toHaveBeenCalled()
-    expect(onMint).not.toHaveBeenCalled()
     expect(onKo).not.toHaveBeenCalled()
   })
 
-  it('rolls once per KO in the grid and mints one ticket keyed by the click counter', () => {
-    dropRoll.rollCardDrop.mockReturnValue(drop)
+  it('a grid KO reports dry and keeps nothing automatically', () => {
     useGame.setState({
       viewMode: '1x2',
       grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
       current: post('mint-foe'),
     } as never)
-    const onMint = vi.fn()
     const onKo = vi.fn()
-    render(<GoonPanel onMint={onMint} onKo={onKo} />)
+    render(<GoonPanel onKo={onKo} />)
 
     fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
 
-    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
-    expect(onMint).toHaveBeenCalledTimes(1)
-    // clicks starts at 0, so the first KO's id is `g1:1` (clicks + 1).
-    expect(onMint).toHaveBeenCalledWith(expect.objectContaining({ id: 'g1:1', rarity: 'Diamond', drop }))
-    expect(onKo).toHaveBeenCalledWith(true)
-  })
-
-  it('reports a dry grid KO when the roll misses', () => {
-    dropRoll.rollCardDrop.mockReturnValue(null)
-    useGame.setState({
-      viewMode: '1x2',
-      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
-      current: post('mint-foe'),
-    } as never)
-    const onMint = vi.fn()
-    const onKo = vi.fn()
-    render(<GoonPanel onMint={onMint} onKo={onKo} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
-
-    expect(dropRoll.rollCardDrop).toHaveBeenCalledTimes(1)
-    expect(onMint).not.toHaveBeenCalled()
     expect(onKo).toHaveBeenCalledWith(false)
-  })
-
-  it('gives Undo + KO of the same square a fresh ticket id (no collision)', () => {
-    dropRoll.rollCardDrop.mockReturnValue(drop)
-    // A full queue keeps the board topped up so no async refill races the test.
-    useGame.setState({
-      viewMode: '1x2',
-      grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
-      queue: [post('q1'), post('q2')],
-      current: post('mint-foe'),
-      clicks: 0,
-    } as never)
-    const onMint = vi.fn()
-    const { container } = render(<GoonPanel onMint={onMint} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
-    // Undo brings the SAME foe back at index 0 (as undoGrid would).
-    act(() => {
-      useGame.setState({
-        grid: [cell('g1', 1, 100), cell('g2', 100, 100)],
-        queue: [post('q1'), post('q2')],
-        pendingNext: null, // undone before the next KO — nothing held
-      } as never)
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Foe 1:/ }))
-
-    const ids = onMint.mock.calls.map((c) => c[0].id as string)
-    expect(ids).toEqual(['g1:1', 'g1:2'])
-    expect(new Set(ids).size).toBe(2)
-    expect(container).toBeTruthy()
-  })
-
-  it('still mints exactly once under prefers-reduced-motion', () => {
-    // Every other mint test stubs matchMedia to false; the roll must fire once
-    // even when motion is reduced (only the visuals are suppressed).
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn().mockImplementation(() => ({
-        matches: true,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      })),
-    )
-    dropRoll.rollCardDrop.mockReturnValue(drop)
-    const onMint = vi.fn()
-    const { container } = render(<GoonPanel onMint={onMint} />)
-    fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
-
-    press(container.querySelector('button[aria-label="Attack the current foe"]')!)
-
-    expect(onMint).toHaveBeenCalledTimes(1)
+    expect(useGame.getState().gallery).toHaveLength(0)
   })
 })
+
 
 describe('GoonPanel stage contract', () => {
   beforeEach(() => {

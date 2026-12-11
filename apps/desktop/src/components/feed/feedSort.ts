@@ -1,6 +1,6 @@
 export type FeedSort = 'latest' | 'trending';
 
-export const DEFAULT_FEED_SORT: FeedSort = 'trending';
+export const DEFAULT_FEED_SORT: FeedSort = 'latest';
 
 export const FEED_SORT_LABELS: Record<FeedSort, string> = {
   trending: 'For You',

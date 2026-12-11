@@ -6,8 +6,9 @@ import type { OrbitIdentity } from '@orbit/crypto';
 import { DropZone, DND_KEEPSAKE } from './DropZone';
 import { CardArtwork } from './cards/CardArtwork';
 import { useMediaPicker } from './media/MediaPickerModal';
-import { selectionToFile, type MediaSelection } from './media/picker';
+import { selectionToFile, urlLooksLikeVideo, type MediaSelection } from './media/picker';
 import { mediaUrlToCachedFile } from '../utils/cacheMedia';
+import { resolveXStatusMedia, xStatusApiUrl } from '../utils/xVideoUrl';
 import { dataUrlToFile } from '../utils/mediaData';
 import { forgeMediaLocally } from '../services/mediaForge';
 import {
@@ -97,7 +98,7 @@ export function CreateCardModal({ identity, onClose, onCreated, cardsNeeded = 0,
     return () => URL.revokeObjectURL(objectUrl);
   }, [file, url]);
 
-  const isVideo = previewMime.startsWith('video/');
+  const isVideo = previewMime.startsWith('video/') || (!file && urlLooksLikeVideo(url));
   const canCreate = Boolean((file || url.trim()) && name.trim() && !creating);
   const metadata: CardCreationMetadata = { tags, description };
 
@@ -185,6 +186,20 @@ export function CreateCardModal({ identity, onClose, onCreated, cardsNeeded = 0,
       setFile(dataFile)
       setUrl('')
       setError(null)
+      return
+    }
+    // X/Twitter status links resolve to the direct file so the preview (and
+    // the forge's byte fetch) never point at an HTML page.
+    if (xStatusApiUrl(trimmed)) {
+      void resolveXStatusMedia(trimmed).then((resolved) => {
+        if (resolved.ok) {
+          setUrl(resolved.url)
+          setFile(null)
+          setError(null)
+        } else {
+          setError('That X link has no direct photo or video to add.')
+        }
+      })
       return
     }
     setUrl(trimmed)

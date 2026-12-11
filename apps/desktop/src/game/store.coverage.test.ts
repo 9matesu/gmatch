@@ -365,7 +365,7 @@ describe('clickCell / dropCell edges', () => {
     const r = useGame.getState().clickCell(0)
     expect(r).toEqual({ gain: expect.any(Number), crit: true, killed: true, heat: expect.any(Number) })
     const s = useGame.getState()
-    expect(s.gallery).toHaveLength(1)
+    expect(s.gallery).toHaveLength(0)
     expect(s.crits).toBe(1)
   })
 

@@ -737,6 +737,20 @@
     inset 0 3px 8px rgba(0, 0, 0, 0.6);
 }
 
+/* The HoloCard inside the window is FILL, not a fixed-size foreign object:
+   its width/height props (150x210 in grids, 320x446 in detail) plus its own
+   20px/10px margins made profile tiles overflow or shrink against the cell.
+   And its private tilt is disabled here — GameCard owns the one tilt (whole
+   card, frame and art together); two opposite tilts read as the art moving
+   inverse to the border. The foil shine still tracks the pointer. */
+.tcg-art-window [data-card-art],
+.tcg-art-window [data-card-art] > div {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  transform: none !important;
+}
+
 .tcg-rarity-chip {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }

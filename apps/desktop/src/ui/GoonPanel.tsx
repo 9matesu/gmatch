@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useGame } from '../game/store'
 import { gridSizeForMode, isGridMode, rarityBaseForPost } from '../game/store'
-import { type MintTicket } from '../game/mint'
-import { rollCardDrop } from '../game/cardDrop'
 import { imageRarity } from '../game/rarity'
 import { ALL_CAP_IDS, CAPS, capPrice, capStackMultiplier, capStacks } from '../game/caps'
 import type { CapId, Rarity } from '../game/types'
@@ -24,7 +22,6 @@ import { useReducedMotion } from './useReducedMotion'
  *  picture; the stage HUD holds only the one-tap cap buys. Readouts and every
  *  other control belong to the sidebar. */
 export interface GoonPanelProps {
-  onMint?: (t: MintTicket) => void
   onKo?: (minted: boolean) => void
   dryKos?: number
   motionMuted?: boolean
@@ -115,7 +112,6 @@ const HP_HAIRLINE_FILL = 'block h-full w-full hp-hairline-fill bg-success'
 const HP_HAIRLINE_FILL_LOW = 'block h-full w-full hp-hairline-fill bg-warning'
 
 export default function GoonPanel({
-  onMint,
   onKo,
   dryKos = 0,
   motionMuted = true,
@@ -395,20 +391,10 @@ export default function GoonPanel({
       // comparing the store across this drain.
       spawnKo(null, before.current?.url, before.current?.preview, useGame.getState().points - before.points, rarity, before)
       if (post) {
-        // Random drops are independent of the foe's tier: any KO may mint at
-        // the disclosed 20% rate. One roll, one ticket, no hidden odds or pity.
-        const drop = rollCardDrop()
-        if (drop) {
-          onMint?.({
-            id: `${post.id}:${before.clicks + 1}`,
-            rarity: drop.rarity,
-            source: post.url,
-            drop,
-          })
-        }
-        // A minted card resets the shell's dry streak; a miss extends it.
-        // The shell owns the counter and decides via nextDryKos(d, minted).
-        onKo?.(Boolean(drop))
+        // No random card drops: cards are deliberate captures (the stage's
+        // Capture button, shard-costed), never rolled on a KO. The dry-KO
+        // counter still advances honestly.
+        onKo?.(false)
       }
     }
   }
@@ -430,19 +416,8 @@ export default function GoonPanel({
         : 'Common'
       spawnKo(index, cellBefore?.post.url, cellBefore?.post.preview, useGame.getState().points - before.points, rarity, before)
       if (post) {
-        const drop = rollCardDrop()
-        if (drop) {
-          // Unique per KO, not per square: `${post.id}:${index}` collided after
-          // Undo + KO of the same square (same id twice). The monotonic click
-          // counter gives a fresh ticket id on every KO, on both paths.
-          onMint?.({
-            id: `${post.id}:${before.clicks + 1}`,
-            rarity: drop.rarity,
-            source: post.url,
-            drop,
-          })
-        }
-        onKo?.(Boolean(drop))
+        // No random drops on grid KOs either (see the 1x1 path).
+        onKo?.(false)
       }
     }
   }

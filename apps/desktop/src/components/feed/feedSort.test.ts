@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FEED_SORT, FEED_SORT_LABELS, firstLikeCrossed, isFeedSort } from './feedSort';
 
 describe('feedSort contract', () => {
-  it('starts on For You', () => {
-    expect(DEFAULT_FEED_SORT).toBe('trending');
+  it('starts on Latest', () => {
+    expect(DEFAULT_FEED_SORT).toBe('latest');
   });
   it('labels trending as For You, latest stays Latest', () => {
     expect(FEED_SORT_LABELS.trending).toBe('For You');

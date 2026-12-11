@@ -123,11 +123,14 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
    clicks while the early game stays snappy. The every-25th-click CRIT remains
    the jackpot.
 2. Click it → +clickPower pts, splat animation, +XP. Every 25th click is a
-   **CRIT** ("cumshot flash") worth x3 (`game/economy.ts`). KOs have a disclosed
-   20% chance to drop a random card; cards are redeemed in a one-shot 5s QTE
-   that opens as a CENTERED MODAL showing the actual card in the same style as
-   the Cards tab (regular / holographic / 3D), with Accept / Edit / Decline and
-   the disclosed drop rate — never in the right sidebar or a persistent rack.
+   **CRIT** ("cumshot flash") worth x3 (`game/economy.ts`). KOs pay the usual
+   bonus/shards/discovery but keep NOTHING automatically: saves are deliberate,
+   via the stage's bottom-right **Keep** (free, vault-only) and **Capture**
+   buttons acting on the foe on stage (the back arrow revisits a drained foe —
+   beaten, no HP, so it can be kept/captured but never re-farmed). Capture
+   opens the card forge (name + description, `clicker!` tag) and charges
+   `CAPTURE_SHARD_COST` (1) shards only when a card is actually created;
+   cancelling costs nothing. There are no random card drops.
 3. Spend pts in the Tag Market / Image Shop / GoonCap Vending Machine.
 4. Owned tags bias which images appear, and decide what the market offers.
 5. Reach Pornification tier thresholds → new titles, UI accents, unlocks.
@@ -191,8 +194,9 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
 
 - The Goon Panel toggles 1×1 (one foe, full HP bar) and 3×3 (nine live squares).
 - Every square is its own foe with its own HP bar: clicking a square damages only
-  that square; a drained square joins the gallery (rarity/bonus/discovery as usual)
-  and a fresh foe slides in from the queue. Broken squares drop reward-free.
+  that square; a drained square pays rarity/bonus/discovery as usual (no
+  automatic keep — explicit Keep/Capture on the 1×1 stage handles saves) and a
+  fresh foe slides in from the queue. Broken squares drop reward-free.
 - Auto-click caps batter the first square (one KO per tick at most, as in 1×1).
 - Layout persists in the save; squares themselves are session-only.
 

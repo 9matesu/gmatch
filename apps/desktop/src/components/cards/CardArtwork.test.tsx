@@ -45,9 +45,14 @@ describe('CardArtwork (holo never blanks)', () => {
     expect(screen.getByTestId('holo')).toBeTruthy()
   })
 
-  it('hands a resolved image URL to HoloCard unchanged', () => {
+  it('paints the resolved image as a static fill under the foil, never as the HoloCard background', () => {
     vi.mocked(useObjectImage).mockReturnValue(result({ url: 'blob:image' }))
-    render(<CardArtwork objectId="m-1" identity={identity} width={150} height={210} />)
-    expect(screen.getByTestId('holo').getAttribute('data-url')).toBe('blob:image')
+    const { container } = render(<CardArtwork objectId="m-1" identity={identity} width={150} height={210} />)
+    // The background stays the transparent stand-in (it would swim with the
+    // pointer); the art itself is an <img> filling the window.
+    expect(screen.getByTestId('holo').getAttribute('data-url')).toMatch(/^data:image\/svg\+xml,/)
+    const art = container.querySelector('img')
+    expect(art?.getAttribute('src')).toBe('blob:image')
+    expect(art?.className).toMatch(/object-cover/)
   })
 })

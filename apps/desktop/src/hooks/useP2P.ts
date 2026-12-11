@@ -783,6 +783,20 @@ export function useP2P(identity: OrbitIdentity | null) {
         const op = operation as { operationId?: unknown; actorId?: unknown }
         if (typeof op?.operationId !== 'string' || typeof op?.actorId !== 'string') return
         sendSwarmFrame({ type: 'SWARM_OP_ACK', operationId: op.operationId, actorId: op.actorId })
+        // Permanence: fetch a fresh post's bytes NOW, while the author is
+        // still online, instead of waiting for a feed tile to mount. A tile
+        // mounted after the author left found no seeder and the post stayed
+        // invisible; bytes fetched here are hash-verified before they land
+        // in the durable local store, so the post survives the author.
+        if (outcome === 'accepted') {
+          const payload = (operation as { payload?: { contentCid?: unknown } }).payload
+          const cid = typeof payload?.contentCid === 'string' ? payload.contentCid : ''
+          if (/^[0-9a-f]{64}$/i.test(cid)) {
+            void import('../utils/p2pSwarm')
+              .then(({ requestSwarmObject }) => requestSwarmObject(cid, 30_000, { expectedHash: cid }))
+              .catch(() => { /* no seeder right now: the tile ladder retries on peer-online */ })
+          }
+        }
       })
       // Outbound acks advance our own entries to 'delivered' â€” the only path
       // that does, since a broadcast is fire-and-forget.

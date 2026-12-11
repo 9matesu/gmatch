@@ -18,7 +18,13 @@ export interface MintTicket {
   source?: string
   /** Random drop from `rollCardDrop`; absent on legacy deterministic mints. */
   drop?: CardDrop
+  /** Deliberate stage capture (Capture button): charged CAPTURE_SHARD_COST
+   *  shards only when the forge confirms a card was created. */
+  capture?: boolean
 }
+
+/** What a deliberate capture costs, charged on confirmed creation. */
+export const CAPTURE_SHARD_COST = 1
 
 /** KOs since the last mint: a mint resets to 0, otherwise +1 (floored at 0). */
 export function nextDryKos(dryKos: number, minted: boolean): number {

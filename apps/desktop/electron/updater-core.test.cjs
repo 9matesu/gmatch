@@ -43,6 +43,14 @@ async function main() {
   assert.strictEqual(sh.split(`'${linDst}' >/dev/null 2>&1 &`).length - 1, 2, 'relaunch on success and terminal failure')
   assert.ok(sh.includes('[updater] downloaded file kept at'), 'terminal state reports the kept artifact')
   assert.ok(sh.includes('rm -f "$0"'), 'self-delete survives')
+  // POSIX must wait for the app process to die before swapping: rename over a
+  // running AppImage succeeds instantly, so without the wait the relaunch
+  // races the exiting instance and the single-instance lock focuses the OLD
+  // version (the "updated but still 1.9.1" report).
+  const shWait = core.buildUpdaterScript({ source: linSrc, target: linDst, logPath: linLog, platform: 'linux', parentPid: 4242 })
+  assert.ok(shWait.includes('PARENT_PID=4242'), 'POSIX script waits on the app pid')
+  assert.ok(shWait.includes('while kill -0 "$PARENT_PID"'), 'wait loop is bounded by the pid check')
+  assert.ok(!core.buildUpdaterScript({ source: linSrc, target: linDst, logPath: linLog, platform: 'linux', parentPid: 0 }).includes('PARENT_PID'), 'parentPid 0 opts out (tests)')
   assert.strictEqual(core.shellQuote("a'b"), "'a'\\''b'", 'embedded quote is escaped for sh')
 
   // sanitizePath regression: dangerous cmd metacharacters must vanish.

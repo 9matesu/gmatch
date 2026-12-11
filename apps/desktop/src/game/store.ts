@@ -611,21 +611,21 @@ function gallerySpoils(s: GameState, post: BooruPost, clicksOnFoe: number, now: 
   const pendingDrops = newDrop
     ? [newDrop, ...s.pendingDrops.filter((d) => d.id !== newDrop.id)].slice(0, 8)
     : s.pendingDrops
-  // Local-first: persist the keep's BYTES (IndexedDB + optional vault) before
-  // it can be considered saved. Replaces the old fire-and-forget vaultPin: the
-  // gallery must resolve local bytes, never a live third-party URL.
-  kickKeepsakePersist(img)
+  // A KO no longer auto-keeps: the vault fills only with pictures the player
+  // explicitly Keep/Capture on the stage, so a grind session cannot load it
+  // with random foes. `img` stays as the rarity/toast snapshot only — it is
+  // NOT added to the gallery and its bytes are NOT persisted here.
   return {
     defeated,
     bonus,
     // Winning is faster than idling, but still slow: one shard per N drained foes.
     shardGain: koShards(defeated, s.defeated),
     img,
-    gallery: [...s.gallery, img],
+    gallery: s.gallery,
     // Auto-generated market: the drained foe's tags become buyable offers.
     tags: discoverTags(s.tags, post.tags),
     // The drained foe stays reachable via the back arrow (shown beaten, no HP).
-    past: pushPast(s.past, post),
+    past: pushPast(s.past, { ...post, beaten: true }),
     pendingDrops,
   }
 }
@@ -799,7 +799,7 @@ export const useGame = create<GameState>((set, get) => ({
       xp: s.xp + clickXp + KILL_XP,
       shards: s.shards + ko.shardGain,
       totalShardsEarned: s.totalShardsEarned + ko.shardGain,
-      totalGallerySaved: s.totalGallerySaved + 1,
+      totalGallerySaved: s.totalGallerySaved,
       tags: ko.tags,
       past: ko.past,
       gallery: ko.gallery,
@@ -811,7 +811,7 @@ export const useGame = create<GameState>((set, get) => ({
       foeMaxHp: ko.foeMaxHp,
       foeClicks: ko.foeClicks,
     }
-    next.toasts = pushToast(next, `Drained ${ko.img.rarity} foe (+${ko.bonus} pts) — kept in gallery`)
+    next.toasts = pushToast(next, `Drained ${ko.img.rarity} foe (+${ko.bonus} pts)`)
     set({
       points: next.points,
       totalEarned: next.totalEarned,
@@ -922,7 +922,7 @@ export const useGame = create<GameState>((set, get) => ({
       xp: s.xp + clickXp + KILL_XP,
       shards: s.shards + spoil.shardGain,
       totalShardsEarned: s.totalShardsEarned + spoil.shardGain,
-      totalGallerySaved: s.totalGallerySaved + 1,
+      totalGallerySaved: s.totalGallerySaved,
       tags: spoil.tags,
       past: spoil.past,
       gallery: spoil.gallery,
@@ -931,7 +931,7 @@ export const useGame = create<GameState>((set, get) => ({
       queue: filled.queue,
       grid: filled.grid,
     }
-    next.toasts = pushToast(next, `Drained ${spoil.img.rarity} square (+${spoil.bonus} pts) — kept in gallery`)
+    next.toasts = pushToast(next, `Drained ${spoil.img.rarity} square (+${spoil.bonus} pts)`)
     set({
       points: next.points,
       totalEarned: next.totalEarned,
@@ -1535,8 +1535,10 @@ export const useGame = create<GameState>((set, get) => ({
     const prev = s.past[s.past.length - 1]
     // Forward stays intact: the current image waits at the queue front.
     const queue = s.current ? [s.current, ...s.queue] : s.queue
-    // Beaten foes (in the gallery) come back with no battle, like re-features.
-    const beaten = s.gallery.some((g) => g.url === prev.url)
+    // Beaten foes come back with no battle, like re-features: drained on a KO
+    // (marked in history) or explicitly kept since. Either way the back
+    // arrow is for Keep/Capture, never a second bonus.
+    const beaten = prev.beaten === true || s.gallery.some((g) => g.url === prev.url)
     const foe = beaten ? 0 : foeMaxHp(tierForXp(s.xp))
     set({
       past: s.past.slice(0, -1),

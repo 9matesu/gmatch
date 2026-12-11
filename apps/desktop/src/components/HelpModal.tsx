@@ -17,6 +17,7 @@ import {
   Coins,
   Users,
   ArrowUpRight,
+  Sparkles,
 } from 'lucide-react'
 import { HELP_TOPICS } from '../help/helpContent'
 import { BounceSidebar, type BounceSidebarItem } from './rare/bounce-sidebar'
@@ -67,6 +68,7 @@ const TABS: TabDef[] = [
   { id: 'network', label: 'Network', icon: Globe, group: 'system' },
   { id: 'privacy', label: 'Privacy', icon: Shield, group: 'system' },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard, group: 'start' },
+  { id: 'whats-new', label: "What's New", icon: Sparkles, group: 'start' },
 ]
 
 type TabId = (typeof TABS)[number]['id']
@@ -117,6 +119,57 @@ function TopicBody({ topicId }: { topicId: string }) {
           )}
         </section>
       ))}
+    </div>
+  )
+}
+
+let whatsNewPromise: Promise<{ tag: string; body: string } | null> | null = null
+
+/** Latest release notes from the same GitHub feed the updater checks — one
+ *  source, never a stale copy pasted into the bundle. Null = unreachable. */
+function fetchWhatsNew(): Promise<{ tag: string; body: string } | null> {
+  whatsNewPromise ??= fetch('https://api.github.com/repos/9matesu/gmatch/releases/latest', {
+    headers: { Accept: 'application/vnd.github+json' },
+  })
+    .then(async (r) => {
+      if (!r.ok) return null
+      const data = await r.json().catch(() => null)
+      const body = typeof data?.body === 'string' ? data.body.trim() : ''
+      return body ? { tag: String(data?.tag_name || ''), body } : null
+    })
+    .catch(() => null)
+  return whatsNewPromise
+}
+
+function WhatsNewBody() {
+  const [notes, setNotes] = useState<{ tag: string; body: string } | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    void fetchWhatsNew().then((n) => { if (live) setNotes(n) })
+    return () => { live = false }
+  }, [])
+  const lines = (notes?.body ?? '').split('\n').map((l) => l.replace(/^\s*(#{1,6}\s+|[-*]\s+|\d+\.\s+)/, '').replace(/[*_`]/g, '').trim()).filter(Boolean)
+  return (
+    <div className="space-y-4">
+      <div>
+        <h3 className="text-sm font-bold text-retro-fg">What&apos;s New{notes?.tag ? ` — ${notes.tag}` : ''}</h3>
+        <p className="text-xs text-retro-muted mt-0.5">
+          Notes from the latest release. The updater in Settings installs it.
+        </p>
+      </div>
+      {notes === undefined ? (
+        <p className="text-xs text-retro-muted">Loading release notes…</p>
+      ) : notes === null ? (
+        <p className="text-xs text-retro-muted leading-relaxed">
+          Release notes could not be loaded right now (offline, or the release host did not answer). Check again when you are back online.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {lines.map((line, i) => (
+            <p key={i} className="text-xs text-retro-muted leading-relaxed">{line}</p>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -387,6 +440,8 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
                   </p>
                 </section>
               </div>
+            ) : tab === 'whats-new' ? (
+              <WhatsNewBody />
             ) : tab === 'shortcuts' ? (
               <div className="space-y-4">
                 <div>

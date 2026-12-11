@@ -55,6 +55,31 @@ async function main() {
   assert.ok(fourth.posts.length === 1, 'original memo still served')
   assert.strictEqual(fourth.cached, true, 'memo verdict flagged')
 
+  // Soft per-attempt timeout: the first RACE_WIDTH sources hang longer than
+  // the round deadline. Without lane recycling the round dies at the deadline
+  // with the healthy 5th source never started (the "slow with few tags" bug).
+  {
+    const hang = () => new Promise((resolve) => setTimeout(() => resolve([]), 4000))
+    const fast = (id) => ({
+      id, kind: 'dapi', category: 'hentai',
+      fetch: async () => [{ id: `${id}-p`, url: `http://x/${id}.jpg`, tags: ['omega'], rating: 'e' }],
+    })
+    const slowSources = [
+      { id: 'hang1', kind: 'dapi', category: 'hentai', fetch: hang },
+      { id: 'hang2', kind: 'dapi', category: 'hentai', fetch: hang },
+      { id: 'hang3', kind: 'dapi', category: 'hentai', fetch: hang },
+      { id: 'hang4', kind: 'dapi', category: 'hentai', fetch: hang },
+      fast('fast5'),
+      fast('fast6'),
+    ]
+    const fetchBooruSlow = createFetchBooru({ sources: slowSources, httpGet: async () => '', queryVariants: (q) => [q] })
+    const started = Date.now()
+    const res = await fetchBooruSlow({ tags: 'omega', limit: 10, fresh: true })
+    assert.strictEqual(res.ok, true, 'round survives hung lanes')
+    assert.ok(res.source === 'fast5' || res.source === 'fast6', `healthy source answered (got ${res.source})`)
+    assert.ok(Date.now() - started < 8000, 'answered inside the round deadline')
+  }
+
   fs_cleanup()
   console.log('booruSources: all assertions passed')
 }

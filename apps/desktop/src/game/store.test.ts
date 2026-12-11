@@ -317,7 +317,7 @@ describe('popCap', () => {
 describe('feed battle', () => {
   const foe = (id: string) => ({ id, url: `https://x/${id}.jpg`, tags: ['gangbang'] })
 
-  it('drains foe HP and sends the KO to the gallery with a bonus', () => {
+  it('drains foe HP and pays the KO bonus without keeping anything', () => {
     useGame.setState({
       current: foe('b1'),
       imageReady: true,
@@ -332,7 +332,7 @@ describe('feed battle', () => {
     for (let i = 0; i < 20 && !killed; i++) killed = useGame.getState().clickImage().killed
     expect(killed).toBe(true)
     const s = useGame.getState()
-    expect(s.gallery).toHaveLength(1)
+    expect(s.gallery).toHaveLength(0) // keeps are explicit now (stage Keep button)
     expect(s.defeated).toBe(1)
     expect(s.points).toBeGreaterThan(0) // click pts + kill bonus
     // The drained picture is HELD until the renderer confirms decode.
@@ -507,10 +507,11 @@ describe('feed battle', () => {
       foeClicks: 0,
       defeated: 0,
     })
-    // Drain it first so it joins the gallery, then re-feature it.
-    for (let i = 0; i < 200 && useGame.getState().gallery.length === 0; i++) {
+    // Drain it first, keep it explicitly, then re-feature it.
+    for (let i = 0; i < 200 && useGame.getState().defeated === 0; i++) {
       useGame.getState().clickImage()
     }
+    useGame.getState().addGalleryImage('https://x/42.jpg', ['gangbang'])
     const id = useGame.getState().gallery[0].id
     useGame.getState().featureImage(id)
     const before = useGame.getState()
@@ -902,14 +903,14 @@ describe('3x3 grid mode', () => {
     expect(useGame.getState().grid[0].hp).toBeLessThan(before)
   })
 
-  it('clickCell KO keeps the gallery, counts the KO, slides a fresh foe in', () => {
+  it('clickCell KO counts the KO without keeping, slides a fresh foe in', () => {
     useGame.setState({ queue: dozen(), grid: [] })
     useGame.getState().setViewMode('grid')
     let killed = false
     for (let i = 0; i < 50 && !killed; i++) killed = useGame.getState().clickCell(0).killed
     expect(killed).toBe(true)
     const s = useGame.getState()
-    expect(s.gallery).toHaveLength(1)
+    expect(s.gallery).toHaveLength(0)
     expect(s.defeated).toBe(1)
     expect(s.grid).toHaveLength(GRID_SIZE)
   })

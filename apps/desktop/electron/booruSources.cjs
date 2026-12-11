@@ -151,13 +151,31 @@ function createFetchBooru({ sources, httpGet, cache, blocked = () => false, dead
     const variants = ladderOverride ? ladderOverride(query) : queryVariants(query)
     const deadline = Date.now() + Math.max(0, deadlineMs || ROUND_DEADLINE_MS)
 
-    const runPhase = async (candidates) => {
+    // Soft per-attempt timeout: a lane stuck on a slow mirror (httpGet's own
+    // timeout can exceed the whole round deadline) frees after softMs and
+    // the next source gets tried, instead of the round dying at the deadline
+    // with healthy sources never started. The abandoned attempt finishes in
+    // the background and its result is discarded by the race.
+    const withSoftTimeout = (thunk, softMs) => async () => {
+      let timer = null
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), softMs)
+        if (timer && typeof timer.unref === 'function') timer.unref()
+      })
+      try {
+        return await Promise.race([thunk(), timeout])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+
+    const runPhase = async (candidates, softMs = 3_000) => {
       const attempts = []
       for (const source of candidates) {
         for (const variant of variants) {
           // A thunk, not a started promise: firstAnswer decides whether this
           // attempt ever runs.
-          attempts.push(async () => {
+          attempts.push(withSoftTimeout(async () => {
             // Out of time: stop starting new requests. In-flight ones are left
             // to finish (httpGet owns its own timeout) and their results
             // discarded.
@@ -203,7 +221,7 @@ function createFetchBooru({ sources, httpGet, cache, blocked = () => false, dead
               }
               return null
             }
-          })
+          }, softMs))
         }
       }
       if (attempts.length === 0) return { posts: null, meta: null }
@@ -227,7 +245,9 @@ function createFetchBooru({ sources, httpGet, cache, blocked = () => false, dead
     let { posts: winner, meta } = await runPhase(fast)
     if (!winner && slow.length > 0 && Date.now() < deadline) {
       usedSlow = true
-      const second = await runPhase(slow)
+      // Scrapers legitimately take longer (gallery crawls): a wider soft
+      // timeout, still inside the round deadline.
+      const second = await runPhase(slow, 6_000)
       winner = second.posts
       meta = second.meta
     }

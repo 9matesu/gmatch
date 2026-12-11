@@ -412,8 +412,10 @@ export function useFeedController(input: FeedControllerInput): FeedController {
    * deleted (or newly arrived) row must appear without a click or a navigation.
    * ONE recursive timer, using `load` (not `refresh`) so the 3s response cache
    * expires naturally between ticks and the request generation guard above
-   * still discards superseded answers. Skips hidden windows and overlapping
-   * reads so a slow node cannot stack requests.
+   * still discards superseded answers. Runs hidden too (the browser itself
+   * throttles hidden timers, so cost stays bounded): a peer post must land
+   * while the player is elsewhere or backgrounded, not only after they
+   * return to a focused home page.
    */
   const livenessTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
@@ -422,7 +424,7 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     let inFlight = false
     const tick = () => {
       if (cancelled) return
-      if (!document.hidden && !inFlight) {
+      if (!inFlight) {
         inFlight = true
         void load().finally(() => { inFlight = false })
       }
