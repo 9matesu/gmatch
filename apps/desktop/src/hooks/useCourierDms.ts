@@ -149,13 +149,28 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
         // Mesh copy FIRST: the SAME sealed envelope the mailbox carries, sent
         // over the swarm (direct DataChannel, or the node's SWARM_FRAME relay
         // when direct ICE fails). This is the only path two NAT'd peers with NO
-        // reachable mailbox have. Fire-and-forget and idempotent: the receiver
-        // dedupes by message id, and the mailbox PUT below stays the durable
-        // fallback — a real dm_ack is still the only proof of delivery.
+        // reachable mailbox have. Idempotent: the receiver dedupes by message
+        // id, and the mailbox PUT below stays the durable fallback.
+        //
+        // The mesh result COUNTS: if at least one pipe accepted the frame, the
+        // message is handed to the network even when the mailbox PUT then
+        // fails — reporting 'failed' (and retrying until the peer is spammed
+        // with re-sends of a delivered message) would be the UI lying. A real
+        // dm_ack is still the only proof of DELIVERY; 'sent' was always just
+        // "left this device".
+        let meshEnv: ReturnType<typeof seal1to1> | undefined
+        let meshAccepted = false
         try {
-          sendSwarmFrame({ type: 'SWARM_DM', envelope: seal1to1(body, kind, ownIdentity, recipient, opts) })
-        } catch { /* sealing failed: the mailbox path still tries */ }
-        return client.send(body, kind, recipient, opts)
+          meshEnv = seal1to1(body, kind, ownIdentity, recipient, opts)
+          meshAccepted = sendSwarmFrame({ type: 'SWARM_DM', envelope: meshEnv })
+        } catch { /* sealing failed: the mailbox path still tries (and fails) */ }
+        // One envelope id for both copies: the mailbox copy reuses the mesh
+        // envelope's id instead of minting a second one for the same send.
+        const sendOpts = meshEnv ? { ...opts, id: meshEnv.id } : opts
+        return client.send(body, kind, recipient, sendOpts).catch((err) => {
+          if (meshAccepted && meshEnv) return meshEnv
+          throw err
+        })
       },
       get epoch() {
         return clientRef.current?.epoch ?? { cur: '', prev: '' }

@@ -267,7 +267,8 @@ export const MESH_BACKPRESSURE_LOW_BYTES = 256 * 1024
 const saturatedChannels = new WeakSet<RTCDataChannel>()
 const lastSaturationWarn = new Map<string, number>()
 
-export function broadcastMeshFrame(data: string): void {
+export function broadcastMeshFrame(data: string): number {
+  let sent = 0
   for (const conn of activeMeshPeers.values()) {
     const channel = conn.channel
     if (channel.readyState !== 'open') continue
@@ -290,10 +291,12 @@ export function broadcastMeshFrame(data: string): void {
     saturatedChannels.delete(channel)
     try {
       channel.send(data)
+      sent += 1
     } catch (err) {
       logger.warn('[Mesh] Error sending frame to peer:', conn.peerOrbitId, err)
     }
   }
+  return sent
 }
 
 /**

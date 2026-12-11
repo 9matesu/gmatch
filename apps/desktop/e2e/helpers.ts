@@ -86,6 +86,11 @@ export async function seedApp(
   await page.addInitScript(
     ([id, save, LEGAL_KEY, overlayKeys, e2eTag, name]: [Record<string, unknown>, Record<string, unknown>, string, [string, string][], string, string]) => {
       localStorage.setItem('orbit_identity', JSON.stringify(id))
+      // Hermetic mail: never the production rendezvous Worker. 'none' makes
+      // mailBase() fall back to this run's own node, so sealed mail and swarm
+      // frames stay inside the throwaway sidecar (and a green run proves the
+      // local-node path, not a live third-party service).
+      localStorage.setItem('gmatch.central.url', 'none')
       localStorage.setItem('goonMatch_age_verified', 'true')
       // Legal acceptance gate (C.2): seeded with the CURRENT canonical key
       // (computed node-side; the browser context can't call our modules).

@@ -1772,7 +1772,14 @@ the signature-verified sender.
 `delivered` on a real `dm_ack` → `Seen` only from a real `dm_read` watermark
 (`readTs >= msg.ts`). Nothing is fabricated: no optimistic "delivered", no
 presence invented, no server acknowledgement on the blind courier. A failed
-seal renders "not delivered".
+seal renders "not delivered". `sent` (handed to the network) is earned by
+either proof: the mailbox PUT landing, or at least one live pipe (node
+relay / rendezvous relay / open mesh channel) accepting the sealed mesh copy
+— the transport fan-out counts only pipes that actually took the frame, so a
+wired-but-closed socket never reads as sent. The DM lifecycle is pinned by
+the in-memory contract (`mail-dm.contract.test.ts`, both directions); the
+browser keeps one smoke (`chat-two-peer.spec.ts`, undeliverable) plus the
+media lanes (`chat-media.spec.ts`).
 
 **One send, one row (2026-10-19).** `sendPm` used to send first and, on
 failure, resolve the peer's keys from the public profile and send *again* —

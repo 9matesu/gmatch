@@ -463,7 +463,8 @@ export async function getLocalObject(id: string): Promise<Blob | null> {
 // WANTs from their local store. This keeps bytes moving peer-to-peer with
 // zero server storage.
 
-type SwarmSend = (msg: SwarmMessage) => void
+/** Returns how many live pipes accepted the frame (0 = nothing went out). */
+type SwarmSend = (msg: SwarmMessage) => number | void
 let swarmSend: SwarmSend | null = null
 
 export function setSwarmTransport(send: SwarmSend | null): void {
@@ -598,8 +599,8 @@ export function setSwarmDmHandler(handler: ((envelope: Envelope) => void) | null
 export function sendSwarmFrame(msg: SwarmMessage): boolean {
   if (!swarmSend) return false
   try {
-    swarmSend(msg)
-    return true
+    const accepted = swarmSend(msg)
+    return typeof accepted === 'number' ? accepted > 0 : true
   } catch {
     return false
   }

@@ -695,10 +695,14 @@ export function useP2P(identity: OrbitIdentity | null) {
       const target = relayTargetForFrame(msg, byTransfer, byObject);
       const targeted = target ? extraRelaySocketsRef.current.get(target) : undefined;
       const ws = targeted && targeted.readyState === WebSocket.OPEN ? targeted : wsRef.current;
+      // Count only pipes that actually took the frame: a wired-but-closed
+      // socket (or a mesh with no open channel) must not read as "sent".
+      let accepted = 0;
       if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount <= MESH_BACKPRESSURE_HIGH_BYTES) {
         ws.send(frame);
+        accepted += 1;
       }
-      broadcastMeshFrame(frame);
+      accepted += broadcastMeshFrame(frame);
       // Hosted rendezvous relay: the GUARANTEED fallback for two installs on
       // different NATs with no TURN and no shared node. It is GLOBAL (every
       // install shares it), so â€” unlike an extra node socket â€” there is no
@@ -708,7 +712,9 @@ export function useP2P(identity: OrbitIdentity | null) {
       const central = centralRelayRef.current;
       if (central && central.readyState === WebSocket.OPEN && central.bufferedAmount <= MESH_BACKPRESSURE_HIGH_BYTES) {
         central.send(frame);
+        accepted += 1;
       }
+      return accepted;
     });
 
     const unsubMesh = onMeshMessage((data: string) => {

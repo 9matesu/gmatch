@@ -35,28 +35,51 @@ test('the feed reads peer posts and posts my own with the node post routes down'
   // A genuine PEER row: another identity's signed post.create, committed to
   // this device's log, with the bytes held locally under id and content hash.
   const peer = generateIdentity()
-  const published = await page.evaluate(
-    async ({ peerKeys, b64, caption }: { peerKeys: Record<string, string>; b64: string; caption: string }) => {
-      const { publishSignedPostOperation } = await import('/src/services/socialPublish.ts')
-      const { sharedSocialOperationLog } = await import('/src/services/socialOperationLog.ts')
-      const { registerLocalObject, sha256HexBlob } = await import('/src/utils/p2pSwarm.ts')
-      const bin = atob(b64)
-      const bytes = new Uint8Array(bin.length)
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-      const blob = new Blob([bytes], { type: 'image/png' })
-      const hash = await sha256HexBlob(blob)
-      registerLocalObject(hash, blob)
-      const operation = await publishSignedPostOperation(peerKeys, {
-        objectId: hash,
-        contentCid: hash,
-        mimeType: 'image/png',
-        sizeBytes: blob.size,
-        caption,
-      }, sharedSocialOperationLog())
-      return { objectId: hash, operationId: operation.operationId }
-    },
-    { peerKeys: peer as unknown as Record<string, string>, b64: PNG_1x1.toString('base64'), caption: PEER_CAPTION },
-  )
+  // Retried like publishDisplayName elsewhere: the boot self-heal can replace
+  // the document while this evaluate is in flight. The in-page guard makes a
+  // retry safe — if the first attempt committed before the navigation, the
+  // existing op is reused instead of publishing a duplicate objectId.
+  let published: { objectId: string; operationId: string } | undefined
+  await expect
+    .poll(
+      async () => {
+        try {
+          published = await page.evaluate(
+            async ({ peerKeys, b64, caption }: { peerKeys: Record<string, string>; b64: string; caption: string }) => {
+              const { publishSignedPostOperation } = await import('/src/services/socialPublish.ts')
+              const { sharedSocialOperationLog } = await import('/src/services/socialOperationLog.ts')
+              const { registerLocalObject, sha256HexBlob } = await import('/src/utils/p2pSwarm.ts')
+              const bin = atob(b64)
+              const bytes = new Uint8Array(bin.length)
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+              const blob = new Blob([bytes], { type: 'image/png' })
+              const hash = await sha256HexBlob(blob)
+              registerLocalObject(hash, blob)
+              const log = sharedSocialOperationLog()
+              const existing = (await log.listAllOperations()).find(
+                (e) => (e.record as { objectId?: string }).objectId === hash,
+              )
+              if (existing) return { objectId: hash, operationId: existing.operationId }
+              const operation = await publishSignedPostOperation(peerKeys, {
+                objectId: hash,
+                contentCid: hash,
+                mimeType: 'image/png',
+                sizeBytes: blob.size,
+                caption,
+              }, log)
+              return { objectId: hash, operationId: operation.operationId }
+            },
+            { peerKeys: peer as unknown as Record<string, string>, b64: PNG_1x1.toString('base64'), caption: PEER_CAPTION },
+          )
+          return true
+        } catch (err) {
+          if (/Execution context was destroyed|Target closed|frame was detached|navigation/i.test(String((err as Error)?.message ?? err))) return false
+          throw err
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true)
 
   // Everything the timeline used to need from the node is now gone.
   await page.route('**/api/posts**', (route) => route.abort())

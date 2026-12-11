@@ -141,6 +141,48 @@ describe('L4 join: a peer post and its media, with no node', () => {
     }
   })
 
+  it('the reverse direction is the same contract (reader post reaches author intact)', async () => {
+    const pic2 = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7])], { type: 'image/png' })
+    const contentHash = await sha256HexBlob(pic2)
+    const net = new SwarmTestNetwork()
+    const a = net.createNode('author')
+    const b = net.createNode('reader')
+    b.session.registerLocalObject(contentHash, pic2)
+
+    const logB = new SocialOperationLog(memoryBackend())
+    await publishSignedPostOperation(READER, {
+      objectId: 'post-object-2',
+      contentCid: contentHash,
+      mimeType: 'image/png',
+      sizeBytes: pic2.size,
+      caption: 'a picture from the other side',
+      tags: 'portrait',
+    }, logB)
+
+    const logA = new SocialOperationLog(memoryBackend())
+    const envelopes: unknown[] = []
+    const mailboxFetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') { envelopes.push(JSON.parse(String(init.body)).env); return { ok: true } as Response }
+      return { ok: true, json: async () => ({ envelopes }) } as Response
+    }) as typeof globalThis.fetch
+    expect(await publishSocialOpsToMailbox(logB, READER.orbitId, new Set(), 'https://rendezvous.test', mailboxFetch)).toBe(1)
+    expect(await drainSocialOpsFromMailbox(logA, AUTHOR.orbitId, 'https://rendezvous.test', mailboxFetch))
+      .toEqual({ accepted: 1, duplicate: 0, rejected: 0 })
+
+    const rows = projectedPostsToFeedPosts(projectPosts(await logA.listAllOperations()), AUTHOR.orbitId)
+    expect(rows[0]).toMatchObject({ id: 'post-object-2', author_id: READER.orbitId, content_hash: contentHash })
+
+    const bytes = await resolveContentAddressedMedia(rows[0].id, rows[0].content_hash!, {
+      timeoutMs: 3000,
+      deps: {
+        readLocal: async (id) => a.durable.get(id) ?? null,
+        requestSwarm: (id, timeoutMs, opts) => a.session.requestObject(id, timeoutMs, opts.expectedHash),
+      },
+    })
+    expect(bytes).not.toBeNull()
+    expect(await sha256HexBlob(bytes!)).toBe(contentHash)
+  })
+
   it('refuses bytes from a peer that does not hash to the row address', async () => {
     const contentHash = await sha256HexBlob(PICTURE)
     const net = new SwarmTestNetwork()
