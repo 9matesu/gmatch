@@ -10,6 +10,8 @@ import * as sfx from '../utils/sounds'
 import { learnPurge, setCoRules, setFeedIntent } from './tagCooccur'
 import { KILL_XP, foeMaxHp, killBonusPoints } from './battle'
 import { ALL_CAP_IDS, CAPS, activeCaps, capPrice, capStackMultiplier, capStacks, popCap as popCapList } from './caps'
+import { rollCapsuleDrop } from './cardDrop'
+import { capsulePrice, type MintTicket } from './mint'
 import { imageRarity } from './rarity'
 import { collectionBonus, collectionSetId, groupIntoCollections, type CollectionCard } from './collections'
 import { applyBrainmelt, canBrainmelt, tierForXp, titleForTier } from './prestige'
@@ -73,6 +75,8 @@ export interface GameState {
   totalGallerySaved: number
   caps: ActiveCap[]
   capsUsed: CapId[]
+  /** Capsules bought this run (persisted like caps; Brainmelt resets it). */
+  capsulesOpened: number
   shards: number
   /**
    * Lifetime shards ever EARNED (KO + idle + Brainmelt). `shards` is a current
@@ -143,6 +147,8 @@ export interface GameState {
   reorderGrid: (from: number, to: number) => void
   /** KO novelty pipeline (session-only): generated per drain from foe tags. */
   pendingDrops: KoDrop[]
+  /** Capsule tickets waiting for the workspace tray (session-only, drained once). */
+  capsuleTickets: MintTicket[]
   claimDropTag: (id: string, tag: string) => boolean
   /** Ban a tag for good. Resolves true only when the DURABLE write landed
    *  (the term is now in the user's blocklist.json). */
@@ -193,6 +199,11 @@ export interface GameState {
   popCap: (capId: CapId) => boolean
   /** Deduct shards ONLY after a confirmed redemption; never credits g$ locally. */
   spendShards: (amount: number) => boolean
+  /** Buy one pts capsule: debit the printed price, mint a guaranteed ticket
+   *  from a random feed foe, queue it for the tray. Null = refused, no debit. */
+  buyCapsule: (rand?: () => number) => MintTicket | null
+  /** Hand the queued capsule tickets to the tray owner exactly once. */
+  drainCapsuleTickets: () => MintTicket[]
   /** One-shot LOCAL collection bonus claims (set ids). */
   claimedCollections: string[]
   /** Credit a set's local pts/shard bonus once. Returns null if already claimed
@@ -340,6 +351,7 @@ function freshSession() {
     feedCursor: 0,
     recentQueryKeys: [] as string[],
     pendingDrops: [] as KoDrop[],
+    capsuleTickets: [] as MintTicket[],
     imageReady: false,
     pendingNext: null as PendingNext | null,
     fetching: false,
@@ -363,6 +375,7 @@ function freshData() {
     totalGallerySaved: 0,
     caps: [] as ActiveCap[],
     capsUsed: [] as CapId[],
+    capsulesOpened: 0,
     shards: 0,
     totalShardsEarned: 0,
     idleShardsEarned: 0,
@@ -1732,6 +1745,55 @@ export const useGame = create<GameState>((set, get) => ({
     return true
   },
 
+  buyCapsule: (rand) => {
+    const s = get()
+    const cost = capsulePrice(s.capsulesOpened) // printed next price — same helper the UI reads
+    if (!Number.isSafeInteger(cost) || s.points < cost) return null
+    // Source pool: current + queue, then past (deduped by url).
+    const byUrl = new Map<string, BooruPost>()
+    for (const p of [s.current, ...s.queue, ...s.past]) {
+      if (p?.url && !byUrl.has(p.url)) byUrl.set(p.url, p)
+    }
+    const pool = [...byUrl.values()]
+    if (pool.length === 0) return null
+    const roll = rand ?? Math.random
+    const rawIdx = Math.floor(roll() * pool.length)
+    const post = pool[Number.isFinite(rawIdx) ? Math.min(pool.length - 1, Math.max(0, rawIdx)) : 0]
+    const drop = rollCapsuleDrop(roll)
+    // Gallery row first, so acceptTicket/Edit find it via rowFor(ticket.source).
+    get().addGalleryImage(post.url, post.tags)
+    const ticket: MintTicket = {
+      id: `capsule:${post.id}:${Date.now()}:${s.capsulesOpened}`,
+      rarity: drop.rarity,
+      source: post.url,
+      drop,
+      capture: false,
+    }
+    const cur = get()
+    const next: GameState = {
+      ...cur,
+      points: cur.points - cost,
+      capsulesOpened: cur.capsulesOpened + 1,
+      capsuleTickets: [...cur.capsuleTickets, ticket],
+    }
+    next.toasts = pushToast(next, `Capsule opened — ${drop.name} ticket`)
+    set({
+      points: next.points,
+      capsulesOpened: next.capsulesOpened,
+      capsuleTickets: next.capsuleTickets,
+      toasts: next.toasts,
+    })
+    get().save()
+    return ticket
+  },
+
+  drainCapsuleTickets: () => {
+    const pending = get().capsuleTickets
+    if (pending.length === 0) return pending
+    set({ capsuleTickets: [] })
+    return pending
+  },
+
   redeemCollection: (cards) => {
     const list = cards as readonly CollectionCard[]
     const setId = collectionSetId(list)
@@ -1780,6 +1842,7 @@ export const useGame = create<GameState>((set, get) => ({
       xp: 0,
       tags: [],
       caps: [],
+      capsulesOpened: 0,
       // A new run cannot inherit the old run's battle: those foes and drops
       // would keep paying and stay claimable after the reset.
       current: null,
@@ -1806,6 +1869,7 @@ export const useGame = create<GameState>((set, get) => ({
       xp: 0,
       tags: [],
       caps: [],
+      capsulesOpened: 0,
       current: null,
       queue: [],
       past: [],
@@ -1874,6 +1938,7 @@ export const useGame = create<GameState>((set, get) => ({
       totalGallerySaved: s.totalGallerySaved,
       caps: activeCaps(s.caps, now),
       capsUsed: s.capsUsed,
+      capsulesOpened: s.capsulesOpened,
       achievements: s.achievements,
       collectedOfflineEarnings: s.collectedOfflineEarnings,
       ageAccepted: s.ageVerified,
@@ -1942,6 +2007,7 @@ export const useGame = create<GameState>((set, get) => ({
       totalGallerySaved: d.totalGallerySaved,
       caps,
       capsUsed: d.capsUsed,
+      capsulesOpened: Math.max(0, Math.floor(Number.isFinite(d.capsulesOpened) ? (d.capsulesOpened as number) : 0)),
       achievements: d.achievements,
       collectedOfflineEarnings: d.collectedOfflineEarnings,
       ageVerified: d.ageAccepted,

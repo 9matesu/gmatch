@@ -451,16 +451,17 @@ export function GMatchProfile({
               {/* Stats */}
               <div className={classes('flex-1 flex items-center justify-around text-center', GAP[2])}>
                 {stats.map((stat) => (
-                  <div
+                  <button
                     key={stat.label}
-                    className="flex flex-col cursor-pointer"
+                    type="button"
+                    className="flex min-h-11 flex-col items-center justify-center cursor-pointer bg-transparent border-0"
                     onClick={(stat as any).onClick}
                   >
                     <span className={classes(TYPE.title, WEIGHT.semibold, COLOR.fg, MONO, TRACKING.tight)}>
                       {stat.value}
                     </span>
                     <span className={classes(TYPE.body, COLOR.muted)}>{stat.label}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -572,8 +573,11 @@ export function GMatchProfile({
                   const value = Number((card as { value?: number }).value ?? (card as { gacha_downloads_count?: number }).gacha_downloads_count ?? 0)
                   const isVid = videoCardIds.has(card.id)
                   return (
-                    <div
+                    <button
                       key={card.id}
+                      type="button"
+                      className="block w-full cursor-pointer border-0 bg-transparent p-0 text-left"
+                      aria-label={`Open card ${(card as { caption?: string }).caption || (card as { display_name?: string }).display_name || card.id}`}
                       onClick={() => openCardDetail(card)}
                     >
                       <GameCard
@@ -595,7 +599,7 @@ export function GMatchProfile({
                           </div>
                         )}
                       </GameCard>
-                    </div>
+                    </button>
                   )
                 })}
                 {cards.length === 0 && (

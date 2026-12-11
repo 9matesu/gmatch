@@ -130,7 +130,8 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
    beaten, no HP, so it can be kept/captured but never re-farmed). Capture
    opens the card forge (name + description, `clicker!` tag) and charges
    `CAPTURE_SHARD_COST` (1) shards only when a card is actually created;
-   cancelling costs nothing. There are no random card drops.
+   cancelling costs nothing. KOs themselves never drop cards; the optional
+   pts capsule (§2b) is the only roll, with its odds printed.
 3. Spend pts in the Tag Market / Image Shop / GoonCap Vending Machine.
 4. Owned tags bias which images appear, and decide what the market offers.
 5. Reach Pornification tier thresholds → new titles, UI accents, unlocks.
@@ -168,12 +169,12 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
    ledger's response and toasts the real amount; failure changes nothing locally.
    No client-side g$ credit exists.
 
-## 2b. Card economy (deliberate capture, no RNG, no real money)
+## 2b. Card economy (deliberate capture, disclosed capsule, no real money)
 
 The card loop is a closed internal economy — no real-money purchases, no
-loot boxes, no random drops (the KO drop roll was removed with the move to
-deliberate saves, §1). Value comes from curation and play, never from a
-dice roll the player cannot see or control:
+loot boxes. KOs never roll drops (removed with the move to deliberate
+saves, §1); the one random path is an explicit, fully-disclosed paid
+capsule (below). Value comes from curation and play:
 
 - **Faucets.** pts from clicks/KOs (local sink/source, §2), shards from
   drains + prestige + collections, g$ from duels, market cashout and the
@@ -184,6 +185,13 @@ dice roll the player cannot see or control:
   sink: shards are prestige power (+10% each), so every capture visibly
   trades permanent power for a permanent collectible. Keep is free and
   mints nothing.
+- **Capsule (optional pts faucet).** 1000 pts base, ×1.6 per opened capsule
+  (same curve as the GoonCaps), next price printed on the control. It is a
+  guaranteed ticket: rarity and frame roll uniformly (20% / 25% each,
+  printed on the button), sourced from a random foe already on stage, in
+  queue or in history — that foe is kept to the gallery first, then the
+  usual Accept/Edit/Decline mint flow applies. Capture remains the
+  guaranteed-name path; the capsule trades pts for a surprise frame.
 - **Value ladder.** A card's worth is its printed valuation (rarity from
   clicks+price, §4), realized two ways: duels wager it (commit→reveal,
   loser gifts — §10f) and the Community Market cashes it out to g$ at the

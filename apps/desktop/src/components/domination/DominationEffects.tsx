@@ -550,7 +550,6 @@ export function DominationEffects({ identity }: { identity: OrbitIdentity | null
         <div className="fixed bottom-8 left-1/2 z-[var(--z-toast)] max-w-md -translate-x-1/2" onClick={() => removeEffect(messageEffect.id)}>
           <div className={cn(CHROME.overlayPanel, 'p-6 text-center', MOTION.keyframe.slideUp)}>
             <p className={cn(TYPE.sub, COLOR.fg, 'text-balance')}>{messageEffect.data.text}</p>
-            <p className={cn(TYPE.caption, COLOR.muted, 'mt-2')}>Click to dismiss</p>
           </div>
         </div>
       )}

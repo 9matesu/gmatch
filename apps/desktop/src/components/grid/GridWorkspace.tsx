@@ -24,7 +24,8 @@ import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { CAPTURE_SHARD_COST, nextDryKos, type MintTicket } from '../../game/mint'
+import { CAPTURE_SHARD_COST, capsulePrice, nextDryKos, type MintTicket } from '../../game/mint'
+import { CAPSULE_ODDS_LABEL } from '../../game/cardDrop'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
 import { getCurrentIdentity } from '../../hooks/useIdentity'
@@ -290,6 +291,9 @@ export default function GridWorkspace({
   // Read-only projection the ban picker needs. Every readout is owned by the
   // sidebar's STATS section; the rarity chip lives on the picture itself.
   const current = useGame((s) => s.current)
+  const points = useGame((s) => s.points)
+  const capsulesOpened = useGame((s) => s.capsulesOpened)
+  const capsuleTickets = useGame((s) => s.capsuleTickets)
   const shards = useGame((s) => s.shards)
   const userExcludes = useGame((s) => s.userExcludes)
   const banTag = useGame((s) => s.banTag)
@@ -388,6 +392,14 @@ export default function GridWorkspace({
   const editedTicketRef = useRef<{ id: string; source?: string; capture?: boolean } | null>(null)
   const unregisterForgeRef = useRef<(() => void) | null>(null)
   const handleKo = useCallback((minted: boolean) => setDryKos((d) => nextDryKos(d, minted)), [])
+
+  // Capsule tickets bought anywhere (here or the caps tab) land in the tray:
+  // drain the store queue once, the same way store toasts are drained below.
+  useEffect(() => {
+    if (capsuleTickets.length === 0) return
+    const pending = useGame.getState().drainCapsuleTickets()
+    if (pending.length > 0) setTickets((prev) => [...prev, ...pending])
+  }, [capsuleTickets])
   // The shell's AgeGateModal is the single 18+ gate (plan 5.5): mirror it
   // into the clicker store so the feed and the click game unlock together.
   useEffect(() => {
@@ -618,6 +630,15 @@ export default function GridWorkspace({
     })
   }, [handleEdit, toast])
 
+  // Optional pts capsule next to the guaranteed Capture: buyCapsule debits,
+  // adds the gallery row and queues the ticket; the drain effect above shows it.
+  const capsuleCost = capsulePrice(capsulesOpened)
+  const capsuleNextPrice = capsulePrice(capsulesOpened + 1)
+  const openCapsule = useCallback(() => {
+    playPress(790)
+    useGame.getState().buyCapsule()
+  }, [])
+
   const openGallery = () => {
     playPress(750)
     setGalleryOpen(true)
@@ -678,6 +699,18 @@ export default function GridWorkspace({
             >
               <Camera size={14} weight="bold" />
               Capture · {CAPTURE_SHARD_COST}
+            </button>
+            <button
+              type="button"
+              data-testid="clicker-capsule"
+              aria-label={`Buy a capsule for ${capsuleCost} pts — guaranteed mint ticket. ${CAPSULE_ODDS_LABEL}. Next price ${capsuleNextPrice} pts`}
+              title={`Capsule — ${capsuleCost} pts, guaranteed ticket. ${CAPSULE_ODDS_LABEL}. Next price ${capsuleNextPrice} pts`}
+              disabled={points < capsuleCost}
+              onClick={openCapsule}
+              className="relative flex flex-col items-center justify-center gap-0 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold leading-tight text-retro-fg cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 after:absolute after:-inset-[10px] after:content-['']"
+            >
+              <span>Capsule · {capsuleCost.toLocaleString('en-US')}</span>
+              <span className="text-2xs font-medium">{CAPSULE_ODDS_LABEL}</span>
             </button>
           </div>
         )}

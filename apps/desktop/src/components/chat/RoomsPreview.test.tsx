@@ -38,7 +38,7 @@ describe('RoomsPreview', () => {
     )
     fireEvent.click(screen.getByText('sealed room'))
     expect(onOpenRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', kind: 'room' }))
-    fireEvent.click(screen.getByText('Open rooms →'))
+    fireEvent.click(screen.getByRole('button', { name: /open rooms/i }))
     expect(onOpenAll).toHaveBeenCalled()
   })
 })

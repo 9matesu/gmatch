@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { OrbitIdentity } from '@orbit/crypto'
-import { Check, Image as ImageIcon, X } from 'lucide-react'
+import { Check, Image as ImageIcon, X } from '@phosphor-icons/react'
 import type { FeedingMatch } from '../../../game/feedingChallenge'
 import type { FeedingChallengeApi } from '../../../hooks/useFeedingChallenge'
 import { announceHeldObjects, registerLocalObject, sha256HexBlob } from '../../../utils/p2pSwarm'
@@ -141,7 +141,7 @@ export function FeedingChallengeHost({
                   : phase === 'revealed' ? 'Correct' : 'Round lost'}
               </span>
               {(phase === 'revealed' || phase === 'round_over') && (
-                <Button variant="primary" size="sm" loading={api.busy} onClick={() => match && api.advance(match.id)}>
+                <Button variant="primary" size="sm" className="min-h-11" loading={api.busy} onClick={() => match && api.advance(match.id)}>
                   Next round
                 </Button>
               )}
@@ -159,10 +159,10 @@ export function FeedingChallengeHost({
                 <div className={classes(MONO, TYPE.caption, COLOR.muted)}>Answer</div>
                 <div className={classes(TYPE.base, WEIGHT.semibold, COLOR.fg)}>{match?.lastAnswer}</div>
                 <div className={classes('flex', GAP[2])}>
-                  <Button variant="primary" loading={api.busy} onClick={() => match && api.verdict(match.id, true)}>
+                  <Button variant="primary" className="min-h-11" loading={api.busy} onClick={() => match && api.verdict(match.id, true)}>
                     <Check className={ICON.sm} /> Approve
                   </Button>
-                  <Button variant="danger" disabled={api.busy} onClick={() => match && api.verdict(match.id, false)}>
+                  <Button variant="danger" className="min-h-11" disabled={api.busy} onClick={() => match && api.verdict(match.id, false)}>
                     <X className={ICON.sm} /> Reject
                   </Button>
                 </div>
@@ -200,7 +200,7 @@ export function FeedingChallengeHost({
       </DropZone>
       {preview && (
         <Stage>
-          <img src={preview} alt="Selected picture" className="h-full w-full object-contain" />
+          <img src={preview} alt="Selected picture" className="h-full w-full object-contain" onError={(e) => { e.currentTarget.style.display = 'none' }} />
         </Stage>
       )}
       {!match && (
@@ -222,6 +222,7 @@ export function FeedingChallengeHost({
       </label>
       <Button
         variant="primary"
+        className="min-h-11"
         loading={api.busy}
         disabled={match?.phase === 'invited'}
         onClick={() => void submit()}

@@ -15,6 +15,9 @@ import {
   ChevronRight,
   Trash2,
   Link2,
+  Play,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import { useMediaPicker } from '../media/MediaPickerModal';
 import { selectionToFile, type MediaSelection } from '../media/picker';
@@ -846,7 +849,7 @@ function addLinkToCaption(raw: string): void {
               <div className={`relative w-full rounded-xl overflow-hidden ${COLOR.canvasSurface} flex items-center justify-center border border-edge group`}>
                 {currentMedia.isVideoPage ? (
                   <div className="w-full aspect-video flex flex-col items-center justify-center gap-2 p-4 text-center">
-                    <span className={`w-10 h-10 rounded-full ${COLOR.canvasSurface} border border-edge flex items-center justify-center text-retro-fg ${TYPE.body} font-black`}>▶</span>
+                    <span className={`w-10 h-10 rounded-full ${COLOR.canvasSurface} border border-edge flex items-center justify-center text-retro-fg`}><Play className="w-4 h-4" aria-hidden="true" /></span>
                     <span className={`${TYPE.body} font-semibold text-retro-fg`}>Video link attached</span>
                     <span className={`${TYPE.caption} text-retro-muted break-all max-w-full`}>
                       {(currentMedia.originalUrl || currentMedia.previewUrl).slice(0, 80)}
@@ -896,18 +899,20 @@ function addLinkToCaption(raw: string): void {
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label="Previous media"
                       onClick={() => { playPress(750); setActiveMediaIndex((prev) => (prev > 0 ? prev - 1 : mediaList.length - 1)); }}
-                      className={`absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full p-0 ${COLOR.scrim}`}
+                      className={`absolute left-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full p-0 ${COLOR.scrim}`}
                     >
-                      <ChevronLeft className="w-5 h-5" />
+                      <ChevronLeft className="w-5 h-5" aria-hidden="true" />
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label="Next media"
                       onClick={() => { playPress(750); setActiveMediaIndex((prev) => (prev < mediaList.length - 1 ? prev + 1 : 0)); }}
-                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full p-0 ${COLOR.scrim}`}
+                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full p-0 ${COLOR.scrim}`}
                     >
-                      <ChevronRight className="w-5 h-5" />
+                      <ChevronRight className="w-5 h-5" aria-hidden="true" />
                     </Button>
                   </>
                 )}
@@ -935,7 +940,7 @@ function addLinkToCaption(raw: string): void {
                         }`}
                     >
                       {m.isVideoPage ? (
-                        <span className={`w-full h-full flex items-center justify-center bg-glass-w12 text-retro-fg ${TYPE.body} font-black`}>▶</span>
+                        <span className={`w-full h-full flex items-center justify-center bg-glass-w12 text-retro-fg`}><Play className="w-4 h-4" aria-hidden="true" /></span>
                       ) : itemLooksVideo(m) ? (
                         <video src={m.previewUrl} muted className="w-full h-full object-cover" />
                       ) : (
@@ -953,20 +958,22 @@ function addLinkToCaption(raw: string): void {
                       size="sm"
                       onClick={() => moveMedia(activeMediaIndex, activeMediaIndex - 1)}
                       disabled={activeMediaIndex === 0}
-                      className="px-2 py-1 font-mono"
+                      className="min-h-11 min-w-11 px-2 py-1 font-mono"
                       title="Move photo left"
+                      aria-label="Move photo left"
                     >
-                      ←
+                      <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                     </Button>
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={() => moveMedia(activeMediaIndex, activeMediaIndex + 1)}
                       disabled={activeMediaIndex === mediaList.length - 1}
-                      className="px-2 py-1 font-mono"
+                      className="min-h-11 min-w-11 px-2 py-1 font-mono"
                       title="Move photo right"
+                      aria-label="Move photo right"
                     >
-                      →
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </Button>
                   </div>
                 </div>

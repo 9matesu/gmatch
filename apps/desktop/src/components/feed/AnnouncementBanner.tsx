@@ -61,7 +61,7 @@ export function AnnouncementBanner({ announcement }: { announcement: Announcemen
         type="button"
         onClick={dismiss}
         aria-label="Dismiss announcement"
-        className="shrink-0 cursor-pointer rounded-md p-1 text-retro-muted transition-colors hover:bg-glass-w10 hover:text-retro-fg"
+        className="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md p-1 text-retro-muted transition-colors hover:bg-glass-w10 hover:text-retro-fg"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>

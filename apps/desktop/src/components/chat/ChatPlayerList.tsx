@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Users, X, MessageSquare, Swords } from 'lucide-react';
+import { MagnifyingGlass, Users, X, ChatCircle, Sword } from '@phosphor-icons/react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import { generateFallbackName, type User } from '@orbit/shared';
 import { playPress } from '../../utils/sounds';
@@ -314,7 +314,7 @@ export function ChatPlayerList({
           aria-expanded={!collapsed}
           aria-label={collapsed ? 'Expand players' : 'Collapse players'}
           title={collapsed ? 'Expand players' : 'Collapse players'}
-          className="flex items-center gap-2 min-w-0 cursor-pointer disabled:cursor-default text-left"
+          className="flex min-h-11 items-center gap-2 min-w-0 cursor-pointer disabled:cursor-default text-left"
         >
           <Users className="w-4 h-4 text-retro-muted shrink-0" />
           {!collapsed && (
@@ -342,7 +342,7 @@ export function ChatPlayerList({
       {/* Quick Search */}
       <div className="p-2.5 border-b border-edge shrink-0">
         <div className="flex items-center gap-2 bg-surface-raised border border-edge rounded-md px-2.5 py-1.5 text-xs text-retro-body">
-          <Search className="w-3.5 h-3.5 text-retro-muted shrink-0" />
+          <MagnifyingGlass className="w-3.5 h-3.5 text-retro-muted shrink-0" />
           <input
             type="text"
             aria-label="Search players"
@@ -355,7 +355,7 @@ export function ChatPlayerList({
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="text-retro-muted hover:text-retro-fg cursor-pointer p-0.5"
+              className="relative after:absolute after:-inset-[10px] after:content-[''] text-retro-muted hover:text-retro-fg cursor-pointer p-0.5"
               aria-label="Clear player search"
             >
               <X className="w-3 h-3" />
@@ -463,9 +463,9 @@ export function ChatPlayerList({
                         playPress(800);
                         onMessagePlayer?.({ orbitId: player.id, name: player.display_name, pfp });
                       }}
-                      className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w12 cursor-pointer"
+                      className="min-h-11 min-w-11 p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w12 cursor-pointer"
                     >
-                      <MessageSquare className="w-3.5 h-3.5" />
+                      <ChatCircle className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
@@ -478,9 +478,9 @@ export function ChatPlayerList({
                         playPress(820);
                         onInvitePlayer?.(player.id);
                       }}
-                      className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w12 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                      className="min-h-11 min-w-11 p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w12 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                     >
-                      <Swords className="w-3.5 h-3.5" />
+                      <Sword className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 )}

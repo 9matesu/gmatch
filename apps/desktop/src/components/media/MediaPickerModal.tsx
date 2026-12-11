@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, FolderOpen, Image as ImageIcon, LinkIcon, Loader2, UploadCloud, X } from 'lucide-react';
+import { Camera, FolderOpen, Image as ImageIcon, Link as LinkIcon, CircleNotch, CloudArrowUp, X } from '@phosphor-icons/react';
 import { CameraCapture } from '../CameraCapture';
 import { useGame } from '../../game/store';
 import type { GalleryImage } from '../../game/types';
@@ -21,7 +21,7 @@ import { resolveGalleryTileUrl, useKeepsakeLocalUrls } from '../grid/IdleGallery
 import { resolveContentAddressedMedia } from '../../utils/contentAddressedMedia';
 import { resolveXStatusMedia, xStatusApiUrl } from '../../utils/xVideoUrl';
 import { registerLocalObject } from '../../utils/p2pSwarm';
-import { Button, Input } from '../../ui/kit';
+import { Button, Input, useOverlayLayer } from '../../ui/kit';
 import { COLOR, classes } from '../../ui/tokens';
 import {
   fileAccepted,
@@ -38,10 +38,15 @@ type Pending =
 
 /** Small preview surface shared by all panes: img for stills, video for mp4/webm. */
 function Preview({ url, isVideo }: { url: string; isVideo: boolean }) {
-  if (isVideo) {
-    return <video src={url} controls muted playsInline className="max-h-56 w-auto max-w-full rounded-lg bg-retro-bg" />;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [url, isVideo]);
+  if (failed) {
+    return <div className="flex h-32 items-center justify-center text-2xs text-retro-muted">No preview</div>;
   }
-  return <img src={url} alt="Selected media preview" className="max-h-56 w-auto max-w-full rounded-lg object-contain bg-retro-bg" />;
+  if (isVideo) {
+    return <video src={url} controls muted playsInline className="max-h-56 w-auto max-w-full rounded-lg bg-retro-bg" onError={() => setFailed(true)} />;
+  }
+  return <img src={url} alt="Selected media preview" className="max-h-56 w-auto max-w-full rounded-lg object-contain bg-retro-bg" onError={() => setFailed(true)} />;
 }
 
 export function MediaPickerPanel({
@@ -69,6 +74,7 @@ export function MediaPickerPanel({
   const [urlInput, setUrlInput] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [busyKeepId, setBusyKeepId] = useState<string | null>(null);
+  const [brokenSrcById, setBrokenSrcById] = useState<ReadonlyMap<string, string>>(new Map());
   const [selectedKeepId, setSelectedKeepId] = useState<string | null>(null);
   // Browse pane renders a bounded window and grows on demand: mounting every
   // keepsake tile (each a vault-fetched <img>/<video>) at once is what made
@@ -320,7 +326,7 @@ export function MediaPickerPanel({
         setPane(p);
         setError(null);
       }}
-      className={classes('rounded-full', pane === p && COLOR.glassW12)}
+      className={classes('min-h-11 rounded-full', pane === p && COLOR.glassW12)}
     >
       <Icon className="w-3.5 h-3.5" />
       <span>{label}</span>
@@ -347,7 +353,7 @@ export function MediaPickerPanel({
           size="sm"
           onClick={onClose}
           aria-label="Close media picker"
-          className="p-1"
+          className="min-h-11 min-w-11 p-1"
         >
           <X className="w-4 h-4" />
         </Button>
@@ -355,7 +361,7 @@ export function MediaPickerPanel({
 
       <div className={`flex items-center gap-1.5 ${compact ? 'px-3 py-1.5' : 'px-4 py-2'} border-b border-edge`}>
         {sources.includes('browse') && tabBtn('browse', 'Your media', FolderOpen)}
-        {sources.includes('upload') && tabBtn('upload', 'Upload', UploadCloud)}
+        {sources.includes('upload') && tabBtn('upload', 'Upload', CloudArrowUp)}
         {sources.includes('url') && tabBtn('url', 'Paste URL', LinkIcon)}
         {sources.includes('camera') && tabBtn('camera', 'Camera', Camera)}
       </div>
@@ -389,7 +395,7 @@ export function MediaPickerPanel({
                     const selected = selectedKeepId === g.id && pending?.kind === 'file' && pending.source === 'browse';
                     const src = tileUrl(g);
                     // No local bytes and no preview: an empty tile is honest.
-                    const unresolvable = !src;
+                    const unresolvable = !src || brokenSrcById.get(g.id) === src;
                     return (
                       <Button
                         key={g.id}
@@ -402,21 +408,19 @@ export function MediaPickerPanel({
                       >
                         {busyKeepId === g.id ? (
                           <span className="absolute inset-0 flex items-center justify-center">
-                            <Loader2 className="w-5 h-5 animate-spin text-retro-accent" />
+                            <CircleNotch className="w-5 h-5 animate-spin text-retro-accent" />
                           </span>
                         ) : unresolvable ? (
                           <span className="absolute inset-0 flex items-center justify-center text-2xs text-retro-muted">No local copy</span>
                         ) : video ? (
-                          <video src={src} muted preload="metadata" className="w-full h-full object-cover" />
+                          <video src={src} muted preload="metadata" className="w-full h-full object-cover" onError={() => setBrokenSrcById((prev) => new Map(prev).set(g.id, src))} />
                         ) : (
                           <img
                             src={src}
                             alt={g.tags?.[0] || 'keepsake'}
                             loading="lazy"
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).style.opacity = '0.15';
-                            }}
+                            onError={() => setBrokenSrcById((prev) => new Map(prev).set(g.id, src))}
                           />
                         )}
                         {selected && (
@@ -433,7 +437,7 @@ export function MediaPickerPanel({
                     variant="secondary"
                     size="sm"
                     onClick={() => setVisibleCount((c) => c + PAGE)}
-                    className="w-full"
+                    className="min-h-11 w-full"
                   >
                     Load more ({filteredGallery.length - shownGallery.length} left)
                   </Button>
@@ -447,7 +451,16 @@ export function MediaPickerPanel({
 
           {pane === 'upload' && (
             <div
+              role="button"
+              tabIndex={0}
+              aria-label="Upload media"
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragOver(true);
@@ -462,7 +475,7 @@ export function MediaPickerPanel({
                 dragOver ? 'border-retro-accent bg-glass-w10' : `border-edge hover:border-retro-accent ${COLOR.canvasSurface}`
               }`}
             >
-              <UploadCloud className="w-7 h-7 text-retro-muted" />
+              <CloudArrowUp className="w-7 h-7 text-retro-muted" />
               <p className="text-xs font-bold text-retro-body">Drop a file, click to browse, or paste from the clipboard</p>
               <span className="text-2xs text-retro-muted">{accept.join(' or ')}</span>
               <input
@@ -494,11 +507,10 @@ export function MediaPickerPanel({
                   placeholder="https://…"
                   className="flex-1"
                 />
-                <Button variant="primary" size="sm" onClick={previewUrlInput}>
+                <Button variant="primary" size="sm" className="min-h-11" onClick={previewUrlInput}>
                   Preview
                 </Button>
               </div>
-              <p className="text-2xs text-retro-muted">The media is previewed before it is attached — broken links are caught here.</p>
             </div>
           )}
 
@@ -518,6 +530,7 @@ export function MediaPickerPanel({
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="min-h-11"
                   onClick={() => {
                     setSelectedKeepId(null);
                     setPending(null);
@@ -525,7 +538,7 @@ export function MediaPickerPanel({
                 >
                   Clear
                 </Button>
-                <Button variant="primary" size="sm" onClick={confirm}>
+                <Button variant="primary" size="sm" className="min-h-11" onClick={confirm}>
                   Use this media
                 </Button>
               </div>
@@ -550,9 +563,11 @@ export function MediaPickerModal({
   onPick: (sel: MediaSelection) => void;
   onClose: () => void;
 }) {
+  const { zIndex } = useOverlayLayer(true, onClose, 'var(--z-picker)');
   return (
     <div
-      className="fixed inset-0 z-[var(--z-picker)] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none font-sans"
+      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none font-sans"
+      style={{ zIndex }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

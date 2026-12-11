@@ -1,6 +1,7 @@
 "use client";
 
-import { X } from 'lucide-react';
+import { X } from '@phosphor-icons/react';
+import { useOverlayLayer } from '../../ui/kit';
 import { NotificationCenter, type NotificationCenterProps } from './NotificationCenter';
 import { CHROME, classes, COLOR, ICON, RECIPE, SHADOW } from '../../ui/tokens';
 
@@ -22,10 +23,12 @@ export function NotificationSidebar({
   onClose: () => void;
   notifications?: NotificationCenterProps;
 }) {
+  const { zIndex } = useOverlayLayer(open, onClose);
   if (!open) return null;
   return (
     <div
-      className={classes('fixed inset-0 z-[var(--z-modal)] flex justify-start', COLOR.scrimSoft, 'animate-orbit-fade-in')}
+      className={classes('fixed inset-0 flex justify-start', COLOR.scrimSoft, 'animate-orbit-fade-in')}
+      style={{ zIndex }}
       onClick={onClose}
     >
       <aside
@@ -44,7 +47,7 @@ export function NotificationSidebar({
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className={CHROME.iconButton}
+            className={classes(CHROME.iconButton, 'min-h-11 min-w-11')}
           >
             <X className={ICON.md} />
           </button>

@@ -3,20 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Trophy,
-  Gamepad2,
+  GameController,
   Flame,
-  MessageSquare,
+  ChatCircle,
   Bell,
   Check,
-  LogIn,
+  SignIn,
   Heart,
   UserPlus,
-  Sparkles,
+  Sparkle,
   ShoppingBag,
   X,
-  AtSign,
+  At,
   Users,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { groupNotifications, groupTitle, groupItemIds, groupTarget, type NotifItem } from "../utils/groupNotifications";
 import type { AppNotification, NotificationTarget } from "../utils/notifications";
 import { playPress } from "../utils/sounds";
@@ -72,22 +72,22 @@ export interface NotificationsPanelProps {
 }
 
 const TYPE_ICONS: Record<string, React.ReactNode> = {
-  match_invite: <Gamepad2 className="w-4 h-4 text-success-fg" />,
+  match_invite: <GameController className="w-4 h-4 text-success-fg" />,
   match_result: <Trophy className="w-4 h-4 text-warning-fg" />,
-  pm: <MessageSquare className="w-4 h-4 text-info-fg" />,
+  pm: <ChatCircle className="w-4 h-4 text-info-fg" />,
   babecock_invite: <Flame className="w-4 h-4 text-danger-fg" />,
   babecock_start: <Flame className="w-4 h-4 text-danger-fg" />,
-  like: <Heart className="w-4 h-4 text-danger-fg fill-danger" />,
-  comment: <MessageSquare className="w-4 h-4 text-info-fg" />,
+  like: <Heart weight="fill" className="w-4 h-4 text-danger-fg fill-danger" />,
+  comment: <ChatCircle className="w-4 h-4 text-info-fg" />,
   follow: <UserPlus className="w-4 h-4 text-chrome-lav" />,
-  card_received: <Sparkles className="w-4 h-4 text-warning-fg" />,
+  card_received: <Sparkle className="w-4 h-4 text-warning-fg" />,
   // Was missing: the group fold still folded these, but the row fell back to a
   // generic bell, so "bought your card" had no icon.
   card_purchase: <ShoppingBag className="w-4 h-4 text-success-fg" />,
-  reply: <MessageSquare className="w-4 h-4 text-info-fg" />,
+  reply: <ChatCircle className="w-4 h-4 text-info-fg" />,
   comment_like: <Heart className="w-4 h-4 text-danger-fg" />,
-  mention: <AtSign className="w-4 h-4 text-warning-fg" />,
-  dm: <MessageSquare className="w-4 h-4 text-info-fg" />,
+  mention: <At className="w-4 h-4 text-warning-fg" />,
+  dm: <ChatCircle className="w-4 h-4 text-info-fg" />,
   room: <Users className="w-4 h-4 text-chrome-lav" />,
   system: <Bell className="w-4 h-4 text-retro-muted" />,
 };
@@ -181,7 +181,7 @@ export function NotificationsPanel({
                 // cleared by opening the conversation, never dismissed.
                 if (peerItems.length > 0) onMarkLocalRead?.(peerItems.map((i) => i.key));
               }}
-              className="glass-action px-2 py-0.5 rounded text-2xs cursor-pointer text-retro-muted hover:text-retro-fg"
+              className="glass-action min-h-11 px-2 py-0.5 rounded text-2xs cursor-pointer text-retro-muted hover:text-retro-fg"
             >
               Mark all read
             </button>
@@ -194,7 +194,7 @@ export function NotificationsPanel({
                 onClose();
               }}
               aria-label="Close notifications"
-              className="p-1 rounded-md hover:bg-glass-w8 text-retro-muted hover:text-retro-fg cursor-pointer"
+              className="min-h-11 min-w-11 p-1 rounded-md hover:bg-glass-w8 text-retro-muted hover:text-retro-fg cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -237,7 +237,7 @@ export function NotificationsPanel({
                   )}
                   {typeof item.mentions === 'number' && item.mentions > 0 && (
                     <span className="mt-1 inline-flex items-center gap-1 text-2xs font-bold text-warning-fg">
-                      <AtSign className="w-3 h-3" />
+                      <At className="w-3 h-3" />
                       {item.mentions === 1 ? '1 mention' : `${item.mentions} mentions`}
                     </span>
                   )}
@@ -324,14 +324,14 @@ export function NotificationsPanel({
                     <button
                       type="button"
                       onClick={() => { onRespondInvite?.(inv.id, true); }}
-                      className="glass-action glass-action-primary flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+                      className="glass-action glass-action-primary flex min-h-11 items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
                     >
                       <Check className="w-3 h-3" /> Accept
                     </button>
                     <button
                       type="button"
                       onClick={() => { onRespondInvite?.(inv.id, false); }}
-                      className="glass-action px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                      className="glass-action min-h-11 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
                     >
                       Decline
                     </button>
@@ -347,7 +347,6 @@ export function NotificationsPanel({
             compact
             icon={<Bell className={FEEDBACK.icon} />}
             title="No notifications"
-            description="Likes, comments, replies, mentions, follows, duels and invites will appear here."
           />
         ) : (
           groups.map((g) => {
@@ -410,14 +409,14 @@ export function NotificationsPanel({
                           onRespondBabecock?.(inviteId, true);
                           onOpenBabecock?.();
                         }}
-                        className="glass-action glass-action-primary inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+                        className="glass-action glass-action-primary inline-flex min-h-11 items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
                       >
-                        <LogIn className="w-3 h-3" /> Accept &amp; join
+                        <SignIn className="w-3 h-3" /> Accept &amp; join
                       </button>
                       <button
                         type="button"
                         onClick={() => { onRespondBabecock?.(inviteId, false); }}
-                        className="px-2.5 py-1.5 rounded bg-surface-interactive border border-edge text-retro-body text-xs font-medium cursor-pointer"
+                        className="min-h-11 px-2.5 py-1.5 rounded bg-surface-interactive border border-edge text-retro-body text-xs font-medium cursor-pointer"
                       >
                         Decline
                       </button>

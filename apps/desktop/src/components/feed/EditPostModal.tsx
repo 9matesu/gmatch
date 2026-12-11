@@ -60,7 +60,7 @@ export function EditPostModal({
             type="button"
             onClick={onClose}
             aria-label="Close edit post"
-            className="p-1.5 rounded-full text-retro-muted hover:text-retro-fg hover:bg-glass-w8 transition-colors cursor-pointer"
+            className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-full text-retro-muted hover:text-retro-fg hover:bg-glass-w8 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -95,7 +95,7 @@ export function EditPostModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md text-xs font-semibold text-retro-muted hover:text-retro-fg hover:bg-glass-w8 transition-colors cursor-pointer"
+            className="min-h-11 px-3 py-1.5 rounded-md text-xs font-semibold text-retro-muted hover:text-retro-fg hover:bg-glass-w8 transition-colors cursor-pointer"
           >
             Cancel
           </button>
@@ -103,7 +103,7 @@ export function EditPostModal({
             type="button"
             onClick={submit}
             disabled={saving || unchanged}
-            className="px-3 py-1.5 rounded-md text-xs font-bold text-retro-bg bg-retro-accent hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+            className="min-h-11 px-3 py-1.5 rounded-md text-xs font-bold text-retro-bg bg-retro-accent hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>

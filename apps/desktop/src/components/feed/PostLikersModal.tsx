@@ -119,7 +119,7 @@ export function PostLikersModal({
               onClose();
             }}
             aria-label="Close"
-            className="p-1 rounded-full text-retro-muted hover:text-retro-fg cursor-pointer transition-colors"
+            className="flex min-h-11 min-w-11 items-center justify-center p-1 rounded-full text-retro-muted hover:text-retro-fg cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -149,7 +149,7 @@ export function PostLikersModal({
                     .catch(() => setError('Failed to load likes'))
                     .finally(() => setLoading(false));
                 }}
-                className="px-3 py-1 bg-glass-w12 border border-edge rounded text-retro-fg hover:bg-glass-w20 cursor-pointer"
+                className="min-h-11 px-3 py-1 bg-glass-w12 border border-edge rounded text-retro-fg hover:bg-glass-w20 cursor-pointer"
               >
                 Retry
               </button>

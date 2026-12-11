@@ -7,30 +7,28 @@ import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import { isDmRetrying, subscribeDmRetryChanges } from '../../utils/mail-dm';
 import { GroupMembersPopover, type GroupMember } from './GroupMembersPopover';
 import {
-  Send,
-  Search,
-  ChevronLeft,
-  MessageSquare,
+  PaperPlaneRight,
+  MagnifyingGlass,
+  CaretLeft,
+  ChatCircle,
   Users,
-  Gamepad2,
+  GameController,
   Globe,
   Plus,
   X,
   Copy,
-  Reply,
-  Trash2,
-  Flag,
-  CornerUpLeft,
-  Clock3,
-  ImagePlus,
-  Edit2,
-  CheckCheck,
-  Check,
+  ArrowBendUpLeft,
   Trash,
+  Flag,
+  Clock,
+  Images,
+  PencilSimple,
+  Checks,
+  Check,
   Lock,
-  LogOut,
-  Utensils,
-} from 'lucide-react';
+  SignOut,
+  ForkKnife,
+} from '@phosphor-icons/react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { User } from '@orbit/shared';
 import type { ChatMessage } from '../../hooks/useP2P';
@@ -1022,7 +1020,7 @@ export function GMatchDMs({
               onClick={() => { playPress(800); setShowNewGroup((v) => !v); }}
               title="New group"
               aria-label="New group"
-              className="p-1.5"
+              className="min-h-11 min-w-11 p-1.5"
             >
               <Plus className="w-4 h-4" />
             </Button>
@@ -1053,15 +1051,15 @@ export function GMatchDMs({
               ))}
             </div>
             <div className="flex gap-2">
-              <Button variant="primary" size="sm" onClick={submitNewGroup}>Create</Button>
-              <Button variant="secondary" size="sm" onClick={() => { setShowNewGroup(false); setNewGroupMembers(new Set()); }}>Cancel</Button>
+              <Button variant="primary" size="sm" className="min-h-11" onClick={submitNewGroup}>Create</Button>
+              <Button variant="secondary" size="sm" className="min-h-11" onClick={() => { setShowNewGroup(false); setNewGroupMembers(new Set()); }}>Cancel</Button>
             </div>
           </div>
         )}
 
         <div className="p-2.5 border-b border-edge shrink-0">
           <div className={FIELD.compactShell}>
-            <Search className="w-3.5 h-3.5 text-retro-muted shrink-0" />
+            <MagnifyingGlass className="w-3.5 h-3.5 text-retro-muted shrink-0" />
             <Input
               type="text"
               aria-label="Search conversations"
@@ -1084,7 +1082,7 @@ export function GMatchDMs({
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-medium text-retro-body truncate flex items-center gap-1"><Globe className="w-3 h-3 text-retro-muted" /> Lobby Lounge</span>
+                <span className="text-xs font-medium text-retro-body truncate flex items-center gap-1">Lobby Lounge</span>
                 <span className="text-2xs text-retro-muted shrink-0 tabular-nums">{lobbyMessages.length}</span>
               </div>
               <p className="text-xs truncate mt-0.5 text-retro-muted">{lastLobbyMsg}</p>
@@ -1097,11 +1095,11 @@ export function GMatchDMs({
             className={classes(BUTTON_FEEDBACK, 'w-full p-3 flex items-center gap-3 border-b text-left', COLOR.edge, COLOR.hoverW5, openTarget === 'queue' && COLOR.glassW8)}
           >
             <div className="relative w-10 h-10 rounded-full bg-surface-raised border border-edge text-retro-muted shrink-0 overflow-hidden flex items-center justify-center">
-              <Gamepad2 className="w-4 h-4" />
+              <GameController className="w-4 h-4" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-medium text-retro-body truncate flex items-center gap-1"><Gamepad2 className="w-3 h-3 text-retro-muted" /> Card Queue</span>
+                <span className="text-xs font-medium text-retro-body truncate flex items-center gap-1">Card Queue</span>
                 <span className="text-2xs text-retro-muted shrink-0 tabular-nums">{queueMessages.length}</span>
               </div>
               <p className="text-xs truncate mt-0.5 text-retro-muted">{lastQueueMsg}</p>
@@ -1140,7 +1138,7 @@ export function GMatchDMs({
                   onClick={() => { playPress(780); setShowNewRoom((v) => !v); }}
                   title="New room"
                   aria-label="New room"
-                  className="p-0.5"
+                  className="min-h-11 min-w-11 p-0.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </Button>
@@ -1155,7 +1153,7 @@ export function GMatchDMs({
                     aria-label="New room name"
                     className="flex-1 min-w-0"
                   />
-                  <Button variant="primary" size="sm" onClick={submitNewRoom}>Create</Button>
+                  <Button variant="primary" size="sm" className="min-h-11" onClick={submitNewRoom}>Create</Button>
                 </div>
               )}
               {rooms.map((r) => {
@@ -1205,7 +1203,6 @@ export function GMatchDMs({
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-medium text-retro-body truncate">{name}</div>
-                        <div className="text-2xs text-retro-muted">Send message</div>
                       </div>
                     </button>
                   );
@@ -1247,7 +1244,7 @@ export function GMatchDMs({
               };
 
               return (
-                <div key={peerId} onContextMenu={handleThreadContextMenu}>
+                <div key={peerId} className="relative" onContextMenu={handleThreadContextMenu}>
                   <button
                     type="button"
                     onClick={() => { playPress(800); setListMode(false); setPlayersCollapsed(false); onSelectGroup?.(null); onSelectRoom?.(null); onSelectPeer({ orbitId: peerId, name, pfp }); setDeleteThreadPeerId(null); }}
@@ -1289,7 +1286,7 @@ export function GMatchDMs({
                         variant="ghost"
                         size="sm"
                         onClick={() => { handleDeleteThread(peerId); setDeleteThreadPeerId(null); }}
-                        className={classes('w-full text-left', STATUS.danger)}
+                        className={classes('min-h-11 w-full text-left', STATUS.danger)}
                       >
                         Delete Conversation
                       </Button>
@@ -1316,10 +1313,11 @@ export function GMatchDMs({
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label="Back to conversations"
                   onClick={() => { playPress(700); setListMode(true); onSelectGroup?.(null); onBackToThreads?.(); }}
-                  className="md:hidden p-1"
+                  className="md:hidden min-h-11 min-w-11 p-1"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  <CaretLeft className="w-5 h-5" />
                 </Button>
 
                 <div className="w-8 h-8 rounded-full bg-surface-raised border border-edge shrink-0 overflow-hidden flex items-center justify-center text-xs font-medium text-retro-muted">
@@ -1330,7 +1328,7 @@ export function GMatchDMs({
                   ) : isLobbyGroup ? (
                     <Globe className="w-4 h-4" />
                   ) : isQueueGroup ? (
-                    <Gamepad2 className="w-4 h-4" />
+                    <GameController className="w-4 h-4" />
                   ) : activePmPeer ? (
                     <Avatar id={activePmPeer.orbitId} imageUrl={profilePics[activePmPeer.orbitId]} size={32} />
                   ) : (
@@ -1361,7 +1359,7 @@ export function GMatchDMs({
                     onClick={() => { playPress(840); setFeedingOpen(true); }}
                     className={classes('min-h-11 min-w-11 px-2 text-2xs', COLOR.accent)}
                   >
-                    <Utensils className={ICON.sm} aria-hidden="true" />
+                    <ForkKnife className={ICON.sm} aria-hidden="true" />
                     {feedingPrompt}
                   </Button>
                 )}
@@ -1377,9 +1375,9 @@ export function GMatchDMs({
                     title="Search this conversation"
                     aria-label="Search this conversation"
                     aria-expanded={searchOpen}
-                    className={classes('p-1.5', searchOpen && COLOR.accent)}
+                    className={classes('min-h-11 min-w-11 p-1.5', searchOpen && COLOR.accent)}
                   >
-                    <Search className="w-4 h-4" />
+                    <MagnifyingGlass className="w-4 h-4" />
                   </Button>
                 )}
                 {openTarget === 'room' && activeRoom && identity && activeRoom.ownerId !== identity.orbitId && onLeaveRoom && (
@@ -1389,9 +1387,9 @@ export function GMatchDMs({
                     onClick={() => { playPress(520); onLeaveRoom(activeRoom.id); onSelectRoom?.(null); setListMode(true); }}
                     title="Leave room"
                     aria-label="Leave room"
-                    className={classes('p-1.5', STATUS.danger)}
+                    className={classes('min-h-11 min-w-11 p-1.5', STATUS.danger)}
                   >
-                    <LogOut className="w-4 h-4" />
+                    <SignOut className="w-4 h-4" />
                   </Button>
                 )}
                 {canShowMembers && (
@@ -1402,7 +1400,7 @@ export function GMatchDMs({
                     title="Group members"
                     aria-label="Group members"
                     aria-expanded={showMembers}
-                    className={classes('p-1.5', showMembers && COLOR.accent)}
+                    className={classes('min-h-11 min-w-11 p-1.5', showMembers && COLOR.accent)}
                   >
                     <Users className="w-4 h-4" />
                   </Button>
@@ -1413,7 +1411,8 @@ export function GMatchDMs({
                     size="sm"
                     onClick={() => { playPress(800); onLeaveGroup(activeGroupId); onSelectGroup?.(null); setListMode(true); }}
                     title="Leave group"
-                    className={classes('p-1.5', STATUS.danger)}
+                    aria-label="Leave group"
+                    className={classes('min-h-11 min-w-11 p-1.5', STATUS.danger)}
                   >
                     <X className="w-4 h-4" />
                   </Button>
@@ -1487,10 +1486,9 @@ export function GMatchDMs({
                               {displayedMessages.length === 0 ? (
                 <FeedbackState
                   className="h-full my-auto select-none"
-                  icon={<MessageSquare className={FEEDBACK.icon} />}
-                  title={headerTitle}
+                  icon={<ChatCircle className={FEEDBACK.icon} />}
+                  title="No messages yet"
                   size="md"
-                  description="No messages yet."
                 />
               ) : (
                 <>
@@ -1501,7 +1499,7 @@ export function GMatchDMs({
                       size="sm"
                       onClick={handleLoadHistory}
                       disabled={loadingHistory}
-                    className="text-2xs"
+                    className="min-h-11 px-3 text-2xs"
                       >
                     {loadingHistory ? 'Loading…' : 'Load earlier messages'}
 </Button>
@@ -1544,8 +1542,7 @@ export function GMatchDMs({
                     <div key={row.key} className={`flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`}>
                       {!isOwn && (
                         <div
-                          className="w-7 h-7 rounded-full bg-surface-raised border border-edge text-retro-muted overflow-hidden flex items-center justify-center text-2xs font-medium shrink-0 mb-1 select-none cursor-pointer hover:ring-1 hover:ring-retro-accent/50"
-                          onClick={() => onOpenProfile?.(first.senderId)}
+                          className="w-7 h-7 rounded-full bg-surface-raised border border-edge text-retro-muted overflow-hidden flex items-center justify-center text-2xs font-medium shrink-0 mb-1 select-none"
                           title={senderName}
                         >
                           <Avatar id={first.senderId} imageUrl={pfp} size={28} />
@@ -1580,7 +1577,7 @@ export function GMatchDMs({
                             onSelect: () => copyMessage(msg.text),
                           });
                           if (!msg.deletedAt && onSendPm && activePmPeer) ctxItems.push({
-                            label: 'Reply', icon: <Reply className="w-3.5 h-3.5" />,
+                            label: 'Reply', icon: <ArrowBendUpLeft className="w-3.5 h-3.5" />,
                             onSelect: () => setReplyingTo(msg),
                           });
                           if (msg.attachmentUrl && !msg.attachmentMime?.startsWith('video/')) ctxItems.push({
@@ -1589,15 +1586,15 @@ export function GMatchDMs({
                             onSelect: () => void copyAttachmentImage(msg),
                           });
                           if (msg.attachmentUrl && onOpenImage) ctxItems.push({
-                            label: 'Open image', icon: <ImagePlus className="w-3.5 h-3.5" />,
+                            label: 'Open image', icon: <Images className="w-3.5 h-3.5" />,
                             onSelect: () => onOpenImage(msg),
                           });
                           if (isOwn && !msg.deletedAt && onEditMessage && activePmPeer) ctxItems.push({
-                            label: 'Edit message', icon: <Edit2 className="w-3.5 h-3.5" />, separatorBefore: true,
+                            label: 'Edit message', icon: <PencilSimple className="w-3.5 h-3.5" />, separatorBefore: true,
                             onSelect: () => setEditingMessage({ id: msg.id, text: msg.text }),
                           });
                           if (isOwn && onDeleteForEveryone && activePmPeer) ctxItems.push({
-                            label: 'Delete for everyone', icon: <Trash2 className="w-3.5 h-3.5" />, danger: true,
+                            label: 'Delete for everyone', icon: <Trash className="w-3.5 h-3.5" />, danger: true,
                             onSelect: () => void handleDeleteForEveryone(msg),
                           });
                           if (onDeleteMessage && activePmPeer) ctxItems.push({
@@ -1620,7 +1617,7 @@ export function GMatchDMs({
                             <div key={msg.id} data-message-row={msg.id} className={`group flex flex-col ${isOwn ? 'items-end' : 'items-start'} max-w-full`}>
                               {replyTarget && (
                                 <div className="text-2xs text-retro-muted px-2.5 py-1 mb-0.5 bg-glass-w5 rounded-md border border-edge truncate max-w-full w-fit">
-                                  <CornerUpLeft className="w-3 h-3 inline mr-1 text-retro-accent" />
+                                  <ArrowBendUpLeft className="w-3 h-3 inline mr-1 text-retro-accent" />
                                   {replyTarget.senderId === identity?.orbitId ? 'You' : displayNameFor(replyTarget.senderId)}: {replyTarget.text}
                                 </div>
                               )}
@@ -1658,6 +1655,7 @@ export function GMatchDMs({
                                       e.stopPropagation();
                                       onOpenImage?.(msg);
                                     }}
+                                    aria-label="Open image viewer"
                                     title="Open image viewer"
                                     className={classes(BUTTON_FEEDBACK, '-mx-1 -mt-1 mb-1.5 rounded-md overflow-hidden block', COLOR.canvas, msg.text ? '' : 'mb-0')}
                                   >
@@ -1679,8 +1677,8 @@ export function GMatchDMs({
                                       className="w-64"
                                       autoFocus
                                     />
-                                    <Button variant="primary" size="sm" onClick={() => handleEditMessage(msg)} className="text-2xs">Save</Button>
-                                    <Button variant="secondary" size="sm" onClick={() => setEditingMessage(null)} className="text-2xs">Cancel</Button>
+                                    <Button variant="primary" size="sm" onClick={() => handleEditMessage(msg)} className="min-h-11 text-2xs">Save</Button>
+                                    <Button variant="secondary" size="sm" onClick={() => setEditingMessage(null)} className="min-h-11 text-2xs">Cancel</Button>
                                   </div>
                                 ) : (
                                   <Linkify text={visibleText} />
@@ -1707,12 +1705,12 @@ export function GMatchDMs({
                                     )
                                   )}
                                   {isOwn && msg.courierStatus === 'sending' && (
-                                    <span title="Sending"><Clock3 className="w-3 h-3 text-retro-muted" /></span>
+                                    <span title="Sending"><Clock className="w-3 h-3 text-retro-muted" /></span>
                                   )}
                                   {/* "Seen" only from a real read watermark; a
                                       delivery ack is "Delivered", never "Seen". */}
                                   {isOwn && msg.readByRecipient ? (
-                                    <span title="Seen"><CheckCheck className="w-3 h-3 text-retro-accent" /></span>
+                                    <span title="Seen"><Checks className="w-3 h-3 text-retro-accent" /></span>
                                   ) : isOwn && msg.courierStatus === 'delivered' ? (
                                     <span title="Delivered"><Check className="w-3 h-3 text-retro-muted" /></span>
                                   ) : null}
@@ -1723,14 +1721,14 @@ export function GMatchDMs({
                                     isPendingDm(msg) ? (
                                       onDeleteMessage && (
                                         <Button variant="ghost" size="sm" onClick={() => cancelMessage(msg)}
-                                          title="Cancel send" aria-label="Cancel send" className="p-0.5">
+                                          title="Cancel send" aria-label="Cancel send" className="relative after:absolute after:-inset-[10px] after:content-[''] p-0.5">
                                           <X className="w-3 h-3" />
                                         </Button>
                                       )
                                     ) : (
                                       onDeleteForEveryone && (
                                         <Button variant="ghost" size="sm" onClick={() => cancelMessage(msg)}
-                                          title="Delete for everyone" aria-label="Delete for everyone" className="p-0.5">
+                                          title="Delete for everyone" aria-label="Delete for everyone" className="relative after:absolute after:-inset-[10px] after:content-[''] p-0.5">
                                           <X className="w-3 h-3" />
                                         </Button>
                                       )
@@ -1742,17 +1740,17 @@ export function GMatchDMs({
                                   menu is still there for right-click, but Edit/Delete
                                   must not need a right-click to discover. */}
                               {isOwn && !msg.deletedAt && openTarget === 'peer' && (onEditMessage || onDeleteForEveryone) && (
-                                <div className={`mt-0.5 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`mt-0.5 flex gap-0.5 opacity-100 sm:opacity-0 transition-opacity sm:group-hover:opacity-100 sm:focus-within:opacity-100 ${isOwn ? 'justify-end' : 'justify-start'}`}>
                                   {onEditMessage && activePmPeer && (
                                     <Button variant="ghost" size="sm" onClick={() => setEditingMessage({ id: msg.id, text: msg.text })}
                                       title="Edit message" aria-label="Edit message" className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
-                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <PencilSimple className="w-3.5 h-3.5" />
                                     </Button>
                                   )}
                                   {onDeleteForEveryone && activePmPeer && (
                                     <Button variant="ghost" size="sm" onClick={() => void handleDeleteForEveryone(msg)}
                                       title="Delete for everyone" aria-label="Delete this message for everyone" className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <Trash className="w-3.5 h-3.5" />
                                     </Button>
                                   )}
                                 </div>
@@ -1770,7 +1768,7 @@ export function GMatchDMs({
                                         onClick={() => reactOn(msg, emoji, !mine)}
                                         title={`${actors.length} reaction${actors.length === 1 ? '' : 's'}`}
                                         aria-pressed={mine}
-                                      className="px-1.5 py-0.5 rounded-full text-2xs"
+                                      className="min-h-11 px-2.5 py-0.5 rounded-full text-2xs"
                                         >
                                       {hash ? <EmoteGlyph code={emoji} hash={hash} identity={identity} /> : <span>{emoji}</span>} {actors.length}
 </Button>
@@ -1818,23 +1816,23 @@ export function GMatchDMs({
                     <option key={p.orbitId} value={p.name || p.orbitId} />
                   ))}
                 </datalist>
-                <Button variant="secondary" size="sm" onClick={() => void inviteRoomPeer()}>Invite</Button>
+                <Button variant="secondary" size="sm" className="min-h-11" onClick={() => void inviteRoomPeer()}>Invite</Button>
               </div>
             )}
 
             {replyingTo && (
               <div className="px-3 pt-2 flex items-center gap-2 text-xs text-retro-muted shrink-0 border-t border-edge">
-                <CornerUpLeft className="w-3.5 h-3.5" />
+                <ArrowBendUpLeft className="w-3.5 h-3.5" />
                 <span className="truncate">Replying to {replyingTo.senderId === identity?.orbitId ? 'you' : displayNameFor(replyingTo.senderId)}: {replyingTo.text}</span>
-                <Button variant="ghost" size="sm" onClick={() => setReplyingTo(null)} className="ml-auto p-0"><X className="w-3.5 h-3.5" /></Button>
+                <Button variant="ghost" size="sm" aria-label="Cancel reply" onClick={() => setReplyingTo(null)} className="ml-auto min-h-11 min-w-11 p-0"><X className="w-3.5 h-3.5" /></Button>
               </div>
             )}
 
             {pendingAttachment && (
               <div className="px-3 pt-2 flex items-center gap-2 text-xs text-retro-muted shrink-0 border-t border-edge">
-                <ImagePlus className="w-3.5 h-3.5" />
+                <Images className="w-3.5 h-3.5" />
                 <span className="truncate">Attachment ready to send</span>
-                <Button variant="ghost" size="sm" onClick={() => setPendingAttachment(null)} className="ml-auto p-0"><X className="w-3.5 h-3.5" /></Button>
+                <Button variant="ghost" size="sm" aria-label="Remove attachment" onClick={() => setPendingAttachment(null)} className="ml-auto min-h-11 min-w-11 p-0"><X className="w-3.5 h-3.5" /></Button>
               </div>
             )}
 
@@ -1853,7 +1851,7 @@ export function GMatchDMs({
                   <span className="text-2xs font-semibold uppercase tracking-wider text-retro-muted">
                     {cardPanel === 'stake' ? 'Choose your stake' : 'Share a card — display only'}
                   </span>
-                  <Button variant="ghost" size="sm" aria-label="Close card picker" onClick={() => { setCardPanel(null); setStakeMatchId(null); }}><X className="w-3 h-3" /></Button>
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11" aria-label="Close card picker" onClick={() => { setCardPanel(null); setStakeMatchId(null); }}><X className="w-3 h-3" /></Button>
                 </div>
                 <div className="max-h-40 overflow-y-auto overscroll-contain styled-scrollbar space-y-1">
                   {ownedCards.length === 0 ? (
@@ -1866,7 +1864,7 @@ export function GMatchDMs({
                           {(card.tags || []).join(' · ')} · {card.rarity} · {card.value}
                         </span>
                       </div>
-                      <Button size="sm" variant="primary" onClick={() => cardPanel === 'stake'
+                      <Button size="sm" variant="primary" className="min-h-11" onClick={() => cardPanel === 'stake'
                         ? void beginWager(card, stakeMatchId ?? undefined)
                         : void shareCard(card)}>
                         {cardPanel === 'stake' ? 'Stake' : 'Share'}
@@ -1881,7 +1879,7 @@ export function GMatchDMs({
               <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-2xs font-semibold uppercase tracking-wider text-retro-muted">Card wager</span>
-                  <Button variant="ghost" size="sm" aria-label="Close wager" onClick={() => {
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11" aria-label="Close wager" onClick={() => {
                     setWagerOpen(false);
                     setWager(null);
                     const matchId = wager?.matchId ?? incomingCommit?.matchId;
@@ -1902,14 +1900,14 @@ export function GMatchDMs({
                     <div className="flex items-center gap-2">
                       <span className="truncate text-2xs text-retro-muted">{wager.share.name} · {wager.share.value}</span>
                       {wagerResult && wagerResult !== 'invalid' && (
-                        <Button size="sm" variant="secondary" onClick={() => setGiftOpen(true)}>Send card</Button>
+                        <Button size="sm" variant="secondary" className="min-h-11" onClick={() => setGiftOpen(true)}>Send card</Button>
                       )}
                     </div>
                   </>
                 ) : incomingCommit ? (
                   <div className="flex items-center gap-2">
                     <span className="truncate text-2xs text-retro-body">{displayNameFor(activePmPeer.orbitId)} staked a card</span>
-                    <Button size="sm" variant="primary" onClick={() => {
+                    <Button size="sm" variant="primary" className="min-h-11" onClick={() => {
                       void loadCards(); setCardPanel('stake'); setStakeMatchId(incomingCommit.matchId);
                     }}>Accept</Button>
                   </div>
@@ -1924,8 +1922,8 @@ export function GMatchDMs({
               <div className="px-3 py-2 border-t border-edge bg-glass-w8 shrink-0 flex items-center gap-2">
                 <Input value={emoteKeyDraft} onChange={(e) => setEmoteKeyDraft(e.target.value)}
                   placeholder=":key:" aria-label="Emote key" className="w-24" />
-                <Button size="sm" variant="primary" onClick={() => void addEmote()}>Choose JPEG</Button>
-                <Button size="sm" variant="ghost" aria-label="Close emote editor" onClick={() => { setEmotePanel(false); setEmoteKeyDraft(''); }}><X className="w-3 h-3" /></Button>
+                <Button size="sm" variant="primary" className="min-h-11" onClick={() => void addEmote()}>Choose JPEG</Button>
+                <Button size="sm" variant="ghost" className="min-h-11 min-w-11" aria-label="Close emote editor" onClick={() => { setEmotePanel(false); setEmoteKeyDraft(''); }}><X className="w-3 h-3" /></Button>
                 <span className="truncate text-2xs text-retro-muted">≤10 KB · JPEG · stored on this device</span>
               </div>
             )}
@@ -1957,9 +1955,10 @@ export function GMatchDMs({
                   }
                   }}
                   title="Attach an image or video — or just paste one"
-                className="p-2"
+                  aria-label="Attach an image or video"
+                className="min-h-11 min-w-11 p-2"
                   >
-                <ImagePlus className="w-4 h-4" />
+                <Images className="w-4 h-4" />
 </Button>
               ) : null}
               {(openTarget === 'peer' || isQueueGroup) && (
@@ -1969,7 +1968,7 @@ export function GMatchDMs({
                   title="Share a card (display only)"
                   aria-label="Share a card"
                   onClick={() => { playPress(840); void loadCards(); setCardPanel('share'); }}
-                  className="px-2 text-2xs"
+                  className="min-h-11 px-2 text-2xs"
                 >
                   Card
                 </Button>
@@ -1981,7 +1980,7 @@ export function GMatchDMs({
                   title="Wager a card over sealed DM"
                   aria-label="Wager a card"
                   onClick={() => { playPress(840); void loadCards(); setWagerOpen(true); }}
-                  className={classes('px-2 text-2xs', wagerOpen && COLOR.accent)}
+                  className={classes('min-h-11 px-2 text-2xs', wagerOpen && COLOR.accent)}
                 >
                   Wager
                 </Button>
@@ -1996,7 +1995,7 @@ export function GMatchDMs({
                   onClick={() => { playPress(840); setFeedingOpen(true); }}
                   className="min-h-11 min-w-11 p-2"
                 >
-                  <Utensils className={ICON.md} aria-hidden="true" />
+                  <ForkKnife className={ICON.md} aria-hidden="true" />
                 </Button>
               )}
               <div className={classes(FIELD.shell, 'flex-1 flex items-center gap-2 text-xs focus-within:border-retro-accent')}>
@@ -2049,9 +2048,9 @@ export function GMatchDMs({
                 aria-label="Send message"
                 title="Send message"
               disabled={!inputText.trim() && !pendingAttachment}
-                className="p-2"
+                className="min-h-11 min-w-11 p-2"
               >
-<Send className="w-4 h-4" />
+<PaperPlaneRight className="w-4 h-4" />
 </Button>
               </>
               )}
@@ -2060,10 +2059,9 @@ export function GMatchDMs({
         ) : (
           <FeedbackState
             className="flex-1"
-            icon={<MessageSquare className={FEEDBACK.icon} />}
+            icon={<ChatCircle className={FEEDBACK.icon} />}
             title="Messages"
             size="lg"
-            description="Select a conversation."
           />
         )}
       </div>

@@ -166,7 +166,7 @@ export function CardTile({
 
   return (
     <div
-      className="relative"
+      className="group relative"
       onContextMenu={(e) => {
         if (cardItems.length === 0) return
         e.preventDefault()
@@ -210,8 +210,11 @@ export function CardTile({
           )}
         </div>
 
-        {/* Expiry timer + selection checkbox (bottom-right). */}
+        {/* Expiry timer + selection checkbox (bottom-right). The VIDEO badge
+            rides in this row: standalone it sat on the same corner and
+            covered the expiry chip and the select target. */}
         <div className={classes('absolute bottom-2 right-2 flex items-center', GAP[1], 'z-20')}>
+          {isVid && <MediaBadge />}
           {minsLeft !== null && minsLeft > 0 && (
             <span className={classes(TYPE.caption, MONO, WEIGHT.medium, PADDING_X[1.5], 'py-0.5', RADIUS.chip, COLOR.scrim, 'text-warning-fg border border-warning/30 backdrop-blur-xs flex items-center', GAP[1])}>
               <Clock className={ICON.sm} />
@@ -227,10 +230,10 @@ export function CardTile({
                 e.stopPropagation()
                 onSelect?.(item.id)
               }}
-              className={classes('size-5 flex items-center justify-center', RADIUS.chip, 'border cursor-pointer', MOTION.transition.micro,
+              className={classes('relative size-5 flex items-center justify-center', RADIUS.chip, 'border cursor-pointer after:absolute after:-inset-3 after:content-[""]', MOTION.transition.micro,
                 selected
                   ? classes(COLOR.interactive, COLOR.edge, COLOR.fg, SHADOW.large)
-                  : classes(COLOR.scrim, COLOR.edge, 'opacity-0 group-hover:opacity-100 text-transparent hover:border-edge'),
+                  : classes(COLOR.scrim, COLOR.edge, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-transparent hover:border-edge'),
               )}
             >
               <Check className={classes(ICON.sm, 'stroke-[3]')} />
@@ -238,7 +241,6 @@ export function CardTile({
           )}
         </div>
 
-        {isVid && <MediaBadge className="absolute bottom-1.5 right-1.5 z-[var(--z-dropdown)]" />}
       </GameCard>
       {menuAt && (
         <ContextMenu

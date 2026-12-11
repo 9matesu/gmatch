@@ -290,6 +290,14 @@ export function ObjectImage({
   // the full-size original would decode the very bitmap this mode exists to
   // avoid, and then swap it a frame later.
   const thumbPending = Boolean(thumbCandidate && !thumbFailed && !thumbSrc && rendererThumb.pending)
+  // Teto para a geração do thumb: o fetch em mediaThumb não tem timeout, e
+  // um host local que aceita e nunca responde deixava o tile em branco para
+  // sempre. Vencido o teto, vale a queda para o original (thumbFailedSrc).
+  useEffect(() => {
+    if (!thumbPending) return
+    const timer = setTimeout(() => setThumbFailedSrc(src), 8000)
+    return () => clearTimeout(timer)
+  }, [thumbPending, src])
   const desiredSrc = thumbPending
     ? null
     : thumbCandidate && !thumbFailed && thumbSrc

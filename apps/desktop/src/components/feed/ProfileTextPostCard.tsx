@@ -11,7 +11,7 @@ import { isVideoPost, resolveMediaUrl } from '../../utils/media'
 import { classes, COLOR, GAP, ICON, PADDING, RADIUS, STATUS, TRANSITION, TYPE, WEIGHT } from '../../ui/tokens'
 
 const ACTION = classes(
-  'p-1.5 cursor-pointer active:scale-(--scale-press)',
+  'flex min-h-11 min-w-11 items-center justify-center p-1.5 cursor-pointer active:scale-(--scale-press)',
   TRANSITION.micro, RADIUS.chip, COLOR.hoverW10,
 )
 const OBJECT_URL = /^(?:\/api\/objects\/|vault:|magnet:|urn:|p2p-)/
@@ -126,21 +126,37 @@ export function ProfilePostCard({
         )}
 
         <div className={classes('flex items-start', GAP[3])}>
-          <button
-            type="button"
-            onClick={() => onAuthorClick?.(post.author_id)}
-            aria-label={`View profile of ${post.author_name}`}
-            className={classes('w-9 h-9 shrink-0 flex items-center justify-center overflow-hidden cursor-pointer', RADIUS.pill, COLOR.glassW12, TYPE.body, WEIGHT.semibold, COLOR.fg)}
-          >
-            {post.author_avatar
-              ? <img src={resolveMediaUrl(post.author_avatar)} alt="" className="w-full h-full object-cover" />
-              : (post.author_name || '?').charAt(0).toUpperCase()}
-          </button>
+          {/* Sem handler de autor o avatar/nome não são botão: um botão que
+              não faz nada lê como ação quebrada, não como retrato. */}
+          {onAuthorClick ? (
+            <button
+              type="button"
+              onClick={() => onAuthorClick(post.author_id)}
+              aria-label={`View profile of ${post.author_name}`}
+              className={classes('flex min-h-11 min-w-11 shrink-0 items-center justify-center overflow-hidden cursor-pointer', RADIUS.pill, COLOR.glassW12, TYPE.body, WEIGHT.semibold, COLOR.fg)}
+            >
+              <span className={classes('flex h-9 w-9 items-center justify-center overflow-hidden', RADIUS.pill)}>
+                {post.author_avatar
+                  ? <img src={resolveMediaUrl(post.author_avatar)} alt="" className="w-full h-full object-cover" />
+                  : (post.author_name || '?').charAt(0).toUpperCase()}
+              </span>
+            </button>
+          ) : (
+            <span className={classes('flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden', RADIUS.pill, COLOR.glassW12, TYPE.body, WEIGHT.semibold, COLOR.fg)}>
+              {post.author_avatar
+                ? <img src={resolveMediaUrl(post.author_avatar)} alt="" className="w-full h-full object-cover" />
+                : (post.author_name || '?').charAt(0).toUpperCase()}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <div className={classes('flex min-w-0 flex-wrap items-baseline', GAP[1.5])}>
-              <button type="button" onClick={() => onAuthorClick?.(post.author_id)} className={classes('truncate cursor-pointer', TYPE.body, WEIGHT.semibold, COLOR.fg, 'hover:underline')}>
-                {post.author_name}
-              </button>
+              {onAuthorClick ? (
+                <button type="button" onClick={() => onAuthorClick(post.author_id)} className={classes('truncate cursor-pointer', TYPE.body, WEIGHT.semibold, COLOR.fg, 'hover:underline')}>
+                  {post.author_name}
+                </button>
+              ) : (
+                <span className={classes('truncate', TYPE.body, WEIGHT.semibold, COLOR.fg)}>{post.author_name}</span>
+              )}
               <span className={classes(TYPE.caption, COLOR.muted)}>@{post.author_id.slice(0, 8)}</span>
               <PostTimestamp createdAt={post.created_at} className={classes(TYPE.caption, COLOR.muted)} />
             </div>
@@ -150,15 +166,21 @@ export function ProfilePostCard({
 
         <div className={classes('flex items-center justify-between', GAP[2], 'pt-3')}>
           <div className={classes('flex items-center', GAP[1])}>
-            <button type="button" onClick={() => onToggleLike?.(post)} aria-label={liked ? 'Unlike post' : 'Like post'} aria-pressed={liked} className={ACTION}>
-              <Heart className={classes(ICON.md, 'stroke-[1.75] transition-colors', liked ? classes(STATUS.dangerFg, 'fill-danger') : COLOR.muted)} />
-            </button>
-            <button type="button" onClick={() => onOpen?.(post)} aria-label="Comment" className={classes(ACTION, COLOR.muted)}>
-              <MessageCircle className={classes(ICON.md, 'stroke-[1.75]')} />
-            </button>
-            <button type="button" onClick={() => onShare?.(post)} aria-label="Share post" className={classes(ACTION, COLOR.muted)}>
-              <Send className={classes(ICON.md, 'stroke-[1.75]')} />
-            </button>
+            {onToggleLike && (
+              <button type="button" onClick={() => onToggleLike(post)} aria-label={liked ? 'Unlike post' : 'Like post'} aria-pressed={liked} className={ACTION}>
+                <Heart className={classes(ICON.md, 'stroke-[1.75] transition-colors', liked ? classes(STATUS.dangerFg, 'fill-danger') : COLOR.muted)} />
+              </button>
+            )}
+            {onOpen && (
+              <button type="button" onClick={() => onOpen(post)} aria-label="Comment" className={classes(ACTION, COLOR.muted)}>
+                <MessageCircle className={classes(ICON.md, 'stroke-[1.75]')} />
+              </button>
+            )}
+            {onShare && (
+              <button type="button" onClick={() => onShare(post)} aria-label="Share post" className={classes(ACTION, COLOR.muted)}>
+                <Send className={classes(ICON.md, 'stroke-[1.75]')} />
+              </button>
+            )}
             {onRepost && (
               <button type="button" onClick={() => onRepost(post)} aria-label="Repost to Profile" className={classes(ACTION, COLOR.muted)}>
                 <Repeat className={classes(ICON.md, 'stroke-[1.75]')} />
@@ -166,10 +188,12 @@ export function ProfilePostCard({
             )}
           </div>
           <div className={classes('flex items-center', GAP[1])}>
-            {likes > 0 && <span className={classes(TYPE.caption, COLOR.muted)}>{formatCount(likes)}</span>}
-            <button type="button" onClick={() => onToggleSave?.(post)} aria-label={saved ? 'Remove from saved' : 'Save post'} aria-pressed={saved} className={ACTION}>
-              <Bookmark className={classes(ICON.md, 'stroke-[1.75] transition-colors', saved ? classes(COLOR.fg, 'fill-retro-fg') : COLOR.muted)} />
-            </button>
+            {likes > 0 && onToggleLike && <span className={classes(TYPE.caption, COLOR.muted)}>{formatCount(likes)}</span>}
+            {onToggleSave && (
+              <button type="button" onClick={() => onToggleSave(post)} aria-label={saved ? 'Remove from saved' : 'Save post'} aria-pressed={saved} className={ACTION}>
+                <Bookmark className={classes(ICON.md, 'stroke-[1.75] transition-colors', saved ? classes(COLOR.fg, 'fill-retro-fg') : COLOR.muted)} />
+              </button>
+            )}
           </div>
         </div>
       </div>

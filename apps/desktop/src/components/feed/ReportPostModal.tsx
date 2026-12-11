@@ -22,7 +22,9 @@ interface ReportPostModalProps {
 export function ReportPostModal({ post, onClose, onReport, toast }: ReportPostModalProps) {
   const handleReportSubmit = (reason: string) => {
     playPress(700);
-    onReport?.(post.id, reason);
+    // Sem handler nada foi enviado: afirmar "submitted" era sucesso inventado.
+    if (!onReport) { onClose(); return; }
+    onReport(post.id, reason);
     toast?.(`Report submitted: ${reason}. Moderator team notified.`, 'info');
     onClose();
   };

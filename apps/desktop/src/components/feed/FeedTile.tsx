@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { FolderPlus, Layers } from 'lucide-react'
+import { FolderPlus, Heart, Layers } from 'lucide-react'
 import type { FeedPost } from './GMatchFeed'
 import { ratioOf } from './tileMetrics'
 import { displayMedia, readPostContent } from './postModel'
@@ -124,6 +124,8 @@ export const FeedTile = memo(function FeedTile({ post, identity, liked, likes, o
         TYPE.body, COLOR.onMedia, 'opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100',
       )}>
         <span className={classes('truncate', WEIGHT.medium)}>{post.author_name}</span>
+        {/* Ícone sempre presente: com 0 curtidas o botão era só o número
+            vazio, sem alvo nem affordance para curtir pelo grid. */}
         <button
           type="button"
           aria-label={liked ? 'Unlike post' : 'Like post'}
@@ -132,9 +134,10 @@ export const FeedTile = memo(function FeedTile({ post, identity, liked, likes, o
             e.stopPropagation()
             onToggleLike(post)
           }}
-          className={classes('pointer-events-auto shrink-0 cursor-pointer', MONO)}
+          className={classes('pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1', MONO)}
         >
-          {likes > 0 ? formatCount(likes) : ''}
+          <Heart className={classes(ICON.sm, liked && 'fill-danger text-danger-fg')} />
+          {likes > 0 ? formatCount(likes) : null}
         </button>
         {onSaveToVault && media && (
           <button
@@ -145,7 +148,7 @@ export const FeedTile = memo(function FeedTile({ post, identity, liked, likes, o
               e.stopPropagation()
               onSaveToVault(post)
             }}
-            className={classes('pointer-events-auto shrink-0 cursor-pointer', MONO, vaultSaved && STATUS.success)}
+            className={classes('pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center', MONO, vaultSaved && STATUS.success)}
           >
             <FolderPlus className={ICON.sm} />
           </button>

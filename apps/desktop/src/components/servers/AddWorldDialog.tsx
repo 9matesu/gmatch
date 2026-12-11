@@ -82,9 +82,6 @@ export function AddWorldDialog({
             className={choice}
           >
             <span className={classes('block', TYPE.body, WEIGHT.bold, COLOR.fg)}>Join with code</span>
-            <span className={classes('block', TYPE.caption, COLOR.muted)}>
-              Paste the code the host sent you.
-            </span>
           </button>
           {hostForm && (
             <button
@@ -93,9 +90,6 @@ export function AddWorldDialog({
               className={choice}
             >
               <span className={classes('block', TYPE.body, WEIGHT.bold, COLOR.fg)}>Host a server</span>
-              <span className={classes('block', TYPE.caption, COLOR.muted)}>
-                Run a world on this computer and share its code.
-              </span>
             </button>
           )}
         </div>
@@ -131,12 +125,8 @@ export function AddWorldDialog({
               className={classes('mt-1', MONO)}
             />
           </label>
-          {joinError ? (
+          {joinError && (
             <p role="alert" className={classes(TYPE.caption, STATUS.danger)}>{joinError}</p>
-          ) : (
-            <p className={classes(TYPE.caption, COLOR.muted)}>
-              Paste the code the host sent you. It carries the address, not a secret.
-            </p>
           )}
           <div className={classes('flex justify-end', GAP[2], 'pt-1')}>
             <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>

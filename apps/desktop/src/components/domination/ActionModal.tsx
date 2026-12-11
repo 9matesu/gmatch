@@ -179,16 +179,6 @@ export function ActionModal({
                       : 'From your media, this device, or a link'}
               </span>
             </Button>
-            {inlineName && (
-              <Caption className="text-pretty">
-                Inline: {inlineName} — the image rides sealed in the request, so it reaches them with no shared server.
-              </Caption>
-            )}
-            <Caption className="text-pretty">
-              {action === 'popup_video'
-                ? 'Paste a direct https media link. Their client loads it straight.'
-                : 'From your media, this device, or a direct https link (picked images ride sealed to them, up to 4 MB).'}
-            </Caption>
           </div>
         )}
 
@@ -300,8 +290,7 @@ export function ActionModal({
         )}
 
         {/* One primary action; domination has no currency cost. */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-3">
-          <span className={cn(TYPE.body, COLOR.muted, 'text-pretty')}>Nothing is charged.</span>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-edge-subtle pt-3">
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" size="sm" loading={loading} loadingLabel="Sending…">

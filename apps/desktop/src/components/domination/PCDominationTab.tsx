@@ -722,9 +722,6 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
             <Title className="flex items-center gap-1.5">
               <Zap className="size-3.5 text-retro-muted" aria-hidden="true" /> Preset
             </Title>
-            <Caption className="text-pretty">
-              One-tap starting points for the switches below. Your public-photo setting is never touched.
-            </Caption>
             <div className="flex flex-wrap gap-2">
               {(['mild', 'medium', 'extreme'] as const).map((preset) => (
                 <Button

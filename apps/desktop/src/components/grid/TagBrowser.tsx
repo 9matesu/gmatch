@@ -129,7 +129,7 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
             <button
               type="button"
               onClick={() => setSelected(new Set())}
-              className="ml-auto cursor-pointer underline hover:text-retro-fg"
+              className="ml-auto cursor-pointer underline hover:text-retro-fg px-2 py-1.5"
             >
               clear
             </button>
@@ -155,7 +155,7 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
                   type="button"
                   onClick={() => toggle(t.name)}
                   aria-pressed={on}
-                  className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+                  className={`cursor-pointer rounded-full border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                     on
                       ? 'border-retro-accent/70 bg-retro-accent/20 text-retro-fg'
                       : 'border-edge text-retro-muted hover:text-retro-body'

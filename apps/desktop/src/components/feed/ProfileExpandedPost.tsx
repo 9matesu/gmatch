@@ -36,11 +36,11 @@ import { usePresence } from '../../game/presenceStore';
  *  second card stacked inside a card. Edges/padding stay token-composed. */
 const ARTICLE = classes('overflow-hidden animate-orbit-slide-up', COLOR.fg);
 const ACTION_ICON = classes(
-  'p-1.5 cursor-pointer active:scale-(--scale-press)',
+  'flex min-h-11 min-w-11 items-center justify-center p-1.5 cursor-pointer active:scale-(--scale-press)',
   MOTION.transition.transform, RADIUS.chip, COLOR.hoverW10,
 );
 const CAROUSEL_ARROW = classes(
-  'absolute top-1/2 -translate-y-1/2 p-2 cursor-pointer',
+  'absolute top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center p-2 cursor-pointer',
   RADIUS.pill, COLOR.scrim, COLOR.fg, COLOR.scrimHover,
 );
 
@@ -195,7 +195,7 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
               onClick={(e) => { e.stopPropagation(); playPress(700); onOptionsClick(post, pointFromRect(e.currentTarget)); }}
               aria-label="Post options"
               title="Post options"
-              className={classes('p-1.5 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg, COLOR.hoverW12, TRANSITION.micro)}
+              className={classes('flex min-h-11 min-w-11 items-center justify-center p-1.5 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg, COLOR.hoverW12, TRANSITION.micro)}
             >
               <MoreHorizontal className={ICON.md} />
             </button>
@@ -204,7 +204,7 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
             type="button"
             onClick={() => { playPress(700); onClose(); }}
             aria-label="Collapse post"
-            className={classes('p-1.5 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg, COLOR.hoverW12, TRANSITION.micro)}
+            className={classes('flex min-h-11 min-w-11 items-center justify-center p-1.5 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg, COLOR.hoverW12, TRANSITION.micro)}
           >
             <X className={ICON.md} />
           </button>
@@ -401,7 +401,9 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
   );
 
   // Likes Summary: names when the payload carries them, a bare count otherwise.
-  const likesNode = (
+  // Zero não é exibido (mesma regra da timeline): "0 likes" só abria um
+  // modal vazio.
+  const likesNode = (likeCount > 0 || likedByLabel) ? (
       <button
         type="button"
         onClick={() => onOpenLikers?.(post.id)}
@@ -414,7 +416,7 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
       >
         {likedByLabel || `${formatCount(likeCount)} ${likeCount === 1 ? 'like' : 'likes'}`}
       </button>
-  );
+  ) : null;
 
   // Peer-confirmed durability: only a signed receipt earns this line.
   const custodyNode = mediaItems.length > 0 && custody.label ? (

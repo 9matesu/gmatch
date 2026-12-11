@@ -3,6 +3,7 @@ import { Gift, Tag } from 'lucide-react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import type { CanonicalCard } from '../../utils/cardCollection';
 import { transferCard } from '../../utils/cardCollection';
+import { CardArtwork } from './CardArtwork';
 import { Modal, Button } from '../../ui/kit';
 import { classes, CHROME, COLOR, FEEDBACK, GAP, ICON, RECIPE, TYPE, WEIGHT } from '../../ui/tokens';
 
@@ -56,10 +57,6 @@ export function SendCardModal({
 
   return (
     <Modal title={`Gift a card to ${recipientName}`} onClose={onClose} maxWidth="max-w-lg">
-      <p className={FEEDBACK.description}>
-        Select a card from your collection to send as a gift. The card will be permanently transferred to {recipientName}.
-      </p>
-
       <div className="max-h-80 overflow-y-auto space-y-2 pr-1 styled-scrollbar">
         {ownedCards.length === 0 ? (
           <div className={classes(FEEDBACK.centerCompact, RECIPE.card, 'border-dashed')}>
@@ -71,9 +68,22 @@ export function SendCardModal({
             return (
               <div
                 key={card.id}
-                className={classes(CHROME.rowTile, 'flex items-center justify-between', 'hover:border-edge-strong')}
+                onClick={() => { if (!sendingId) void handleSend(card); }}
+                className={classes(CHROME.rowTile, 'flex items-center justify-between', 'hover:border-edge-strong', !sendingId && 'cursor-pointer')}
               >
-                <div className={classes('flex flex-col min-w-0 pr-2', GAP[1])}>
+                {(card.mediaObjectId || card.contentUrl) && (
+                  <div className="mr-2 h-16 w-12 shrink-0 overflow-hidden rounded-md border border-edge">
+                    <CardArtwork
+                      objectId={card.mediaObjectId ?? null}
+                      src={card.contentUrl ?? null}
+                      identity={identity}
+                      width={48}
+                      height={64}
+                      isVideo={Boolean(card.mimeType?.startsWith('video/'))}
+                    />
+                  </div>
+                )}
+                <div className={classes('flex flex-1 flex-col min-w-0 pr-2', GAP[1])}>
                   <div className={classes('flex items-center', GAP[2])}>
                     <span className={classes(TYPE.body, WEIGHT.semibold, COLOR.fg, 'truncate')}>
                       {card.name || 'Untitled Card'}
@@ -96,7 +106,7 @@ export function SendCardModal({
                   size="sm"
                   variant="primary"
                   disabled={Boolean(sendingId)}
-                  onClick={() => handleSend(card)}
+                  onClick={(e) => { e.stopPropagation(); void handleSend(card); }}
                 >
                   <Gift className={ICON.sm} />
                   <span>{isSending ? 'Sending…' : 'Send as gift'}</span>

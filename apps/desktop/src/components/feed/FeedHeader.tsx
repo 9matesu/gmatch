@@ -25,7 +25,7 @@ interface FeedHeaderProps {
  *  spacing/type/hover roles. The three icon buttons share one recipe instead of
  *  re-typing colour, radius, size and weight per call. */
 const iconButton = classes(
-  'p-2 cursor-pointer', RADIUS.chip, COLOR.body, COLOR.hoverW8, TRANSITION.micro,
+  'flex min-h-11 min-w-11 items-center justify-center p-2 cursor-pointer', RADIUS.chip, COLOR.body, COLOR.hoverW8, TRANSITION.micro,
 );
 
 export function FeedHeader({
@@ -56,7 +56,7 @@ export function FeedHeader({
             title="Ping: put yourself at the top of the roster for 30s"
             aria-label="Ping for attention"
             className={classes(
-              'flex items-center px-2.5 py-1.5 cursor-pointer',
+              'flex min-h-11 items-center px-2.5 py-1.5 cursor-pointer',
               GAP[1], RADIUS.chip, TYPE.body, WEIGHT.semibold,
               COLOR.body, COLOR.hoverFg, COLOR.hoverW8, TRANSITION.micro,
             )}

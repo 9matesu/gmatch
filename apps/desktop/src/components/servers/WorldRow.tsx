@@ -255,7 +255,7 @@ export function WorldRow({
             onClick={onMenuToggle}
             aria-label={`More actions for ${server.name}`}
             title="More actions"
-            className={classes('flex size-7 items-center justify-center cursor-pointer', CHROME.iconButton)}
+            className={classes('relative flex size-7 items-center justify-center cursor-pointer after:absolute after:-inset-2 after:content-[""]', CHROME.iconButton)}
           >
             <MoreVertical className={ICON.sm} />
           </button>

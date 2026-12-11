@@ -1433,14 +1433,6 @@ export function ServersView({
             <h1 className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg, 'leading-tight truncate text-balance')}>
               {activeTab === 'hub' ? 'Hub' : 'Servers'}
             </h1>
-            {activeTab === 'hub' && (
-              <p className={classes(TYPE.caption, COLOR.muted, 'truncate')}>Members, invites and settings</p>
-            )}
-            {activeTab === 'browse' && (
-              <p className={classes(TYPE.caption, COLOR.muted, 'truncate')}>
-                Each server is its own world — separate posts, members and media.
-              </p>
-            )}
           </div>
 
           {activeTab === 'browse' && (
@@ -1458,7 +1450,7 @@ export function ServersView({
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="Clear search"
-                  className={classes(CHROME.iconButton, 'shrink-0')}
+                  className={classes(CHROME.iconButton, 'flex size-8 shrink-0 items-center justify-center')}
                 >
                   <X className={ICON.sm} />
                 </button>
@@ -1476,7 +1468,7 @@ export function ServersView({
                 aria-expanded={showCentralPopover}
                 onClick={() => { playPress(760); setShowCentralPopover((v) => !v) }}
                 aria-label="Directory options"
-                className={classes('flex size-8 items-center justify-center', CHROME.iconButton)}
+                className={classes('relative flex size-8 items-center justify-center after:absolute after:-inset-[6px] after:content-[""]', CHROME.iconButton)}
                 title={central ? `Directory: ${central.replace(/^https?:\/\//, '')}` : 'Directory'}
               >
                 <Globe className={ICON.md} />
@@ -1501,10 +1493,6 @@ export function ServersView({
                       <X className={ICON.sm} />
                     </button>
                   </div>
-                  <p className={classes(TYPE.caption, COLOR.muted)}>
-                    Empty means your own node is the directory. Set one only if
-                    you want a shared rendezvous point.
-                  </p>
                   <div className={classes('flex items-center', GAP[1.5])}>
                     <Input
                       aria-label="Central node URL"
@@ -1564,7 +1552,7 @@ export function ServersView({
               aria-label="Refresh servers"
               aria-busy={refreshing || undefined}
               title="Refresh"
-              className={classes(CHROME.iconButton, 'flex size-8 items-center justify-center')}
+              className={classes('relative after:absolute after:-inset-[6px] after:content-[""]', CHROME.iconButton, 'flex size-8 items-center justify-center')}
             >
               <RefreshCw className={classes(ICON.sm, refreshing ? 'animate-spin' : '')} />
             </button>
@@ -2049,7 +2037,7 @@ export function ServersView({
                 <button
                   type="button"
                   onClick={() => { playPress(700); setGroupsOpen(true) }}
-                  className={classes(TYPE.caption, COLOR.muted, COLOR.hoverFg, 'cursor-pointer', TRANSITION.micro)}
+                  className={classes(TYPE.caption, COLOR.muted, COLOR.hoverFg, 'cursor-pointer px-2 py-2 -mx-2 -my-2', TRANSITION.micro)}
                 >
                   Local groups{labels.length ? ` (${labels.length})` : ''}
                 </button>

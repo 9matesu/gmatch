@@ -249,7 +249,7 @@ export default function CardQte({
             title="Forge this card now"
             disabled={isPending}
             onClick={() => onAccept(ticket)}
-            className={buttonClass('primary', 'sm', 'w-full')}
+            className={buttonClass('primary', 'sm', 'w-full min-h-11')}
           >
             Accept
           </button>
@@ -260,7 +260,7 @@ export default function CardQte({
             title="Open the card creator"
             disabled={isPending}
             onClick={() => onEdit(ticket)}
-            className={buttonClass('secondary', 'sm', 'w-full')}
+            className={buttonClass('secondary', 'sm', 'w-full min-h-11')}
           >
             Edit
           </button>
@@ -271,7 +271,7 @@ export default function CardQte({
             title="Discard this card for free"
             disabled={isPending}
             onClick={() => onDecline(ticket)}
-            className={buttonClass('ghost', 'sm', 'w-full')}
+            className={buttonClass('ghost', 'sm', 'w-full min-h-11')}
           >
             Decline
           </button>

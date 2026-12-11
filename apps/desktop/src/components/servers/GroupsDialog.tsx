@@ -39,11 +39,6 @@ export function GroupsDialog({
   return (
     <Modal title="Local groups" onClose={onClose} maxWidth={DIALOG_WIDTH.sm}>
       <div className="space-y-3">
-        <p className={classes(TYPE.caption, COLOR.muted)}>
-          A label on this device for peers you keep track of. It adds no network and is
-          visible to nobody else.
-        </p>
-
         <form
           className={classes('flex items-end', GAP[2])}
           onSubmit={(e) => {

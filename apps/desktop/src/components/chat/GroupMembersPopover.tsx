@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { playPress } from '../../utils/sounds'
-import { RefreshCw, UserPlus, Crown } from 'lucide-react'
+import { ArrowClockwise, UserPlus, Crown } from '@phosphor-icons/react'
 import { Button, FeedbackState } from '../../ui/kit'
 import { ICON } from '../../ui/tokens'
 
@@ -63,8 +63,8 @@ export function GroupMembersPopover({
         state="error"
         title="Could not load members."
         action={
-          <Button variant="link" size="sm" onClick={() => void fetchMembers()}>
-            <RefreshCw className={ICON.sm} /> Retry
+          <Button variant="link" size="sm" className="min-h-11" onClick={() => void fetchMembers()}>
+            <ArrowClockwise className={ICON.sm} /> Retry
           </Button>
         }
       />
@@ -119,7 +119,7 @@ export function GroupMembersPopover({
                   return next
                 })
               }}
-              className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors ${
+              className={`flex min-h-11 w-full items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors ${
                 selected.has(p.orbitId) ? 'bg-retro-accent/15 text-retro-fg border border-retro-accent/40' : 'hover:bg-glass-w5 text-retro-body border border-transparent'
               }`}
             >
@@ -132,7 +132,7 @@ export function GroupMembersPopover({
               type="button"
               onClick={() => void confirmAdd(Array.from(selected))}
               disabled={adding}
-              className="w-full mt-1 px-3 py-1.5 rounded-md bg-retro-accent text-retro-accent-text text-xs font-bold cursor-pointer disabled:opacity-50"
+              className="mt-1 min-h-11 w-full px-3 py-1.5 rounded-md bg-retro-accent text-retro-accent-text text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               {adding ? 'Adding…' : `Add ${selected.size} to group`}
             </button>

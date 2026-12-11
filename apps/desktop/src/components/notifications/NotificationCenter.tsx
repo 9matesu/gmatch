@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
+import { CheckCircle, WarningCircle, Warning, Info, X } from '@phosphor-icons/react';
 import { NotificationBell } from '../rare/notification-bell';
 import { useToast, durationFor, type ToastMessage } from '../Toast';
 import { useSettings } from '../../hooks/useSettings';
@@ -16,9 +16,9 @@ import {
 
 function IconFor({ type }: { type: ToastMessage['type'] }) {
   const cls = classes(ICON.sm, 'shrink-0');
-  if (type === 'success') return <CheckCircle2 className={classes(cls, STATUS.success)} />;
-  if (type === 'error') return <AlertCircle className={classes(cls, STATUS.danger)} />;
-  if (type === 'warning') return <AlertTriangle className={classes(cls, STATUS.warning)} />;
+  if (type === 'success') return <CheckCircle className={classes(cls, STATUS.success)} />;
+  if (type === 'error') return <WarningCircle className={classes(cls, STATUS.danger)} />;
+  if (type === 'warning') return <Warning className={classes(cls, STATUS.warning)} />;
   return <Info className={classes(cls, COLOR.body)} />;
 }
 
@@ -135,7 +135,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [expanded]);
 
-  const smallIconButton = classes(PADDING[0.5], 'cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg);
+  const smallIconButton = classes(PADDING[0.5], 'min-h-11 min-w-11 cursor-pointer', RADIUS.chip, COLOR.muted, COLOR.hoverFg);
 
   return (
     <div
@@ -156,7 +156,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
             aria-expanded={expanded}
             aria-label={`Notifications${unreadCount > 0 ? `: ${unreadCount} unread` : ''}${preview ? `. ${preview}` : ''}. Activate to ${expanded ? 'collapse' : 'expand'}.`}
             title="Notifications"
-            className={classes('shrink-0', COLOR.glassW8, COLOR.fg, COLOR.hoverW10)}
+            className={classes('shrink-0 relative after:absolute after:-inset-[6px] after:content-[\'\']', COLOR.glassW8, COLOR.fg, COLOR.hoverW10)}
           />
           {preview && (
             <span aria-live="polite" className={classes('min-w-0 truncate px-2', TYPE.body, COLOR.fgSoft)}>
@@ -166,6 +166,16 @@ export function NotificationCenter(props: NotificationCenterProps) {
         </>
       )}
 
+      {expanded && !sidebar && (
+        <button
+          type="button"
+          aria-label="Close notifications"
+          tabIndex={-1}
+          onClick={() => setExpanded(false)}
+          className="fixed inset-0 cursor-default"
+          style={{ zIndex: 'calc(var(--z-dropdown) - 1)' }}
+        />
+      )}
       {expanded && (
         <div
           role="region"
@@ -215,7 +225,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
                 <button
                   type="button"
                   onClick={() => mediaq.openModal()}
-                  className={classes('glass-action px-2 py-0.5 cursor-pointer', RADIUS.chip, TYPE.caption, COLOR.muted, COLOR.hoverFg)}
+                  className={classes('glass-action min-h-11 px-2 py-0.5 cursor-pointer', RADIUS.chip, TYPE.caption, COLOR.muted, COLOR.hoverFg)}
                 >
                   Show setup
                 </button>
@@ -223,7 +233,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
                   <button
                     type="button"
                     onClick={() => mediaq.cancel()}
-                    className={classes('glass-action px-2 py-0.5 cursor-pointer', RADIUS.chip, TYPE.caption, STATUS.danger, STATUS.dangerTintHover)}
+                    className={classes('glass-action min-h-11 px-2 py-0.5 cursor-pointer', RADIUS.chip, TYPE.caption, STATUS.danger, STATUS.dangerTintHover)}
                   >
                     Cancel
                   </button>
@@ -240,7 +250,7 @@ export function NotificationCenter(props: NotificationCenterProps) {
                 <span className={classes(TYPE.caption, WEIGHT.bold, 'uppercase', TRACKING.wide, COLOR.muted)}>
                   Recent{overflowCount > 0 && <span className={WEIGHT.regular}> · +{overflowCount} more</span>}
                 </span>
-                <button type="button" onClick={clearAll} className={classes(TYPE.body, COLOR.muted, COLOR.hoverFg, 'cursor-pointer')}>
+                <button type="button" onClick={clearAll} className={classes(TYPE.body, 'min-h-11 px-2', COLOR.muted, COLOR.hoverFg, 'cursor-pointer')}>
                   Clear
                 </button>
               </div>

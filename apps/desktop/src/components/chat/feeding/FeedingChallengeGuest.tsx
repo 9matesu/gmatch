@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { OrbitIdentity } from '@orbit/crypto'
-import { Check } from 'lucide-react'
+import { Check } from '@phosphor-icons/react'
 import type { FeedingMatch } from '../../../game/feedingChallenge'
 import type { FeedingChallengeApi } from '../../../hooks/useFeedingChallenge'
 import { getLocalObject } from '../../../utils/p2pSwarm'
@@ -123,6 +123,7 @@ export function FeedingChallengeGuest({ api, match, identity }: FeedingChallenge
       />
       <Button
         variant="primary"
+        className="min-h-11"
         loading={api.busy}
         disabled={!draft.trim()}
         onClick={() => {
@@ -145,7 +146,7 @@ export function FeedingChallengeGuest({ api, match, identity }: FeedingChallenge
       </div>
 
       {match.phase === 'invited' && (
-        <Button variant="primary" loading={api.busy} onClick={() => void api.accept(match.id)}>
+        <Button variant="primary" className="min-h-11" loading={api.busy} onClick={() => void api.accept(match.id)}>
           Accept challenge
         </Button>
       )}

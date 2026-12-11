@@ -67,8 +67,16 @@ export function PostComments({
   const repliesByParent = new Map<string, PostComment[]>();
   const topLevel: PostComment[] = [];
   for (const c of comments) {
-    const parent = c.parent_comment_id ? byId.get(c.parent_comment_id) : undefined;
-    if (parent) {
+    // Uma resposta de uma resposta sobe até o pai do topo: sem isso ela ia
+    // para repliesByParent[parentId] de um id que nunca é iterado como topo
+    // e sumia da lista, embora a contagem do post a incluísse.
+    let parent = c.parent_comment_id ? byId.get(c.parent_comment_id) : undefined;
+    const seen = new Set<string>([c.id]);
+    while (parent?.parent_comment_id && !seen.has(parent.id)) {
+      seen.add(parent.id);
+      parent = byId.get(parent.parent_comment_id);
+    }
+    if (parent && !seen.has(parent.id)) {
       const list = repliesByParent.get(parent.id);
       if (list) list.push(c);
       else repliesByParent.set(parent.id, [c]);
@@ -133,25 +141,28 @@ export function PostComments({
           onClick={() => setReplyTo(c)}
           disabled={c.pending}
           aria-label={`Reply to comment by ${c.author_name || 'user'}`}
-          className="p-1 text-retro-muted hover:text-retro-fg cursor-pointer disabled:cursor-default"
+          className="flex min-h-11 min-w-11 items-center justify-center text-retro-muted hover:text-retro-fg cursor-pointer disabled:cursor-default"
         >
           <CornerDownRight className="w-3.5 h-3.5" />
         </button>
-        <button
-          type="button"
-          onClick={() => onReportComment?.(c.id)}
-          aria-label={`Report comment by ${c.author_name || 'user'}`}
-          className="p-1 text-retro-muted hover:text-retro-error cursor-pointer"
-        >
-          <Flag className="w-3.5 h-3.5" />
-        </button>
+        {/* Sem handler não há relatório: o botão só existia e não fazia nada. */}
+        {onReportComment && (
+          <button
+            type="button"
+            onClick={() => onReportComment(c.id)}
+            aria-label={`Report comment by ${c.author_name || 'user'}`}
+            className="flex min-h-11 min-w-11 items-center justify-center text-retro-muted hover:text-retro-error cursor-pointer"
+          >
+            <Flag className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onToggleCommentLike?.(post.id, c.id)}
           aria-label={c.is_liked ? 'Comment liked' : 'Like comment'}
           aria-pressed={!!c.is_liked}
           disabled={c.pending}
-          className="p-1 text-retro-muted hover:text-danger-fg cursor-pointer disabled:cursor-default"
+          className="flex min-h-11 min-w-11 flex-col items-center justify-center text-retro-muted hover:text-danger-fg cursor-pointer disabled:cursor-default"
         >
           <Heart className={`w-3.5 h-3.5 ${c.is_liked ? 'text-danger-fg fill-danger' : ''}`} />
           {c.like_count > 0 && (
@@ -201,7 +212,7 @@ export function PostComments({
               type="button"
               onClick={() => setReplyTo(null)}
               aria-label="Cancel reply"
-              className="p-0.5 rounded hover:text-retro-fg cursor-pointer"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded hover:text-retro-fg cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>

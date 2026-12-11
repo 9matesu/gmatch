@@ -23,7 +23,8 @@ import { MediaPickerPanel } from './media/MediaPickerModal'
 import { selectionToFile, urlLooksLikeVideo, type MediaSelection } from './media/picker'
 import { resolveXStatusMedia, xStatusApiUrl } from '../utils/xVideoUrl'
 import { mediaUrlToCachedFile } from '../utils/cacheMedia'
-import { Loader2, X } from 'lucide-react'
+import { CircleNotch, X } from '@phosphor-icons/react'
+import { useOverlayLayer } from '../ui/kit'
 
 interface IdentityLike {
   orbitId: string
@@ -79,6 +80,7 @@ export function AttachmentUploadModal({
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<File | null>(null)
   const { crop, cropper } = useCropper()
+  const { zIndex } = useOverlayLayer(isOpen, onClose, 'var(--z-lightbox)')
 
   useEffect(() => {
     if (!isOpen) {
@@ -239,26 +241,31 @@ export function AttachmentUploadModal({
 
   const seeded = hasFile || !!preview
   return (
-    <div className="fixed inset-0 z-[var(--z-lightbox)] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      style={{ zIndex }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
       <div className="bg-surface-raised border border-edge rounded-xl max-w-lg w-full overflow-hidden shadow-2xl space-y-4 p-5 max-h-[92dvh] overflow-y-auto styled-scrollbar">
-        <div className="flex items-center justify-between border-b border-edge pb-3">
-          <h2 className="text-xs font-black text-retro-fg tracking-wider">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close attachment picker"
-            className="p-1 rounded-md hover:bg-glass-w8 text-retro-muted hover:text-retro-fg cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
         {seeded ? (
+          <>
+          <div className="flex items-center justify-between border-b border-edge pb-3">
+            <h2 className="text-xs font-black text-retro-fg tracking-wider">{title}</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close attachment picker"
+              className="min-h-11 min-w-11 p-1 rounded-md hover:bg-glass-w8 text-retro-muted hover:text-retro-fg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
           <div className="space-y-3">
             {urlLooksLikeVideo(preview || '') || fileRef.current?.type.startsWith('video/') ? (
-              <video src={preview || undefined} controls muted playsInline className="w-full max-h-64 rounded-lg bg-retro-bg" />
+              <video src={preview || undefined} controls muted playsInline className="w-full max-h-64 rounded-lg bg-retro-bg" onError={(e) => { e.currentTarget.style.display = 'none' }} />
             ) : (
-              <img src={preview || undefined} alt="Attachment preview" className="w-full max-h-64 object-contain rounded-lg bg-retro-bg" />
+              <img src={preview || undefined} alt="Attachment preview" className="w-full max-h-64 object-contain rounded-lg bg-retro-bg" onError={(e) => { e.currentTarget.style.display = 'none' }} />
             )}
             {error && (
               <p role="alert" className="text-xs font-bold text-danger-fg bg-danger border border-danger rounded-xl px-3 py-2">{error}</p>
@@ -268,21 +275,22 @@ export function AttachmentUploadModal({
                 type="button"
                 disabled={uploading}
                 onClick={() => void submit()}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-retro-accent text-retro-accent-text font-bold text-xs py-2.5 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                className="flex-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-retro-accent text-retro-accent-text font-bold text-xs py-2.5 hover:brightness-110 disabled:opacity-50 cursor-pointer"
               >
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                {uploading ? <CircleNotch className="w-4 h-4 animate-spin" /> : null}
                 Attach
               </button>
               <button
                 type="button"
                 disabled={uploading}
                 onClick={() => { setHasFile(false); setPreview(null); setUrlInput(''); fileRef.current = null; setError(null) }}
-                className="rounded-xl border border-edge px-3 py-2.5 text-xs font-bold text-retro-muted hover:text-retro-fg cursor-pointer"
+                className="min-h-11 rounded-xl border border-edge px-3 py-2.5 text-xs font-bold text-retro-muted hover:text-retro-fg cursor-pointer"
               >
                 Pick another
               </button>
             </div>
           </div>
+          </>
         ) : (
           <>
             {error && (

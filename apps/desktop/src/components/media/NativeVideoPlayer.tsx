@@ -4,17 +4,17 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
-  Volume2,
-  Volume1,
-  VolumeX,
-  Maximize,
-  Minimize,
-  Maximize2,
+  SpeakerHigh,
+  SpeakerLow,
+  SpeakerX,
+  CornersOut,
+  CornersIn,
   Repeat,
-  Loader2,
-  AlertCircle,
-  RotateCcw,
-} from 'lucide-react';
+  CircleNotch,
+  WarningCircle,
+  ArrowCounterClockwise,
+  PictureInPicture,
+} from '@phosphor-icons/react';
 import { resolveMediaUrl } from '../../utils/media';
 
 export interface NativeVideoPlayerProps {
@@ -64,6 +64,9 @@ export function formatVideoTime(seconds: number): string {
 }
 
 const SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2];
+
+/** Invisible 44px hit box around the compact toolbar buttons (visual size unchanged). */
+const HIT = "relative after:absolute after:-inset-[8px] after:content-['']";
 
 export function NativeVideoPlayer({
   src,
@@ -516,7 +519,7 @@ export function NativeVideoPlayer({
       {isBuffering && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
           <div className="p-3.5 rounded-full bg-black/60 backdrop-blur-md border border-edge text-retro-fg shadow-xl animate-spin">
-            <Loader2 className="w-8 h-8 text-retro-accent" />
+            <CircleNotch className="w-8 h-8 text-retro-accent" />
           </div>
         </div>
       )}
@@ -525,9 +528,9 @@ export function NativeVideoPlayer({
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20 animate-orbit-pop">
           <div className="p-4 rounded-full bg-black/70 backdrop-blur-md text-retro-fg border border-edge shadow-2xl">
             {actionPulse === 'play' ? (
-              <Play className="w-10 h-10 fill-white text-retro-fg translate-x-0.5" />
+              <Play weight="fill" className="w-10 h-10 fill-white text-retro-fg translate-x-0.5" />
             ) : (
-              <Pause className="w-10 h-10 fill-white text-retro-fg" />
+              <Pause weight="fill" className="w-10 h-10 fill-white text-retro-fg" />
             )}
           </div>
         </div>
@@ -535,7 +538,7 @@ export function NativeVideoPlayer({
 
       {hasError && (
         <div className="absolute inset-0 bg-retro-panel/95 flex flex-col items-center justify-center gap-3 p-4 text-center z-30">
-          <AlertCircle className="w-10 h-10 text-retro-error" />
+          <WarningCircle className="w-10 h-10 text-retro-error" />
           <p className="text-xs font-semibold text-retro-fg">Unable to load video source</p>
           <button
             type="button"
@@ -546,9 +549,9 @@ export function NativeVideoPlayer({
                 videoRef.current.play().catch(() => {});
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-interactive hover:bg-glass-w12 border border-edge text-xs font-medium text-retro-fg transition-colors cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-interactive hover:bg-glass-w12 border border-edge text-xs font-medium text-retro-fg transition-colors cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <ArrowCounterClockwise className="w-3.5 h-3.5" />
             <span>Retry</span>
           </button>
         </div>
@@ -557,7 +560,6 @@ export function NativeVideoPlayer({
       {controls && !isPlaying && !isBuffering && !hasError && (
         <div
           className="absolute inset-0 flex items-center justify-center pointer-events-none z-20 transition-opacity duration-300"
-          onClick={togglePlay}
         >
           <button
             type="button"
@@ -565,14 +567,14 @@ export function NativeVideoPlayer({
             aria-label="Play video"
             className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md border border-edge text-retro-fg flex items-center justify-center shadow-2xl transition duration-150 hover:scale-110 active:scale-95 group/btn cursor-pointer"
           >
-            <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-white text-retro-fg translate-x-0.5 group-hover/btn:text-retro-accent group-hover/btn:fill-retro-accent transition-colors" />
+            <Play weight="fill" className="w-7 h-7 sm:w-8 sm:h-8 fill-white text-retro-fg translate-x-0.5 group-hover/btn:text-retro-accent group-hover/btn:fill-retro-accent transition-colors" />
           </button>
         </div>
       )}
 
       {controls && (
         <div
-          className={`absolute top-0 inset-x-0 p-3 flex items-center justify-end z-20 pointer-events-none transition-opacity duration-300 bg-gradient-to-b from-black/80 via-black/30 to-transparent ${
+          className={`absolute top-0 inset-x-0 p-3 flex items-center justify-end z-20 transition-opacity duration-300 bg-gradient-to-b from-black/80 via-black/30 to-transparent ${
             alwaysShowControls || showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
@@ -583,19 +585,6 @@ export function NativeVideoPlayer({
               <span className="px-1.5 py-0.5 rounded-md bg-retro-accent/20 border border-retro-accent/40 text-2xs font-bold text-retro-accent">
                 {playbackRate}x
               </span>
-            )}
-            {onExpand && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onExpand();
-                }}
-                title="Expand to Fullscreen / Lightbox"
-                className="p-1.5 rounded-md bg-black/60 hover:bg-black/80 backdrop-blur-xs border border-edge text-retro-body hover:text-retro-fg transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
             )}
           </div>
         </div>
@@ -615,7 +604,7 @@ export function NativeVideoPlayer({
             onPointerUp={handleScrubPointerUp}
             onMouseEnter={() => setIsScrubbing(false)}
             onMouseLeave={() => setHoverTime(null)}
-            className="relative w-full h-4 flex items-center cursor-pointer group/scrub"
+            className="relative w-full h-11 flex items-center cursor-pointer group/scrub"
           >
             <div className="w-full h-1 group-hover/scrub:h-2 rounded-full bg-glass-w20 overflow-hidden transition duration-150">
               <div
@@ -650,12 +639,12 @@ export function NativeVideoPlayer({
                 type="button"
                 onClick={togglePlay}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="p-1.5 rounded-md hover:bg-glass-w10 text-retro-fg transition-colors cursor-pointer"
+                className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 text-retro-fg transition-colors cursor-pointer`}
               >
                 {isPlaying ? (
-                  <Pause className="w-4 h-4 fill-white" />
+                  <Pause weight="fill" className="w-4 h-4 fill-white" />
                 ) : (
-                  <Play className="w-4 h-4 fill-white translate-x-0.5" />
+                  <Play weight="fill" className="w-4 h-4 fill-white translate-x-0.5" />
                 )}
               </button>
 
@@ -664,14 +653,14 @@ export function NativeVideoPlayer({
                   type="button"
                   onClick={toggleMute}
                   aria-label={isMuted ? 'Unmute' : 'Mute'}
-                  className="p-1.5 rounded-md hover:bg-glass-w10 text-retro-fg transition-colors cursor-pointer"
+                  className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 text-retro-fg transition-colors cursor-pointer`}
                 >
                   {isMuted || volume === 0 ? (
-                    <VolumeX className="w-4 h-4 text-retro-muted" />
+                    <SpeakerX className="w-4 h-4 text-retro-muted" />
                   ) : volume < 0.5 ? (
-                    <Volume1 className="w-4 h-4" />
+                    <SpeakerLow className="w-4 h-4" />
                   ) : (
-                    <Volume2 className="w-4 h-4" />
+                    <SpeakerHigh className="w-4 h-4" />
                   )}
                 </button>
 
@@ -699,7 +688,7 @@ export function NativeVideoPlayer({
                   type="button"
                   onClick={cycleSpeed}
                   title="Playback Speed"
-                  className="px-1.5 py-0.5 rounded text-2xs font-mono font-bold hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer"
+                  className="relative after:absolute after:-inset-y-[12px] after:-inset-x-[6px] after:content-[''] px-1.5 py-0.5 rounded text-2xs font-mono font-bold hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer"
                 >
                   {playbackRate}x
                 </button>
@@ -710,7 +699,7 @@ export function NativeVideoPlayer({
                   type="button"
                   onClick={toggleLoop}
                   title={isLooping ? 'Loop is On' : 'Loop is Off'}
-                  className={`p-1.5 rounded-md hover:bg-glass-w10 transition-colors cursor-pointer ${
+                  className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 transition-colors cursor-pointer ${
                     isLooping ? 'text-retro-accent' : 'text-retro-muted hover:text-retro-fg'
                   }`}
                 >
@@ -723,11 +712,9 @@ export function NativeVideoPlayer({
                   type="button"
                   onClick={togglePip}
                   title="Picture in Picture"
-                  className="p-1.5 rounded-md hover:bg-glass-w10 text-retro-muted hover:text-retro-fg transition-colors cursor-pointer hidden sm:block"
+                  className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 text-retro-muted hover:text-retro-fg transition-colors cursor-pointer hidden sm:block`}
                 >
-                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                    <path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16.01H3V4.99h18v14.02z" />
-                  </svg>
+                  <PictureInPicture className="w-3.5 h-3.5" />
                 </button>
               )}
 
@@ -740,9 +727,9 @@ export function NativeVideoPlayer({
                   }}
                   title="Expand to Lightbox"
                   aria-label="Expand to Lightbox"
-                  className="p-1.5 rounded-md hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer"
+                  className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer`}
                 >
-                  <Maximize2 className="w-4 h-4" />
+                  <CornersOut className="w-4 h-4" />
                 </button>
               )}
 
@@ -751,12 +738,12 @@ export function NativeVideoPlayer({
                   type="button"
                   onClick={toggleFullscreen}
                   aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                  className="p-1.5 rounded-md hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer"
+                  className={`${HIT} p-1.5 rounded-md hover:bg-glass-w10 text-retro-body hover:text-retro-fg transition-colors cursor-pointer`}
                 >
                   {isFullscreen ? (
-                    <Minimize className="w-4 h-4" />
+                    <CornersIn className="w-4 h-4" />
                   ) : (
-                    <Maximize className="w-4 h-4" />
+                    <CornersOut className="w-4 h-4" />
                   )}
                 </button>
               )}

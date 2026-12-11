@@ -5,7 +5,7 @@
 // and unread cue, and a row opens the unified Rooms chat (GMatchDMs) full
 // size. One system, one surface; the dock is just a door.
 
-import { Globe, Gamepad2, Lock, Users, MessageSquare } from 'lucide-react';
+import { Globe, GameController, Lock, Users, ChatCircle, ArrowRight } from '@phosphor-icons/react';
 import { nameFor } from '../../game/nameDirectory';
 import { UNKNOWN_NAME } from '../../utils/displayName';
 import { playPress } from '../../utils/sounds';
@@ -29,10 +29,10 @@ export interface RoomsPreviewProps {
 
 const ICONS = {
   lobby: Globe,
-  queue: Gamepad2,
+  queue: GameController,
   room: Lock,
   group: Users,
-  dm: MessageSquare,
+  dm: ChatCircle,
 } as const;
 
 export function RoomsPreview({ rows, onOpenRow, onOpenAll }: RoomsPreviewProps) {
@@ -40,15 +40,16 @@ export function RoomsPreview({ rows, onOpenRow, onOpenAll }: RoomsPreviewProps) 
     <div className="h-full min-h-0 flex flex-col rounded-xl overflow-hidden solid-panel">
       <div className="flex items-center justify-between px-3 py-2 border-b border-edge shrink-0 bg-glass-w5">
         <span className="text-xs font-medium text-retro-fg flex items-center gap-1.5">
-          <MessageSquare className="w-3.5 h-3.5" />
+          <ChatCircle className="w-3.5 h-3.5" />
           Chat
         </span>
         <button
           type="button"
           onClick={() => { playPress(720); onOpenAll(); }}
-          className="text-2xs text-retro-muted hover:text-retro-fg transition-colors cursor-pointer"
+          className="inline-flex min-h-11 items-center gap-1 px-2 text-2xs text-retro-muted hover:text-retro-fg transition-colors cursor-pointer"
         >
-          Open rooms →
+          Open rooms
+          <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto styled-scrollbar p-1.5 space-y-0.5">
@@ -56,7 +57,6 @@ export function RoomsPreview({ rows, onOpenRow, onOpenAll }: RoomsPreviewProps) 
           <FeedbackState
             compact
             title="No rooms yet"
-            description="Open chat to join the lobby, create a sealed room, or message someone."
           />
         )}
         {rows.map((r) => {

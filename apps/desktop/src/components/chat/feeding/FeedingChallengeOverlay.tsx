@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { OrbitIdentity } from '@orbit/crypto'
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import type { FeedingChallengeApi } from '../../../hooks/useFeedingChallenge'
 import { useOverlayLayer } from '../../../ui/kit'
 import { CHROME, COLOR, GAP, ICON, RECIPE, TYPE, WEIGHT, classes } from '../../../ui/styles'

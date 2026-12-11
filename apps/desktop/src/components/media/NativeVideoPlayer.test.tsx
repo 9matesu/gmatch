@@ -68,13 +68,10 @@ describe('NativeVideoPlayer', () => {
     const onExpand = vi.fn();
     render(<NativeVideoPlayer src="https://example.com/test.mp4" onExpand={onExpand} />);
 
-    const expandBtn = screen.getByTitle(/expand to fullscreen/i);
+    const expandBtn = screen.getByTitle(/expand to lightbox/i);
+    expect(screen.getAllByTitle(/expand/i)).toHaveLength(1);
     await userEvent.click(expandBtn);
     expect(onExpand).toHaveBeenCalledTimes(1);
-
-    const bottomExpandBtn = screen.getByTitle(/expand to lightbox/i);
-    await userEvent.click(bottomExpandBtn);
-    expect(onExpand).toHaveBeenCalledTimes(2);
   });
 
   it('keeps control bar visible when alwaysShowControls is true even on mouse leave', () => {

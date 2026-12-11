@@ -9,7 +9,6 @@ describe('GroupsDialog', () => {
   it('is explicit that a label is device-local, not a server', () => {
     render(<GroupsDialog open labels={[]} ownerId="me" onClose={() => {}} onSave={() => {}} />)
     expect(screen.getByRole('dialog', { name: /local groups/i })).toBeInTheDocument()
-    expect(screen.getByText(/visible to nobody else/i)).toBeInTheDocument()
     expect(screen.getByText(/none yet/i)).toBeInTheDocument()
     // no hosting or joining affordance: a label is never a destination
     expect(screen.queryByRole('button', { name: /host a server/i })).toBeNull()

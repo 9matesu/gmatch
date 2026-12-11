@@ -19,6 +19,20 @@ function post(overrides: Partial<FeedPost> = {}): FeedPost {
   } as FeedPost
 }
 
+describe('FeedTile · like', () => {
+  it('keeps a like target with content at zero likes', () => {
+    const onToggleLike = vi.fn()
+    const p = post()
+    render(<FeedTile post={p} identity={null} liked={false} likes={0} onOpen={() => {}} onToggleLike={onToggleLike} />)
+    const like = screen.getByLabelText('Like post')
+    // O botão não pode ser o número vazio: tem ícone (svg) e alvo mínimo.
+    expect(like.querySelector('svg')).toBeTruthy()
+    expect(like.className).toContain('min-h-11')
+    fireEvent.click(like)
+    expect(onToggleLike).toHaveBeenCalledWith(p)
+  })
+})
+
 describe('FeedTile · save to Vault', () => {
   it('offers the Vault action on the inline tile and fires it with the post', () => {
     const onSaveToVault = vi.fn()

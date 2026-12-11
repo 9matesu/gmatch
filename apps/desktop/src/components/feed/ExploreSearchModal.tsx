@@ -103,7 +103,7 @@ export function ExploreSearchModal({
             <Search className={classes(ICON.lg, COLOR.fg)} />
             <h3 className={classes(TYPE.base, WEIGHT.heading, TRACKING.tight)}>Explore gMatch</h3>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close search" className={classes(RADIUS.pill, PADDING[1.5])}>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close search" className={classes('min-h-11 min-w-11', RADIUS.pill, PADDING[1.5])}>
             <X className={ICON.md} />
           </Button>
         </div>
@@ -121,7 +121,7 @@ export function ExploreSearchModal({
               placeholder="Search people, captions, tags..."
             />
             {query && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setQuery('')} className={PADDING[1]} aria-label="Clear search">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setQuery('')} className={classes('min-h-11 min-w-11', PADDING[1])} aria-label="Clear search">
                 <X className={ICON.md} />
               </Button>
             )}
@@ -178,8 +178,9 @@ export function ExploreSearchModal({
                           onStartPm({ id, display_name: u.display_name });
                           onClose();
                         }}
-                        className={PADDING[2]}
+                        className={classes('min-h-11 min-w-11', PADDING[2])}
                         title="Message"
+                        aria-label="Message"
                       >
                         <MessageCircle className={ICON.md} />
                       </Button>
@@ -281,9 +282,6 @@ export function ExploreSearchModal({
               </div>
               <div>
                 <p className={classes(TYPE.sub, WEIGHT.bold, COLOR.fg)}>Discover the network</p>
-                <p className={classes(FEEDBACK.description, 'max-w-xs mx-auto')}>
-                  Search players, posts and tags across gMatch to find your next match, card or obsession.
-                </p>
               </div>
             </div>
           )}

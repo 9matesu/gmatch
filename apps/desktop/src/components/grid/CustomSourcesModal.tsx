@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useGame } from '../../game/store'
 import { isCustomMediaUrl } from '../../services/customSources'
 import { MONO } from '../../ui/styles'
-import { Modal, Button, Caption } from '../../ui/kit'
+import { Modal, Button } from '../../ui/kit'
 import {
   FolderSimple,
   Globe,
@@ -62,8 +62,6 @@ export default function CustomSourcesModal({ onClose }: { onClose: () => void })
 
   return (
     <Modal title="Custom image sources" onClose={onClose} dismissable maxWidth="max-w-lg">
-      <Caption>Tried before built-in feeds. Used as-is. Only add trusted sources.</Caption>
-
       <div className="max-h-[60vh] space-y-3 overflow-y-auto styled-scrollbar">
         {sources.length === 0 && (
           <p className="text-xs text-retro-muted italic py-2">No custom sources yet. Paste links or add a folder below.</p>
@@ -76,7 +74,7 @@ export default function CustomSourcesModal({ onClose }: { onClose: () => void })
               aria-checked={s.enabled}
               aria-label={`${s.enabled ? 'Disable' : 'Enable'} ${s.label}`}
               onClick={() => toggleCustomSource(s.id)}
-              className="relative flex h-5 w-9 shrink-0 cursor-pointer items-center border-0 p-0 rounded-full transition-colors"
+              className='relative flex h-5 w-9 shrink-0 cursor-pointer items-center border-0 p-0 rounded-full transition-colors after:absolute after:-inset-y-3 after:-inset-x-1 after:content-[""]'
             >
               <span
                 aria-hidden="true"
@@ -107,7 +105,7 @@ export default function CustomSourcesModal({ onClose }: { onClose: () => void })
               type="button"
               onClick={() => removeCustomSource(s.id)}
               aria-label={`Remove ${s.label}`}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-retro-muted hover:text-retro-error hover:border-retro-error/30 hover:bg-retro-error/10 transition cursor-pointer"
+              className='relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-retro-muted hover:text-retro-error hover:border-retro-error/30 hover:bg-retro-error/10 transition cursor-pointer after:absolute after:-inset-2 after:content-[""]'
             >
               <Trash size={14} weight="bold" />
             </button>

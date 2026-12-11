@@ -683,16 +683,20 @@ function GMatchFeedImpl({
       window.removeEventListener(PEER_ONLINE_EVENT, onRetry);
     };
   }, []);
-  /** How many rows the projection actually produced — the count the empty copy
-   *  needs, computed once instead of re-deriving it inside the memo. */
-  const visiblePostCount = useMemo(
-    () => posts.filter((p) => !p.is_archived && !deadPosts.has(p.id)).length,
-    [posts, deadPosts],
-  );
   const visiblePosts = useMemo(
     // Text-only posts have no media to miss; text is content and never hides.
     () => posts.filter((p) => !p.is_archived && isRenderable(p) && !isPostDeleted(p.id)),
     [posts],
+  );
+  /** Rows actually on screen: `visiblePosts` minus the dead single-media
+   *  rows. The old count ignored isRenderable/isPostDeleted, so an
+   *  archived/deleted-only list read 0 and claimed media was on its way;
+   *  ignoring the multi-media exception would hide a working carousel. */
+  const visiblePostCount = useMemo(
+    () => visiblePosts.filter(
+      (p) => !deadPosts.has(p.id) || (readPostContent(p).media?.length ?? 0) > 1,
+    ).length,
+    [visiblePosts, deadPosts],
   );
 
   // Hold the reader's place when rows arrive above them.
@@ -814,12 +818,13 @@ function GMatchFeedImpl({
   const emptyCopy = useMemo<{ title: string; body: string; state: FeedbackTone }>(() => {
     // Posts exist but every media byte is missing: say that instead of
     // pretending the timeline is empty. Rows stay mounted at zero size and
-    // promote themselves back the moment a peer brings the bytes.
-    if (visiblePostCount === 0 && posts.length > 0) {
+    // promote themselves back the moment a peer brings the bytes. The count
+    // is the visible rows (archived/deleted/non-renderable never counted).
+    if (visiblePostCount === 0 && visiblePosts.length > 0) {
       return {
         state: 'loading',
         title: 'Waiting for media from peers',
-        body: `${posts.length} post${posts.length === 1 ? '' : 's'} received — bytes not here yet.`,
+        body: `${visiblePosts.length} post${visiblePosts.length === 1 ? '' : 's'} received — bytes not here yet.`,
       };
     }
     if (restoredFromCache && visiblePostCount > 0) {
@@ -856,7 +861,7 @@ function GMatchFeedImpl({
           body: 'Upload a post, or join a node that has some.',
         };
     }
-  }, [feedStatus, restoredFromCache, visiblePostCount, posts.length]);
+  }, [feedStatus, restoredFromCache, visiblePostCount, visiblePosts.length]);
 
   // First-like chime: session-local celebration when MY post crosses 0 -> 1
   // likes after mount. Pre-liked posts at mount are seeded into the baseline
@@ -1126,7 +1131,7 @@ function GMatchFeedImpl({
                 type="button"
                 onClick={() => { playPress(720); onFeedSortChange?.(mode); }}
                 className={classes(
-                  'px-3 py-1.5 cursor-pointer transition duration-150 active:scale-(--scale-press-sm)',
+                  'inline-flex min-h-11 items-center px-3 py-1.5 cursor-pointer transition duration-150 active:scale-(--scale-press-sm)',
                   RADIUS.chip, WEIGHT.medium,
                   feedSort === mode
                     ? classes(COLOR.glassW12, COLOR.fg, SHADOW.xs, 'border', COLOR.edge)
@@ -1153,7 +1158,7 @@ function GMatchFeedImpl({
                 title={layout === 'list' ? 'Timeline' : 'Grid'}
                 aria-label={layout === 'list' ? 'Timeline layout' : 'Grid layout'}
                 className={classes(
-                  'p-1.5 cursor-pointer', RADIUS.chip, TRANSITION.micro,
+                  'flex min-h-11 min-w-11 items-center justify-center p-1.5 cursor-pointer', RADIUS.chip, TRANSITION.micro,
                   feedLayout === layout
                     ? classes(COLOR.glassW20, COLOR.fg)
                     : classes(COLOR.muted, COLOR.hoverFg),
@@ -1504,7 +1509,7 @@ function GMatchFeedImpl({
                               e.stopPropagation();
                               setMediaIdx((prev) => ({ ...prev, [post.id]: (currentIdx - 1 + multiMedia.length) % multiMedia.length }));
                             }}
-                            className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/45 backdrop-blur-sm text-retro-fg flex items-center justify-center hover:bg-black/70 transition-colors cursor-pointer"
+                            className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm text-retro-fg flex items-center justify-center hover:bg-black/70 transition-colors cursor-pointer"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -1515,7 +1520,7 @@ function GMatchFeedImpl({
                               e.stopPropagation();
                               setMediaIdx((prev) => ({ ...prev, [post.id]: (currentIdx + 1) % multiMedia.length }));
                             }}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/45 backdrop-blur-sm text-retro-fg flex items-center justify-center hover:bg-black/70 transition-colors cursor-pointer"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm text-retro-fg flex items-center justify-center hover:bg-black/70 transition-colors cursor-pointer"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -1596,7 +1601,7 @@ function GMatchFeedImpl({
                         onClick={() => toggleLike(post)}
                         aria-label="Like post"
                         aria-pressed={isLiked}
-                        className="p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                        className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                       >
                         <Heart
                           className={`w-4 h-4 transition-colors stroke-[1.75] ${isLiked ? 'text-danger-fg fill-danger' : 'text-retro-muted hover:text-retro-fg'
@@ -1608,7 +1613,7 @@ function GMatchFeedImpl({
                         type="button"
                         onClick={() => toggleExpand(post)}
                         aria-label="Comment"
-                        className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                        className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                       >
                         <MessageCircle className="w-4 h-4 stroke-[1.75]" />
                       </button>
@@ -1617,7 +1622,7 @@ function GMatchFeedImpl({
                         type="button"
                         onClick={() => setSharingPost(post)}
                         aria-label="Share post"
-                        className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                        className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                       >
                         <Send className="w-4 h-4 stroke-[1.75]" />
                       </button>
@@ -1628,7 +1633,7 @@ function GMatchFeedImpl({
                       type="button"
                       onClick={() => toggleSave(post)}
                       aria-label="Save post"
-                      className="p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                      className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                     >
                       <Bookmark
                         className={`w-4 h-4 transition-colors stroke-[1.75] ${isSaved ? 'text-retro-fg fill-retro-fg' : 'text-retro-muted hover:text-retro-fg'
@@ -1646,7 +1651,7 @@ function GMatchFeedImpl({
                         onClick={() => void savePostToVault(post)}
                         aria-label="Save to Vault"
                         title="Save the media to your Vault (offline copy)"
-                        className="p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                        className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                       >
                         <FolderPlus
                           className={`w-4 h-4 stroke-[1.75] transition-colors ${vaultSaved.has(post.url) ? 'text-success-fg' : 'text-retro-muted hover:text-retro-fg'}`}
@@ -1661,7 +1666,7 @@ function GMatchFeedImpl({
                       onClick={(e) => { e.stopPropagation(); openPostMenu(post, pointFromRect(e.currentTarget)); }}
                       aria-label="Post options"
                       title="Post options"
-                      className="p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                      className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                     >
                       <MoreHorizontal className="w-4 h-4 stroke-[1.75]" />
                     </button>
@@ -1739,7 +1744,10 @@ function GMatchFeedImpl({
              </>
            )}
 
-          {displayPosts.length === 0 && (
+          {/* Sem nenhuma linha visível a timeline é o card de estado, não
+              uma página em branco de artigos zerados; as linhas mortas
+              continuam montadas para a promoção na volta dos bytes. */}
+          {(displayPosts.length === 0 || (visiblePostCount === 0 && visiblePosts.length > 0)) && (
             <FeedbackState
               state={emptyCopy.state}
               size="lg"

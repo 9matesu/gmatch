@@ -123,9 +123,9 @@ export function PostCreatorModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded-full text-retro-muted hover:text-retro-fg cursor-pointer"
+            className="flex min-h-11 min-w-11 items-center justify-center p-1 rounded-full text-retro-muted hover:text-retro-fg cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -144,7 +144,6 @@ export function PostCreatorModal({
               <span className="text-xs font-bold text-retro-fg block">
                 Media Attachments ({media.length}/5)
               </span>
-              <span className="text-2xs text-retro-muted">Up to 5 images or videos</span>
             </div>
 
             <div className="grid grid-cols-5 gap-2">
@@ -154,9 +153,10 @@ export function PostCreatorModal({
                   <button
                     type="button"
                     onClick={() => setMedia(media.filter((_, i) => i !== idx))}
-                    className="absolute top-1 right-1 p-0.5 bg-black/70 text-retro-fg rounded-full hover:bg-danger transition-colors"
+                    aria-label="Remove media"
+                    className="absolute right-1 top-1 flex min-h-11 min-w-11 items-center justify-center p-0.5 bg-black/70 text-retro-fg rounded-full hover:bg-danger transition-colors"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3 h-3" aria-hidden="true" />
                   </button>
                 </div>
               ))}
@@ -174,19 +174,21 @@ export function PostCreatorModal({
                     <span className="text-2xs font-bold">Add</span>
                   </button>
 
-                  {/* Snap with Camera */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playPress(800);
-                      onOpenCamera?.();
-                    }}
-                    className="aspect-square rounded-xl border border-edge hover:border-retro-accent bg-surface-interactive hover:bg-surface-elevated text-retro-muted hover:text-retro-fg flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
-                    title="Take live photo"
-                  >
-                    <Camera className="w-4 h-4 text-retro-warning" />
-                    <span className="text-2xs font-bold">Snap</span>
-                  </button>
+                  {/* Snap with Camera: sem handler o botão não abria nada. */}
+                  {onOpenCamera && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playPress(800);
+                        onOpenCamera();
+                      }}
+                      className="aspect-square rounded-xl border border-edge hover:border-retro-accent bg-surface-interactive hover:bg-surface-elevated text-retro-muted hover:text-retro-fg flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                      title="Take live photo"
+                    >
+                      <Camera className="w-4 h-4 text-retro-warning" aria-hidden="true" />
+                      <span className="text-2xs font-bold">Snap</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -206,7 +208,6 @@ export function PostCreatorModal({
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-retro-warning flex items-center gap-1.5">
                 <span>Required Tags *</span>
-                <span className="text-2xs font-medium text-retro-muted">(Must add at least 1 tag)</span>
               </span>
               <span className="text-2xs font-black text-retro-warning">{tags.length} added</span>
             </div>
@@ -222,9 +223,10 @@ export function PostCreatorModal({
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
-                    className="hover:text-danger-fg cursor-pointer"
+                    aria-label={`Remove tag ${tag}`}
+                    className="flex min-h-11 min-w-11 items-center justify-center hover:text-danger-fg cursor-pointer"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3 h-3" aria-hidden="true" />
                   </button>
                 </span>
               ))}

@@ -993,7 +993,7 @@ export default function IdleGalleryView({
               type="button"
               onClick={() => toggleTag(t)}
               aria-pressed={activeTags.has(t)}
-              className={`px-2 py-0.5 rounded-full text-2xs font-semibold border cursor-pointer transition-colors ${
+              className={`px-2.5 py-1.5 rounded-full text-2xs font-semibold border cursor-pointer transition-colors ${
                 activeTags.has(t)
                   ? 'bg-glass-w20 border-retro-fg/70 text-retro-fg'
                   : 'border-edge text-retro-muted hover:text-retro-body'
@@ -1009,7 +1009,7 @@ export default function IdleGalleryView({
                 setActiveTags(new Set())
                 setPage(0)
               }}
-              className="text-2xs text-retro-muted hover:text-retro-fg cursor-pointer underline ml-1"
+              className="text-2xs text-retro-muted hover:text-retro-fg cursor-pointer underline ml-1 px-2 py-1.5"
             >
               clear ({activeTags.size})
             </button>
@@ -1104,7 +1104,7 @@ export default function IdleGalleryView({
                       toggleSelect(img.id)
                     }}
                     aria-label={isSelected ? 'Deselect image' : 'Select image'}
-                    className={`absolute left-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md backdrop-blur-md transition cursor-pointer ${
+                    className={`absolute left-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md backdrop-blur-md transition cursor-pointer after:absolute after:-inset-2.5 after:content-[""] ${
                       isSelected
                         ? 'bg-success/90 text-retro-fg opacity-100 shadow-md ring-1 ring-white/30'
                         : 'bg-black/60 text-retro-fg/70 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'

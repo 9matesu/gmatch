@@ -101,8 +101,14 @@ describe('ProfileExpandedPost post model', () => {
 })
 
 describe('ProfileExpandedPost · feed overlay two columns', () => {
+  it('hides the likes line at zero, like the timeline', () => {
+    render(<ProfileExpandedPost post={post()} columns onClose={() => {}} identity={null} />)
+    expect(screen.queryByRole('button', { name: 'View who liked this post' })).toBeNull()
+    expect(screen.queryByText('0 likes')).toBeNull()
+  })
+
   it('puts the media on the left and the words, actions and comments on the right', () => {
-    const { container } = render(<ProfileExpandedPost post={post()} columns onClose={() => {}} identity={null} />)
+    const { container } = render(<ProfileExpandedPost post={post()} columns onClose={() => {}} identity={null} likeCount={3} />)
     const article = container.querySelector('article') as HTMLElement
     expect(article.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')
     const media = article.querySelector('[data-expanded-media]') as HTMLElement
