@@ -67,9 +67,11 @@ describe('courier-mode detection', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('a bare/relative base still goes to the wire (directory-disabled may front a legacy node)', async () => {
-    expect(staticMailMode('')).toBeUndefined()
-    expect(await detectMailMode('', fetchReturning(401))).toBe('legacy')
+  it('a bare/relative base is courier without probing (dev proxy fronts the bundled current-code sidecar)', async () => {
+    const fetchFn = vi.fn() as unknown as typeof fetch
+    expect(staticMailMode('')).toBe('courier')
+    expect(await detectMailMode('', fetchFn)).toBe('courier')
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 
   it('an unknown remote host still goes to the wire', async () => {

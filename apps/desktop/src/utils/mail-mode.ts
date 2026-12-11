@@ -10,10 +10,10 @@
  * sealed-envelope path is the only one that still works everywhere).
  *
  * Bases that can only ever run current code skip the wire probe entirely:
- * the bundled loopback sidecar (staticMailMode). Probing it only produced
- * console 404 noise. A bare/relative base (browser-dev proxy) is NOT
- * short-circuited: it may front a legacy node, and the probe is the only way
- * to tell.
+ * the bundled loopback sidecar AND the bare/relative base (the browser-dev
+ * proxy fronts that same bundled sidecar). Probing either only produced
+ * console 404 noise, and the legacy inbox they could theoretically front
+ * is deleted on every current node.
  *
  * There is no longer a hosted courier to short-circuit. The Pages origin used
  * to run the blind rendezvous and was treated as a courier without a probe —
@@ -29,6 +29,7 @@ const inflight = new Map<string, Promise<MailMode>>()
 /** Loopback (the bundled sidecar / dev node): current code, always courier. */
 export function staticMailMode(apiBase: string): MailMode | undefined {
   const base = (apiBase || '').trim()
+  if (!base.startsWith('http')) return 'courier'
   try {
     const host = new URL(base.startsWith('http') ? base : `http://${base}`).hostname.toLowerCase()
     if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '0.0.0.0') return 'courier'

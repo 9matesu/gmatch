@@ -812,6 +812,16 @@ function GMatchFeedImpl({
   // last read, not something the node just said. Saying so is the difference
   // between "cached" and "pretending to be live".
   const emptyCopy = useMemo<{ title: string; body: string; state: FeedbackTone }>(() => {
+    // Posts exist but every media byte is missing: say that instead of
+    // pretending the timeline is empty. Rows stay mounted at zero size and
+    // promote themselves back the moment a peer brings the bytes.
+    if (visiblePostCount === 0 && posts.length > 0) {
+      return {
+        state: 'loading',
+        title: 'Waiting for media from peers',
+        body: `${posts.length} post${posts.length === 1 ? '' : 's'} received — bytes not here yet.`,
+      };
+    }
     if (restoredFromCache && visiblePostCount > 0) {
       return {
         state: 'empty',
@@ -846,7 +856,7 @@ function GMatchFeedImpl({
           body: 'Upload a post, or join a node that has some.',
         };
     }
-  }, [feedStatus, restoredFromCache, visiblePostCount]);
+  }, [feedStatus, restoredFromCache, visiblePostCount, posts.length]);
 
   // First-like chime: session-local celebration when MY post crosses 0 -> 1
   // likes after mount. Pre-liked posts at mount are seeded into the baseline

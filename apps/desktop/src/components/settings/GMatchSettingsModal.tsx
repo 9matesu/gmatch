@@ -6,7 +6,7 @@ import type { AppSettings } from '../../hooks/useSettings';
 import type { OrbitIdentity } from '@orbit/crypto';
 import { playPress, playMsgReceive } from '../../utils/sounds';
 import { LegalCenter } from '../../components/LegalCenter';
-import { vaultStats, vaultClear, vaultBridge } from '../../services/vault';
+import { vaultStats, vaultClear } from '../../services/vault';
 
 /** Vault disk usage line (desktop bridge only). */
 function VaultUsage() {
@@ -721,10 +721,9 @@ export function GMatchSettingsModal({
                             </button>
                           )}
                         </div>
-                        <label className="border border-dashed border-edge hover:border-retro-accent rounded-lg bg-glass-w5 p-3 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors text-center">
+                        <label title="Images or video, downscaled to 1920px" className="border border-dashed border-edge hover:border-retro-accent rounded-lg bg-glass-w5 p-3 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors text-center">
                           <Upload className="w-5 h-5 text-retro-muted" />
                           <span className="text-xs font-semibold text-retro-body">Browse file to upload</span>
-                          <span className="text-2xs text-retro-muted">Images or video, downscaled to 1920px</span>
                           <input type="file" accept="image/*,video/*" onChange={handleWallpaperFile} className="hidden" />
                         </label>
                         <div className="flex gap-2 pt-1">
@@ -814,7 +813,6 @@ export function GMatchSettingsModal({
                       </button>
                     </div>
                   )}
-                  {!vaultBridge() && <p className="text-xs text-retro-muted">Desktop app only. The browser build always streams.</p>}
                   <CacheViewer toast={toast} />
                 </Panel>
 

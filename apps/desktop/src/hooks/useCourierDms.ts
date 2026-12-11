@@ -167,7 +167,16 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
         // One envelope id for both copies: the mailbox copy reuses the mesh
         // envelope's id instead of minting a second one for the same send.
         const sendOpts = meshEnv ? { ...opts, id: meshEnv.id } : opts
-        return client.send(body, kind, recipient, sendOpts).catch((err) => {
+        return client.send(body, kind, recipient, sendOpts).catch(async (err) => {
+          // A peer-named base can be a dead hint (stale beacon, an address
+          // family nothing listens on): retry once through the primary
+          // mailbox (central/apiBase) before giving up. Same envelope id,
+          // so a first PUT that secretly landed still dedupes on receipt.
+          if (sendOpts?.base) {
+            try {
+              return await client.send(body, kind, recipient, { ...sendOpts, base: undefined })
+            } catch { /* fall through to the mesh verdict below */ }
+          }
           if (meshAccepted && meshEnv) return meshEnv
           throw err
         })
