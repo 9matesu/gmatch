@@ -1694,7 +1694,7 @@ function GMatchFeedImpl({
                           key={t}
                           type="button"
                           onClick={() => boostTagAffinity([t])}
-                          className={`${TYPE.body} font-mono px-1.5 py-0.5 rounded bg-glass-w12 text-retro-body hover:text-retro-fg cursor-pointer transition-colors`}
+                          className={`${TYPE.caption} font-mono px-1 py-px rounded bg-glass-w12 text-retro-body hover:text-retro-fg cursor-pointer transition-colors`}
                         >
                           #{t.replace(/^#/, '')}
                         </button>

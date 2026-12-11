@@ -1,15 +1,29 @@
 "use client";
 
+/**
+ * Chat attachment entry point, unified on the shared media picker.
+ *
+ * This modal used to be a second, parallel upload UI (its own camera/upload/
+ * URL modes). Now the picker owns selection — Browse keepsakes, Upload,
+ * URL (X links resolve to direct media there), Camera — and this shell owns
+ * only what is chat-specific: crop an image, forge it locally (zero-media
+ * P2P path), and hand the AttachmentResult to the composer. Files/links
+ * pasted in the composer arrive pre-seeded and land on the same confirm
+ * step, so there is still one upload path.
+ */
+
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { orbitFetch } from '../utils/api'
-import { CameraCapture } from './CameraCapture'
-import { DropZone } from './DropZone'
 import { contentHash } from '../utils/media'
 import { dataUrlToFile } from '../utils/mediaData'
 import { useCropper } from '../hooks/useCropper'
 import { isCropableImage } from './CropModal'
 import { forgeMediaLocally } from '../services/mediaForge'
-import { UploadCloud, Camera, Link as LinkIcon, X, Check, Loader2, ImagePlus } from 'lucide-react'
+import { MediaPickerPanel } from './media/MediaPickerModal'
+import { selectionToFile, urlLooksLikeVideo, type MediaSelection } from './media/picker'
+import { resolveXStatusMedia, xStatusApiUrl } from '../utils/xVideoUrl'
+import { mediaUrlToCachedFile } from '../utils/cacheMedia'
+import { Loader2, X } from 'lucide-react'
 
 interface IdentityLike {
   orbitId: string
@@ -35,14 +49,14 @@ interface AttachmentUploadModalProps {
   recipients?: string[]
   /**
    * Files handed in from outside the modal (the chat composer's paste
-   * handler). They are ingested exactly like a drop/browse: cropped, previewed
-   * and uploaded on submit, so there is one upload path and one set of
-   * validation rules rather than a second copy for pasted images.
+   * handler). They skip the picker and land on the confirm step, cropped
+   * and previewed exactly like a picked file.
    */
   initialFiles?: File[]
   /**
-   * A pasted image LINK. Switches the modal to URL mode with the link
-   * prefilled, so the player confirms before anything is fetched.
+   * A pasted image LINK. Lands on the confirm step prefilled (X status
+   * links resolved to their direct media first), so the player confirms
+   * before anything is fetched for upload.
    */
   initialUrl?: string
 }
@@ -58,7 +72,6 @@ export function AttachmentUploadModal({
   initialFiles,
   initialUrl,
 }: AttachmentUploadModalProps) {
-  const [mode, setMode] = useState<'camera' | 'upload' | 'url'>('upload')
   const [urlInput, setUrlInput] = useState('')
   const [preview, setPreview] = useState<string | null>(null)
   const [hasFile, setHasFile] = useState(false)
@@ -69,23 +82,19 @@ export function AttachmentUploadModal({
 
   useEffect(() => {
     if (!isOpen) {
-      setMode('upload')
-      setPreview(null)
       setUrlInput('')
+      setPreview(null)
       fileRef.current = null
       setHasFile(false)
       setError(null)
     }
   }, [isOpen])
 
-  // (the paste-ingest effect lives below handleFile/handleUrl, which it calls)
-
-  const handleFile = useCallback(async (files: FileList | File[]) => {
-    let file = Array.from(files)[0]
-    if (!file) return
+  const ingestFile = useCallback(async (raw: File) => {
+    let file = raw
     if (isCropableImage(file)) {
       const res = await crop(file, { aspect: 'free', title: 'Crop attachment' })
-      if (!res) return
+      if (!res) return false
       if (res.file) file = res.file
     }
     fileRef.current = file
@@ -99,12 +108,11 @@ export function AttachmentUploadModal({
       reader.onload = () => setPreview(typeof reader.result === 'string' ? reader.result : null)
       reader.readAsDataURL(file)
     }
+    return true
   }, [crop])
 
-  const handleCameraFile = useCallback((file: File) => handleFile([file]), [handleFile])
-
-  const handleUrl = useCallback((url: string) => {
-    const trimmed = url.trim()
+  const ingestLink = useCallback((value: string) => {
+    const trimmed = value.trim()
     if (!trimmed) return
     setUrlInput(trimmed)
     setError(null)
@@ -120,25 +128,25 @@ export function AttachmentUploadModal({
     setPreview(trimmed)
   }, [])
 
-  // A pasted image LINK: open in URL mode with it prefilled, so the player
-  // confirms before anything is fetched. A file paste wins — they copied
-  // pixels, not a page.
-  useEffect(() => {
-    if (!isOpen || !initialUrl || initialFiles?.length) return
-    setMode('url')
-    handleUrl(initialUrl)
-  }, [isOpen, initialUrl, handleUrl])
-
-  // Files arriving from the composer's paste handler: ingest them as if they
-  // had been dropped in, so a pasted image is croppable and previewable
-  // exactly like a browsed one. The batch is keyed by name+size, so handing in
-  // the same file twice does not re-ingest it; the File[] identity itself is
-  // deliberately not a dep (a fresh array each parent render would loop).
+  // Pre-seeded paste: files skip the picker onto the confirm step; a link
+  // resolves (X) and also lands there — nothing uploads before confirm.
   const initialKey = initialFiles?.length ? initialFiles.map((f) => `${f.name}:${f.size}`).join('|') : ''
   useEffect(() => {
     if (!isOpen || !initialFiles || initialFiles.length === 0) return
-    void handleFile(initialFiles)
-  }, [isOpen, initialKey, handleFile])
+    void ingestFile(initialFiles[0])
+  }, [isOpen, initialKey, ingestFile])
+
+  useEffect(() => {
+    if (!isOpen || !initialUrl || initialFiles?.length) return
+    if (xStatusApiUrl(initialUrl)) {
+      void resolveXStatusMedia(initialUrl).then((resolved) => {
+        if (resolved.ok) ingestLink(resolved.url)
+        else setError('That X link has no direct photo or video to add.')
+      })
+      return
+    }
+    ingestLink(initialUrl)
+  }, [isOpen, initialUrl, ingestLink])
 
   const submit = useCallback(async () => {
     if (uploading || !identity) return
@@ -152,29 +160,29 @@ export function AttachmentUploadModal({
       const recipientList = recipients || (recipientId ? [recipientId] : [])
       const recipientStr = recipientList.length > 0 ? recipientList.join(',') : undefined
 
-      if (file || (preview && preview.startsWith('data:'))) {
-        let payloadFile: File | null = file ?? null
-        if (!payloadFile && preview) {
-          payloadFile = dataUrlToFile(preview, `attachment-${Date.now()}.jpg`)
-        }
-        if (payloadFile) {
-          // Zero-media P2P path: seed into swarm + register metadata (no 422).
-          const forged = await forgeMediaLocally(payloadFile, identity, {
-            isPublic: false,
-            isChat: true,
-            recipients: recipientStr,
-          })
-          // A chat attachment is a message, not an explicitly saved keepsake.
-          // Its bytes stay in the content-addressed local store from the forge,
-          // which is the ladder that renders it — no gallery row is minted.
-          onSuccess({
-            id: forged.id,
-            url: `/api/objects/${forged.id}`,
-            isVideo: payloadFile.type.startsWith('video/') || link?.includes('.mp4') || link?.includes('.webm') || false
-          })
-          onClose()
-          return
-        }
+      // Zero-media P2P path: seed into swarm + register metadata (no 422).
+      // Link-only picks fetch their bytes cache-first so the sealed body
+      // carries a content address the peer can verify.
+      let payloadFile: File | null = file
+      if (!payloadFile && link) {
+        try { payloadFile = await mediaUrlToCachedFile(link) } catch { payloadFile = null }
+      }
+      if (!payloadFile && preview?.startsWith('data:')) {
+        payloadFile = dataUrlToFile(preview, `attachment-${Date.now()}.jpg`)
+      }
+      if (payloadFile) {
+        const forged = await forgeMediaLocally(payloadFile, identity, {
+          isPublic: false,
+          isChat: true,
+          recipients: recipientStr,
+        })
+        onSuccess({
+          id: forged.id,
+          url: `/api/objects/${forged.id}`,
+          isVideo: payloadFile.type.startsWith('video/') || urlLooksLikeVideo(payloadFile.name),
+        })
+        onClose()
+        return
       }
 
       const form = new FormData()
@@ -186,11 +194,9 @@ export function AttachmentUploadModal({
         const f = preview ? dataUrlToFile(preview, `attachment-${Date.now()}.jpg`) : null
         if (f) form.append('image', f)
       }
-
       form.append('content_hash', await contentHash(file || new File([], '')))
       form.append('is_story', 'false')
       form.append('is_chat', 'true')
-
       if (recipientList.length > 0) {
         form.append('recipients', recipientList.join(','))
       }
@@ -202,7 +208,7 @@ export function AttachmentUploadModal({
       onSuccess({
         id: data.id,
         url: `/api/objects/${data.id}`,
-        isVideo: file?.type.startsWith('video/') || link?.includes('.mp4') || link?.includes('.webm') || false
+        isVideo: file?.type.startsWith('video/') || urlLooksLikeVideo(link || ''),
       })
       onClose()
     } catch (err) {
@@ -210,141 +216,85 @@ export function AttachmentUploadModal({
     } finally {
       setUploading(false)
     }
-  }, [identity, onClose, onSuccess, preview, urlInput, uploading])
+  }, [identity, onClose, onSuccess, preview, urlInput, uploading, recipientId, recipients])
+
+  const handlePick = useCallback(async (sel: MediaSelection) => {
+    if (sel.kind === 'file') {
+      if (await ingestFile(sel.file)) void submit()
+      return
+    }
+    // URL picks land as bytes (resolved + fetched by the shared converter),
+    // then the same crop/forge path as a dropped file.
+    const file = await selectionToFile(sel, 'attachment')
+    if (file) {
+      if (await ingestFile(file)) void submit()
+      return
+    }
+    // Unfetchable as bytes (hotlink wall): keep the link confirm step so the
+    // server-fetch fallback in submit still gets its chance.
+    ingestLink(sel.url)
+  }, [ingestFile, ingestLink, submit])
 
   if (!isOpen) return null
 
+  const seeded = hasFile || !!preview
   return (
     <div className="fixed inset-0 z-[var(--z-lightbox)] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-surface-raised border border-edge rounded-xl max-w-lg w-full overflow-hidden shadow-2xl space-y-4 p-5">
+      <div className="bg-surface-raised border border-edge rounded-xl max-w-lg w-full overflow-hidden shadow-2xl space-y-4 p-5 max-h-[92dvh] overflow-y-auto styled-scrollbar">
         <div className="flex items-center justify-between border-b border-edge pb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-xl bg-orange-100 border border-orange-200 flex items-center justify-center text-orange-600">
-              <ImagePlus className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-xs font-black text-retro-fg tracking-wider">{title}</h2>
-            </div>
-          </div>
+          <h2 className="text-xs font-black text-retro-fg tracking-wider">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="text-retro-muted hover:text-retro-body p-1 rounded-md cursor-pointer"
+            aria-label="Close attachment picker"
+            className="p-1 rounded-md hover:bg-glass-w8 text-retro-muted hover:text-retro-fg cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Mode Selectors */}
-        <div className="flex bg-surface-interactive p-1 rounded-xl border border-edge text-xs font-bold">
-          {(['upload', 'url', 'camera'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => {
-                setMode(m)
-                setPreview(null)
-                setUrlInput('')
-                fileRef.current = null
-                setHasFile(false)
-              }}
-              className={`flex-1 py-1.5 rounded-lg transition uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5 ${mode === m ? 'bg-surface-raised text-retro-fg shadow-xs font-black' : 'text-retro-muted hover:text-retro-body'
-                }`}>
-              {m === 'upload' && <UploadCloud className="w-3.5 h-3.5" />}
-              {m === 'url' && <LinkIcon className="w-3.5 h-3.5" />}
-              {m === 'camera' && <Camera className="w-3.5 h-3.5" />}
-              <span>{m}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Mode Input Content */}
-        <div className="space-y-3">
-          {mode === 'camera' ? (
-            <>
-              <CameraCapture onCapture={handleCameraFile} onCancel={() => setMode('upload')} />
-              {hasFile && (
-                <div className="flex items-center gap-2 px-3 py-2 bg-success border border-success rounded-xl text-xs font-bold text-success-fg">
-                  <Check className="w-4 h-4" />
-                  <span>Snapshot captured & ready to attach.</span>
-                  <button
-                    type="button"
-                    onClick={() => { fileRef.current = null; setHasFile(false); setPreview(null) }}
-                    className="ml-auto text-retro-muted hover:text-danger-fg underline cursor-pointer"
-                  >
-                    Discard
-                  </button>
-                </div>
-              )}
-            </>
-          ) : mode === 'url' ? (
-            <div className="space-y-3">
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={urlInput}
-                  onChange={(e) => handleUrl(e.target.value)}
-                  placeholder="Paste image or video link (e.g. https://...)"
-                  className="flex-1 bg-surface-interactive border border-edge rounded-xl px-3 py-2 text-xs text-retro-fg placeholder:text-retro-muted outline-none focus:border-retro-accent"
-                />
-              </div>
-              {urlInput && (
-                <div className="p-3 rounded-xl border border-edge bg-surface-raised text-xs text-retro-body flex items-center gap-2">
-                  <LinkIcon className="w-4 h-4 text-info-fg shrink-0" />
-                  <span className="truncate">URL ready. Will be fetched and stored on submit</span>
-                </div>
-              )}
+        {seeded ? (
+          <div className="space-y-3">
+            {urlLooksLikeVideo(preview || '') || fileRef.current?.type.startsWith('video/') ? (
+              <video src={preview || undefined} controls muted playsInline className="w-full max-h-64 rounded-lg bg-retro-bg" />
+            ) : (
+              <img src={preview || undefined} alt="Attachment preview" className="w-full max-h-64 object-contain rounded-lg bg-retro-bg" />
+            )}
+            {error && (
+              <p role="alert" className="text-xs font-bold text-danger-fg bg-danger border border-danger rounded-xl px-3 py-2">{error}</p>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => void submit()}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-retro-accent text-retro-accent-text font-bold text-xs py-2.5 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                Attach
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => { setHasFile(false); setPreview(null); setUrlInput(''); fileRef.current = null; setError(null) }}
+                className="rounded-xl border border-edge px-3 py-2.5 text-xs font-bold text-retro-muted hover:text-retro-fg cursor-pointer"
+              >
+                Pick another
+              </button>
             </div>
-          ) : (
-            <>
-              <DropZone onFiles={handleFile} onPasteUrl={handleUrl} compact={false} accept="image/jpeg, image/png, image/webp, image/avif, image/gif, video/mp4, video/webm, video/quicktime, video/ogg, video/*" multiple={false}>
-                <div className="space-y-1 text-center py-2">
-                  <p className="text-xs text-retro-body font-bold">Drop an image/video or click to browse</p>
-                  <p className="text-2xs text-retro-muted">JPG, PNG, WebP, GIF, MP4, WebM (up to 50MB)</p>
-                </div>
-              </DropZone>
-              {preview && (
-                preview.startsWith('data:video') || preview.startsWith('blob:') ? (
-                  <video src={preview} controls className="w-full max-h-52 object-contain rounded-xl border border-edge bg-retro-bg" />
-                ) : preview.startsWith('http://') || preview.startsWith('https://') ? (
-                  <div className="w-full text-center py-3 rounded-xl border border-edge bg-surface-raised text-xs text-retro-body flex items-center justify-center gap-2">
-                    <LinkIcon className="w-3.5 h-3.5 text-info-fg" />
-                    <span>Link ready to submit</span>
-                  </div>
-                ) : (
-                  <img src={preview} alt="Preview" className="w-full max-h-52 object-contain rounded-xl border border-edge bg-retro-bg" />
-                )
-              )}
-            </>
-          )}
-        </div>
-
-        {error && (
-          <p role="alert" className="text-xs font-bold text-danger-fg bg-danger border border-danger rounded-xl px-3 py-2">
-            {error}
-          </p>
+          </div>
+        ) : (
+          <>
+            {error && (
+              <p role="alert" className="text-xs font-bold text-danger-fg bg-danger border border-danger rounded-xl px-3 py-2">{error}</p>
+            )}
+            <MediaPickerPanel
+              options={{ accept: ['image', 'video'], sources: ['browse', 'upload', 'url', 'camera'], title }}
+              onPick={(sel) => void handlePick(sel)}
+              onClose={onClose}
+            />
+          </>
         )}
-
-        {/* Actions */}
-        <div className="pt-2 border-t border-edge flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-bold text-retro-muted hover:text-retro-fg border border-edge rounded-xl cursor-pointer transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={uploading || (!hasFile && !urlInput.trim() && !preview)}
-            onClick={submit}
-            className="px-5 py-2 bg-retro-bg hover:bg-surface-elevated text-retro-fg font-bold text-xs uppercase tracking-wider rounded-xl transition-colors cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
-          >
-            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-            <span>{uploading ? 'Uploading…' : 'Attach'}</span>
-          </button>
-        </div>
       </div>
       {cropper}
     </div>

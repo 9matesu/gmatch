@@ -1617,7 +1617,7 @@ export function GMatchDMs({
                             setMessageMenu({ x, y, items: ctxItems });
                           };
                           return (
-                            <div key={msg.id} data-message-row={msg.id} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'} max-w-full`}>
+                            <div key={msg.id} data-message-row={msg.id} className={`group flex flex-col ${isOwn ? 'items-end' : 'items-start'} max-w-full`}>
                               {replyTarget && (
                                 <div className="text-2xs text-retro-muted px-2.5 py-1 mb-0.5 bg-glass-w5 rounded-md border border-edge truncate max-w-full w-fit">
                                   <CornerUpLeft className="w-3 h-3 inline mr-1 text-retro-accent" />
@@ -1735,6 +1735,25 @@ export function GMatchDMs({
                                         </Button>
                                       )
                                     )
+                                  )}
+                                </div>
+                              )}
+                              {/* One-click own-message actions on hover: the context
+                                  menu is still there for right-click, but Edit/Delete
+                                  must not need a right-click to discover. */}
+                              {isOwn && !msg.deletedAt && openTarget === 'peer' && (onEditMessage || onDeleteForEveryone) && (
+                                <div className={`mt-0.5 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                                  {onEditMessage && activePmPeer && (
+                                    <Button variant="ghost" size="sm" onClick={() => setEditingMessage({ id: msg.id, text: msg.text })}
+                                      title="Edit message" aria-label="Edit message" className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </Button>
+                                  )}
+                                  {onDeleteForEveryone && activePmPeer && (
+                                    <Button variant="ghost" size="sm" onClick={() => void handleDeleteForEveryone(msg)}
+                                      title="Delete for everyone" aria-label="Delete this message for everyone" className="relative p-1 after:absolute after:-inset-[10px] after:content-['']">
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </Button>
                                   )}
                                 </div>
                               )}

@@ -210,6 +210,11 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     }
   }, [])
   const [extraLocalKeys, setExtraLocalKeys] = useState<ReadonlySet<string>>(() => new Set())
+  // The local-bytes gate in projectFeed must not run against a half-built
+  // inventory: itemsHydrated alone goes true before the vault/cache listing
+  // below settles, and rows whose bytes ARE in the vault got dropped until
+  // some later retry (opening the Vault view was the accidental trigger).
+  const [extraKeysReady, setExtraKeysReady] = useState(false)
   useEffect(() => {
     if (typeof window === 'undefined') return
     let live = true
@@ -237,7 +242,10 @@ export function useFeedController(input: FeedControllerInput): FeedController {
           addKey(keys, pic.local)
         }
       } catch { /* no cache bridge: best effort */ }
-      if (live) setExtraLocalKeys(keys)
+      if (live) {
+        setExtraLocalKeys(keys)
+        setExtraKeysReady(true)
+      }
     })()
     return () => { live = false }
   }, [localMediaEpoch])
@@ -263,11 +271,11 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     serverPosts, repostedPosts, myProfilePosts,
     deletedPostIds, archivedPostIds, users, profilePics,
     identity, myProfile, normalizePost: normalizePostRef.current,
-    availableMedia, itemsHydrated,
+    availableMedia, itemsHydrated: itemsHydrated && extraKeysReady,
   }), [
     items, optimisticPosts, localPending, pinnedPosts, peerFeedPosts, serverPosts,
     repostedPosts, myProfilePosts, deletedPostIds, archivedPostIds, users,
-    profilePics, identity, myProfile, availableMedia, itemsHydrated,
+    profilePics, identity, myProfile, availableMedia, itemsHydrated, extraKeysReady,
   ])
 
   useEffect(() => { postsRef.current = posts }, [posts])

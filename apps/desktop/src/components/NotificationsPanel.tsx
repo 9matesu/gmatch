@@ -151,15 +151,23 @@ export function NotificationsPanel({
   return (
     <div className={`flex flex-col h-full min-h-0 overflow-hidden ${embedded ? 'bg-transparent' : 'solid-panel'}`}>
       <div className="px-3 py-2 border-b border-edge flex items-center justify-between shrink-0 bg-glass-w5">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-retro-fg">
-          <Bell className="w-3.5 h-3.5" />
-          Notifications
-          {unreadCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full text-2xs font-bold leading-none bg-retro-accent text-retro-accent-text tabular-nums">
-              {unreadCount}
-            </span>
-          )}
-        </span>
+        {/* Embedded in the sidebar, the sidebar header already says
+            "Notifications" — repeating it here was two titles stacked. */}
+        {!embedded ? (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-retro-fg">
+            <Bell className="w-3.5 h-3.5" />
+            Notifications
+            {unreadCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-2xs font-bold leading-none bg-retro-accent text-retro-accent-text tabular-nums">
+                {unreadCount}
+              </span>
+            )}
+          </span>
+        ) : unreadCount > 0 ? (
+          <span className="px-1.5 py-0.5 rounded-full text-2xs font-bold leading-none bg-retro-accent text-retro-accent-text tabular-nums">
+            {unreadCount}
+          </span>
+        ) : <span />}
         <div className="flex items-center gap-1">
           {items.length > 0 || peerItems.length > 0 ? (
             <button

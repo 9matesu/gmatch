@@ -168,6 +168,39 @@ authorized crossing: the one-way, capped shard → g$ redemption (SPEC §2).
    ledger's response and toasts the real amount; failure changes nothing locally.
    No client-side g$ credit exists.
 
+## 2b. Card economy (deliberate capture, no RNG, no real money)
+
+The card loop is a closed internal economy — no real-money purchases, no
+loot boxes, no random drops (the KO drop roll was removed with the move to
+deliberate saves, §1). Value comes from curation and play, never from a
+dice roll the player cannot see or control:
+
+- **Faucets.** pts from clicks/KOs (local sink/source, §2), shards from
+  drains + prestige + collections, g$ from duels, market cashout and the
+  capped shard redemption.
+- **Capture is the only mint.** Forging a card from a clicker foe costs
+  `CAPTURE_SHARD_COST` (1 shard, charged only when the forge confirms a
+  card exists — cancelling is free). The cost is the deliberate-curation
+  sink: shards are prestige power (+10% each), so every capture visibly
+  trades permanent power for a permanent collectible. Keep is free and
+  mints nothing.
+- **Value ladder.** A card's worth is its printed valuation (rarity from
+  clicks+price, §4), realized two ways: duels wager it (commit→reveal,
+  loser gifts — §10f) and the Community Market cashes it out to g$ at the
+  published rate (`getCashoutRateBps`). Collections of ≥3 cards sharing
+  ≥2 tags across ≥2 creators pay bounded one-shot pts/shards.
+- **Domination stays unlinked.** Effects are free and consent-gated
+  (§10b): no card, shard or g$ cost stands between a consenting peer and
+  an effect, and no card grants domination power. Cards are collection
+  and duel instruments; domination is a social toy with its own consent
+  rules. Mixing them would make the consent surface a shop.
+- **Retention hook.** The loop is collect → capture the best art →
+  duel/market value → prestige for shards → capture more. Shards gained
+  per KO slow down as defeats accumulate (`koShards`), prestige converts
+  lifetime earnings into the capture currency, and the one-way 1000:1
+  shard→g$ redemption is capped (1 per 6h, 5 g$ per 24h) so the idle
+  economy can never flood the server one.
+
 ## 3. Tags (the "appliances" market)
 
 - On boot the client fetches ~60 posts from a random healthy source, splits the

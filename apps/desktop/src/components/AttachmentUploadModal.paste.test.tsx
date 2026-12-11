@@ -44,26 +44,25 @@ describe('AttachmentUploadModal pre-seeded from a paste', () => {
     vi.clearAllMocks()
   })
 
-  it('ingests a pasted file into the form', async () => {
+  it('ingests a pasted file onto the confirm step', async () => {
     renderModal({ initialFiles: [png()] })
 
-    // The Attach button only goes live once fileRef is populated, so its
-    // enabled state is the observable proof the paste was ingested.
-    const attach = screen.getByRole('button', { name: /^attach$/i })
-    await waitFor(() => expect(attach).not.toBeDisabled())
+    // The confirm step (and its Attach button) only appears once the paste
+    // has been ingested — its presence is the observable proof.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^attach$/i })).not.toBeDisabled())
   })
 
-  it('leaves the Attach button dead with no file and no link', () => {
+  it('shows the shared picker (no dead Attach) with no file and no link', () => {
     renderModal()
-    expect(screen.getByRole('button', { name: /^attach$/i })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^attach$/i })).toBeNull()
   })
 
-  it('opens in URL mode with a pasted link prefilled', async () => {
+  it('lands a pasted link on the confirm step with its preview', async () => {
     renderModal({ initialUrl: 'https://cdn.example/a.jpg' })
     await waitFor(() => {
-      const input = screen.getByDisplayValue('https://cdn.example/a.jpg')
-      expect(input).toBeTruthy()
+      expect(screen.getByAltText('Attachment preview').getAttribute('src')).toBe('https://cdn.example/a.jpg')
     })
+    expect(screen.getByRole('button', { name: /^attach$/i })).toBeTruthy()
   })
 
   it('stays empty with neither a file nor a link', () => {
