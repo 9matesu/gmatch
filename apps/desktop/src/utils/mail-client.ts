@@ -125,7 +125,10 @@ export class MailClient {
   private started = false
   private pulling: Promise<OpenedEnvelope[]> | null = null
   private pullQueued = false
-  private pollTimer: ReturnType<typeof setInterval> | null = null
+  private pollTimer: ReturnType<typeof setTimeout> | null = null
+  /** Last send/receive: while recent, polling runs hot (signaling answers
+   *  land in seconds, not one 20s cadence later); idle falls back to 20s. */
+  private lastActivityAt = 0
 
   constructor(private readonly deps: MailClientDeps) {
     this.token = deliveryToken(deps.identity.publicKeyHex)
@@ -209,12 +212,19 @@ export class MailClient {
 
   private startPolling(): void {
     if (this.pollTimer || this.closed) return
-    this.pollTimer = setInterval(() => void this.pull(), POLL_INTERVAL_MS)
+    const cycle = async () => {
+      this.pollTimer = null
+      await this.pull().catch(() => {})
+      if (this.closed) return
+      const recent = Date.now() - this.lastActivityAt < 90_000
+      this.pollTimer = setTimeout(() => void cycle(), recent ? 3_000 : POLL_INTERVAL_MS)
+    }
+    this.pollTimer = setTimeout(() => void cycle(), POLL_INTERVAL_MS)
   }
 
   private stopPolling(): void {
     if (this.pollTimer) {
-      clearInterval(this.pollTimer)
+      clearTimeout(this.pollTimer)
       this.pollTimer = null
     }
   }
@@ -345,6 +355,7 @@ export class MailClient {
       body: JSON.stringify({ env }),
     })
     if (!res.ok) throw new Error(`mail PUT failed (${res.status})`)
+    this.lastActivityAt = Date.now()
     this.log(`[mail] sealed ${kind} envelope delivered to courier (id ${env.id})`)
     return env
   }
@@ -452,6 +463,7 @@ export class MailClient {
             }
           }
           if (consumed.length > 0) {
+            this.lastActivityAt = Date.now()
             const epoch = token === curToken ? this.epoch.cur : (token === prevToken ? this.epoch.prev : undefined)
             await this.fetcher()(`${base}/api/mail/${token}/ack`, {
               method: 'POST',

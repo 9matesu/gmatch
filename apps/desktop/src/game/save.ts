@@ -45,8 +45,6 @@ export interface SaveData {
   totalGallerySaved: number
   caps: ActiveCap[]
   capsUsed: CapId[]
-  /** Capsules opened this run — drives the escalating capsule price. Resets on Brainmelt like caps. */
-  capsulesOpened?: number
   achievements: string[]
   collectedOfflineEarnings: boolean
   ageAccepted: boolean
@@ -90,7 +88,6 @@ export function defaultSave(now = Date.now()): SaveData {
     totalGallerySaved: 0,
     caps: [],
     capsUsed: [],
-    capsulesOpened: 0,
     achievements: [],
     collectedOfflineEarnings: false,
     ageAccepted: false,
@@ -174,7 +171,6 @@ export function deserialize(raw: string | null | undefined): SaveData | null {
     totalGallerySaved,
     caps: arr<ActiveCap>(d.caps),
     capsUsed: arr<CapId>(d.capsUsed),
-    capsulesOpened: Math.max(0, Math.floor(num(d.capsulesOpened, 0))),
     achievements: arr<string>(d.achievements),
     collectedOfflineEarnings: d.collectedOfflineEarnings === true,
     ageAccepted: d.ageAccepted === true,
@@ -221,7 +217,6 @@ function zeroRunState(d: SaveData): SaveData {
     tags: [],
     caps: [],
     capsUsed: [],
-    capsulesOpened: 0,
     achievements: [],
     defeated: 0,
     maxHeatStreak: 0,

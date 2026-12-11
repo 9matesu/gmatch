@@ -24,8 +24,8 @@ import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { CAPTURE_SHARD_COST, capsulePrice, nextDryKos, type MintTicket } from '../../game/mint'
-import { CAPSULE_ODDS_LABEL } from '../../game/cardDrop'
+import { feedQuery } from '../../game/tags'
+import { nextDryKos, type MintTicket } from '../../game/mint'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
 import { getCurrentIdentity } from '../../hooks/useIdentity'
@@ -291,10 +291,9 @@ export default function GridWorkspace({
   // Read-only projection the ban picker needs. Every readout is owned by the
   // sidebar's STATS section; the rarity chip lives on the picture itself.
   const current = useGame((s) => s.current)
+  const ownedTags = useGame((s) => s.tags)
+  const toggleTag = useGame((s) => s.toggleTag)
   const points = useGame((s) => s.points)
-  const capsulesOpened = useGame((s) => s.capsulesOpened)
-  const capsuleTickets = useGame((s) => s.capsuleTickets)
-  const shards = useGame((s) => s.shards)
   const userExcludes = useGame((s) => s.userExcludes)
   const banTag = useGame((s) => s.banTag)
   const advanceFeed = useGame((s) => s.advanceFeed)
@@ -389,17 +388,11 @@ export default function GridWorkspace({
   // The ticket handed to Edit, plus the close hook App registered for the
   // CreateCardModal. A cancel releases the busy flag without removing the
   // ticket; only an identified creation consumes the ticket.
-  const editedTicketRef = useRef<{ id: string; source?: string; capture?: boolean } | null>(null)
+  const editedTicketRef = useRef<{ id: string; source?: string } | null>(null)
   const unregisterForgeRef = useRef<(() => void) | null>(null)
+  const handleMint = useCallback((ticket: MintTicket) => setTickets((prev) => [...prev, ticket]), [])
   const handleKo = useCallback((minted: boolean) => setDryKos((d) => nextDryKos(d, minted)), [])
 
-  // Capsule tickets bought anywhere (here or the caps tab) land in the tray:
-  // drain the store queue once, the same way store toasts are drained below.
-  useEffect(() => {
-    if (capsuleTickets.length === 0) return
-    const pending = useGame.getState().drainCapsuleTickets()
-    if (pending.length > 0) setTickets((prev) => [...prev, ...pending])
-  }, [capsuleTickets])
   // The shell's AgeGateModal is the single 18+ gate (plan 5.5): mirror it
   // into the clicker store so the feed and the click game unlock together.
   useEffect(() => {
@@ -538,12 +531,8 @@ export default function GridWorkspace({
         detail.ticketId === edited.id ||
         (!!edited.source && detail.mediaObjectId === edited.source)
       if (!matches) return
-      const wasCapture = edited.capture === true
       releaseEdit()
       setTickets((prev) => prev.filter((t) => t.id !== edited.id))
-      // A capture is charged only now — a real card exists. Cancelling the
-      // forge never reaches here, so a cancelled capture costs nothing.
-      if (wasCapture) useGame.getState().spendShards(CAPTURE_SHARD_COST)
       toast('Minted card.', 'success')
     }
     window.addEventListener('orbit-cards-refresh', onCardsRefresh)
@@ -585,7 +574,7 @@ export default function GridWorkspace({
       // is disabled while the creator is open (Edit → Accept must not double-forge).
       forgingRef.current.add(ticket.id)
       setForgingIds([...forgingRef.current])
-      editedTicketRef.current = { id: ticket.id, source: ticket.source, capture: ticket.capture }
+      editedTicketRef.current = { id: ticket.id, source: ticket.source }
       // App calls this if the creator closes WITHOUT creating a card: the
       // ticket stays, but Accept/Decline stop being blocked by a dead edit.
       unregisterForgeRef.current?.()
@@ -599,10 +588,9 @@ export default function GridWorkspace({
     [rowFor, onCreateCard, onCloseForge, releaseEdit, toast],
   )
 
-  // Stage Capture/Keep: the player chooses what enters the vault. Keep is
-  // free (bytes only); Capture additionally opens the card forge (name +
-  // description there) and is charged CAPTURE_SHARD_COST shards only when a
-  // card is actually created (see the orbit-cards-refresh handler above).
+  // Stage Capture/Keep: the player chooses what enters the vault. Both are
+  // free: Keep saves bytes only; Capture also opens the card forge (name +
+  // description there) to mint a card from the foe on stage, any time.
   const keptCurrent = !!current && gallery.some((g) => g.url === current.url)
   const keepCurrent = useCallback(() => {
     const post = useGame.getState().current
@@ -613,10 +601,6 @@ export default function GridWorkspace({
   const captureCurrent = useCallback(() => {
     const post = useGame.getState().current
     if (!post) return
-    if (useGame.getState().shards < CAPTURE_SHARD_COST) {
-      toast(`Capture costs ${CAPTURE_SHARD_COST} shard — no card created.`, 'error')
-      return
-    }
     playPress(760)
     useGame.getState().addGalleryImage(post.url, post.tags)
     const row = useGame.getState().gallery.find((g) => g.url === post.url)
@@ -626,18 +610,8 @@ export default function GridWorkspace({
       id: `capture:${post.id}:${Date.now()}`,
       rarity: row?.rarity ?? 'Common',
       source: post.url,
-      capture: true,
     })
-  }, [handleEdit, toast])
-
-  // Optional pts capsule next to the guaranteed Capture: buyCapsule debits,
-  // adds the gallery row and queues the ticket; the drain effect above shows it.
-  const capsuleCost = capsulePrice(capsulesOpened)
-  const capsuleNextPrice = capsulePrice(capsulesOpened + 1)
-  const openCapsule = useCallback(() => {
-    playPress(790)
-    useGame.getState().buyCapsule()
-  }, [])
+  }, [handleEdit])
 
   const openGallery = () => {
     playPress(750)
@@ -665,6 +639,7 @@ export default function GridWorkspace({
           treatment the Watch theater uses, but with a SOLID fill. */}
       <div className={classes('stage', CLICKER_STAGE_FRAME)} data-testid="stage">
         <GoonPanel
+          onMint={handleMint}
           onKo={handleKo}
           dryKos={dryKos}
           motionMuted={motionMuted}
@@ -691,26 +666,13 @@ export default function GridWorkspace({
             <button
               type="button"
               data-testid="clicker-capture"
-              aria-label={`Capture this picture as a card — costs ${CAPTURE_SHARD_COST} shard, charged when the card is created`}
-              title={`Capture as a card — ${CAPTURE_SHARD_COST} shard on creation. Name and describe it in the forge.`}
-              disabled={shards < CAPTURE_SHARD_COST}
+              aria-label="Capture this picture as a card — free"
+              title="Capture as a card — free. Name and describe it in the forge."
               onClick={captureCurrent}
-              className="relative flex items-center gap-1.5 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold text-retro-fg cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 after:absolute after:-inset-[10px] after:content-['']"
+              className="relative flex items-center gap-1.5 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold text-retro-fg cursor-pointer after:absolute after:-inset-[10px] after:content-['']"
             >
               <Camera size={14} weight="bold" />
-              Capture · {CAPTURE_SHARD_COST}
-            </button>
-            <button
-              type="button"
-              data-testid="clicker-capsule"
-              aria-label={`Buy a capsule for ${capsuleCost} pts — guaranteed mint ticket. ${CAPSULE_ODDS_LABEL}. Next price ${capsuleNextPrice} pts`}
-              title={`Capsule — ${capsuleCost} pts, guaranteed ticket. ${CAPSULE_ODDS_LABEL}. Next price ${capsuleNextPrice} pts`}
-              disabled={points < capsuleCost}
-              onClick={openCapsule}
-              className="relative flex flex-col items-center justify-center gap-0 rounded-md border border-edge bg-surface-raised/90 px-2.5 py-1.5 text-xs font-bold leading-tight text-retro-fg cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 after:absolute after:-inset-[10px] after:content-['']"
-            >
-              <span>Capsule · {capsuleCost.toLocaleString('en-US')}</span>
-              <span className="text-2xs font-medium">{CAPSULE_ODDS_LABEL}</span>
+              Capture
             </button>
           </div>
         )}
@@ -852,6 +814,30 @@ export default function GridWorkspace({
               </span>
             ))}
             {!current && <span className={classes(MONO, TYPE.body, COLOR.muted)}>No foe</span>}
+          </div>
+          {/* Active feed tags (the SSOT feedQuery) inline — managing them
+              never requires opening the Tags modal first. Click toggles. */}
+          <div className="tag-scroll flex items-center gap-1 overflow-x-auto pb-1" role="group" aria-label="Active tags">
+            {feedQuery(ownedTags).length === 0 ? (
+              <span className={classes(MONO, TYPE.body, COLOR.muted)}>No active tags</span>
+            ) : (
+              feedQuery(ownedTags).map((tag) => {
+                const owned = ownedTags.find((t) => t.name === tag)
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    title={`${tag} active — click to pause`}
+                    aria-label={`${tag} active, click to pause`}
+                    aria-pressed="true"
+                    className="relative shrink-0 whitespace-nowrap rounded-full border border-retro-accent bg-retro-accent/20 px-2 py-1 text-2xs font-mono font-bold text-retro-fg cursor-pointer after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+                  >
+                    {tag}{owned && owned.level > 1 ? ` ·${owned.level}` : ''}
+                  </button>
+                )
+              })
+            )}
           </div>
           <TagsMini />
           <TagsAdd onAdd={() => setTagsModalOpen(true)} />

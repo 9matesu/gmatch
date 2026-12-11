@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useGame } from '../game/store'
 import { gridSizeForMode, isGridMode, rarityBaseForPost } from '../game/store'
+import { rollCardDrop } from '../game/cardDrop'
+import type { MintTicket } from '../game/mint'
 import { imageRarity } from '../game/rarity'
 import { ALL_CAP_IDS, CAPS, capPrice, capStackMultiplier, capStacks } from '../game/caps'
 import type { CapId, Rarity } from '../game/types'
@@ -14,7 +16,7 @@ import { RARITY, RARITY_FILL } from './tokens'
 import { DamageTint } from './DamageTint'
 import CachedImg from './CachedImg'
 import { Skeleton } from '../components/Skeleton'
-import { CaretLeft, CaretRight, Lightning } from '@phosphor-icons/react'
+import { CaretLeft, Lightning } from '@phosphor-icons/react'
 import { useReducedMotion } from './useReducedMotion'
 
 /** Image-column contract: one full-height media row. HP is a 2px hairline
@@ -22,6 +24,7 @@ import { useReducedMotion } from './useReducedMotion'
  *  picture; the stage HUD holds only the one-tap cap buys. Readouts and every
  *  other control belong to the sidebar. */
 export interface GoonPanelProps {
+  onMint?: (t: MintTicket) => void
   onKo?: (minted: boolean) => void
   dryKos?: number
   motionMuted?: boolean
@@ -112,6 +115,7 @@ const HP_HAIRLINE_FILL = 'block h-full w-full hp-hairline-fill bg-success'
 const HP_HAIRLINE_FILL_LOW = 'block h-full w-full hp-hairline-fill bg-warning'
 
 export default function GoonPanel({
+  onMint,
   onKo,
   dryKos = 0,
   motionMuted = true,
@@ -136,8 +140,7 @@ export default function GoonPanel({
   const advanceFeed = useGame((s) => s.advanceFeed)
   const goBack = useGame((s) => s.goBack)
   const canGoBack = useGame((s) => s.past.length > 0)
-  const skipGrid = useGame((s) => s.skipGrid)
-  const undoGrid = useGame((s) => s.undoGrid)
+    const undoGrid = useGame((s) => s.undoGrid)
   const canGridBack = useGame((s) => s.gridPast.length > 0)
   const queue = useGame((s) => s.queue)
   const past = useGame((s) => s.past)
@@ -293,11 +296,8 @@ export default function GoonPanel({
         else void st.goBack()
         return
       }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        if (isGridMode(st.viewMode)) st.skipGrid()
-        else st.advanceFeed()
-      }
+      // No ArrowRight advance: the only way forward is beating the foe.
+      // (Back stays: ArrowLeft revisits a beaten foe to Keep/Capture it.)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -391,10 +391,20 @@ export default function GoonPanel({
       // comparing the store across this drain.
       spawnKo(null, before.current?.url, before.current?.preview, useGame.getState().points - before.points, rarity, before)
       if (post) {
-        // No random card drops: cards are deliberate captures (the stage's
-        // Capture button, shard-costed), never rolled on a KO. The dry-KO
-        // counter still advances honestly.
-        onKo?.(false)
+        // Winning can pay a random card (disclosed 20%): the source foe is
+        // kept first so the mint flow always has its gallery row, then the
+        // ticket rides the usual Accept/Edit/Decline QTE.
+        const drop = rollCardDrop()
+        if (drop) {
+          useGame.getState().addGalleryImage(post.url, post.tags)
+          onMint?.({
+            id: `${post.id}:${before.clicks + 1}`,
+            rarity: drop.rarity,
+            source: post.url,
+            drop,
+          })
+        }
+        onKo?.(Boolean(drop))
       }
     }
   }
@@ -416,18 +426,19 @@ export default function GoonPanel({
         : 'Common'
       spawnKo(index, cellBefore?.post.url, cellBefore?.post.preview, useGame.getState().points - before.points, rarity, before)
       if (post) {
-        // No random drops on grid KOs either (see the 1x1 path).
-        onKo?.(false)
+        const drop = rollCardDrop()
+        if (drop) {
+          useGame.getState().addGalleryImage(post.url, post.tags)
+          onMint?.({
+            id: `${post.id}:${before.clicks + 1}`,
+            rarity: drop.rarity,
+            source: post.url,
+            drop,
+          })
+        }
+        onKo?.(Boolean(drop))
       }
     }
-  }
-
-  /** Middle-click anywhere on the stage advances to the next foe — no reward. */
-  const handleAuxClick = (e: React.MouseEvent) => {
-    if (e.button !== 1) return
-    e.preventDefault()
-    if (isGridMode(useGame.getState().viewMode)) useGame.getState().skipGrid()
-    else useGame.getState().advanceFeed()
   }
 
   const showOffline = feedOffline || !current || failedUrl === current.url
@@ -743,7 +754,6 @@ export default function GoonPanel({
                   // cannot damage a foe the player only grabbed to reorder.
                   // Keyboard activation arrives as click with detail 0.
                   onClick={(e) => handleCellClick(i, e)}
-                  onAuxClick={handleAuxClick}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     e.stopPropagation()
@@ -853,7 +863,6 @@ export default function GoonPanel({
                   if (e.button === 0) handleClick(e)
                 }}
                 onClick={(e) => { if (e.detail === 0) handleClick(e) }}
-                onAuxClick={handleAuxClick}
                 onContextMenu={isMotion ? (e) => e.preventDefault() : undefined}
                 aria-label="Attack the current foe"
                 className={`absolute inset-0 cursor-pointer pointer-events-auto ${isMotion && reduceMotion ? 'z-0' : 'z-20'}`}
@@ -967,15 +976,7 @@ export default function GoonPanel({
         >
           <CaretLeft size={20} weight="bold" />
         </button>
-        <button
-          type="button"
-          aria-label="Next image"
-          title="Skip this foe. No reward"
-          onClick={() => { if (isGrid) skipGrid(); else advanceFeed() }}
-          className="stage-nav next size-8"
-        >
-          <CaretRight size={20} weight="bold" />
-        </button>
+
       </div>
     </section>
   )

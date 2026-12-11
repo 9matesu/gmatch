@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
-import { MagnifyingGlass, Users, X, ChatCircle, Sword } from '@phosphor-icons/react';
+import { MagnifyingGlass, Users, X, ChatCircle, Sword, DotsThree } from '@phosphor-icons/react';
 import type { OrbitIdentity } from '@orbit/crypto';
 import { generateFallbackName, type User } from '@orbit/shared';
 import { playPress } from '../../utils/sounds';
@@ -53,6 +53,9 @@ export interface ChatPlayerListProps {
   onOpenProfile?: (userId: string, user?: User) => void;
   /** Start (or reopen) a DM with this player. */
   onMessagePlayer?: (peer: { orbitId: string; name?: string; pfp?: string }) => void;
+  /** Shared user menu (profile/message/invite/block/domination) anchored at
+   *  the row's More button — the same menu the shell opens everywhere else. */
+  onUserContext?: (e: React.MouseEvent, userId: string, displayName: string) => void;
   /** Send a game invite through the existing server-authoritative protocol. */
   onInvitePlayer?: (userId: string) => void;
   /** Why invites are unavailable on this node. Never null on a blind courier,
@@ -91,6 +94,7 @@ export function ChatPlayerList({
   profilePics = {},
   onOpenProfile,
   onMessagePlayer,
+  onUserContext,
   onInvitePlayer,
   inviteUnavailableReason = null,
   roster,
@@ -394,6 +398,7 @@ export function ChatPlayerList({
               <div
                 key={player.id}
                 data-testid="chat-player-row"
+                onContextMenu={onUserContext && !isSelf ? (e) => { e.preventDefault(); onUserContext(e, player.id, displayName) } : undefined}
                 className="group flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-glass-w8 active:bg-glass-w12 transition-colors"
               >
                 <button
@@ -482,6 +487,22 @@ export function ChatPlayerList({
                     >
                       <Sword className="w-3.5 h-3.5" />
                     </button>
+                    {onUserContext && (
+                      <button
+                        type="button"
+                        title={`More actions for ${displayName}`}
+                        aria-label={`More actions for ${displayName}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playPress(820);
+                          onUserContext(e, player.id, displayName);
+                        }}
+                        className="min-h-11 min-w-11 p-1.5 rounded-md text-retro-muted hover:text-retro-fg hover:bg-glass-w12 cursor-pointer"
+                      >
+                        <DotsThree className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -2,8 +2,6 @@ import { useState } from 'react'
 import { useGame } from '../game/store'
 import { MAX_TAG_LEVEL, tagCost } from '../game/tags'
 import { ALL_CAP_IDS, CAPS, capEffectLabel, capPrice, capStackMultiplier, capStacks } from '../game/caps'
-import { capsulePrice } from '../game/mint'
-import { CAPSULE_ODDS_LABEL } from '../game/cardDrop'
 import {
   PRESTIGE_MIN_TIER,
   canBrainmelt,
@@ -342,13 +340,8 @@ export function TagsAdd({ onAdd }: { onAdd: () => void }) {
 function CapsTab() {
   const points = useGame((s) => s.points)
   const caps = useGame((s) => s.caps)
-  const capsulesOpened = useGame((s) => s.capsulesOpened)
   const popCap = useGame((s) => s.popCap)
-  const buyCapsule = useGame((s) => s.buyCapsule)
   const now = Date.now()
-  const capsuleCost = capsulePrice(capsulesOpened)
-  const capsuleNextPrice = capsulePrice(capsulesOpened + 1)
-  const capsuleAfford = points >= capsuleCost
 
   return (
     <div className="space-y-3">
@@ -413,52 +406,6 @@ function CapsTab() {
           )
         })}
 
-        {/* Optional pts capsule: guaranteed ticket from a random feed foe.
-            Price and odds are printed on the control; the ticket is queued
-            in the store and drained into the clicker tray. */}
-        <div
-          data-testid="capsule-row"
-          className={`flex items-center justify-between gap-3 rounded-xl border p-2.5 transition duration-150 ${
-            capsulesOpened > 0
-              ? 'border-chrome-pink/30 bg-chrome-pink/[0.04]'
-              : 'border-edge bg-glass-w5 hover:border-edge-strong'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="w-6 h-6 rounded-lg bg-black/50 border border-edge flex items-center justify-center font-mono text-xs font-bold text-retro-muted shrink-0">
-              {ALL_CAP_IDS.length + 1}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-retro-fg truncate">Capsule</span>
-                {capsulesOpened > 0 && (
-                  <span className={`${MONO} text-2xs font-black text-chrome-pink bg-chrome-pink/15 px-1.5 py-0.2 rounded-full`}>
-                    x{capsulesOpened}
-                  </span>
-                )}
-              </div>
-              <p className="text-2xs text-retro-muted truncate mt-0.5 font-mono">
-                {CAPSULE_ODDS_LABEL} · guaranteed ticket
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            data-testid="capsule-buy"
-            title={`Guaranteed mint ticket · ${CAPSULE_ODDS_LABEL} · Next price ${formatNum(capsuleNextPrice)} pts`}
-            aria-label={`Buy a capsule for ${formatNum(capsuleCost)} pts — guaranteed mint ticket. ${CAPSULE_ODDS_LABEL}. Next price ${formatNum(capsuleNextPrice)} pts`}
-            className={`relative px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer shrink-0 after:absolute after:-inset-[6px] after:content-[""] ${
-              capsuleAfford
-                ? 'border-retro-accent/50 bg-retro-accent/20 text-retro-fg hover:bg-retro-accent/30'
-                : 'border-edge bg-glass-w5 text-retro-muted opacity-40 cursor-not-allowed'
-            }`}
-            disabled={!capsuleAfford}
-            onClick={() => { playPress(800); buyCapsule(); }}
-          >
-            {formatNum(capsuleCost)}
-          </button>
-        </div>
       </div>
     </div>
   )

@@ -369,10 +369,10 @@ describe('GoonPanel click feedback', () => {
   // THE BUG: the window keydown handler attacked the foe on Space even when a
   // real control had focus, so Space both scored a foe AND fired the button.
   it('does not hijack Space when a button is focused', () => {
-    useGame.setState({ clicks: 0, foeHp: 100, foeMaxHp: 100 } as never)
+    useGame.setState({ clicks: 0, foeHp: 100, foeMaxHp: 100, past: [post('past-foe')] } as never)
     const { container } = render(<GoonPanel />)
     fireEvent.load(container.querySelector('img[alt="goon feed"]')!)
-    const next = screen.getByLabelText('Next image')
+    const next = screen.getByLabelText('Previous image')
     next.focus()
     expect(document.activeElement).toBe(next)
 
@@ -1102,13 +1102,12 @@ describe('GoonPanel stage contract', () => {
     expect(screen.getByTestId('hp-hairline-fill')).toBe(fill)
   })
 
-  it('puts a 32px prev on the LEFT edge and a 32px next on the RIGHT edge', () => {
+  it('puts a 32px prev on the LEFT edge and no next (advance only by winning)', () => {
     const { container } = render(<GoonPanel />)
     const media = container.querySelector('.stage-media')!
     const prev = screen.getByLabelText('Previous image')
-    const next = screen.getByLabelText('Next image')
     expect(media).toContainElement(prev)
-    expect(media).toContainElement(next)
+    expect(screen.queryByLabelText('Next image')).toBeNull()
     // The CSS selectors are `.stage-nav.prev` / `.stage-nav.next`, so the JSX
     // must carry the `prev`/`next` tokens — `stage-prev`/`stage-next` never
     // matched and both arrows stacked at the left edge.
@@ -1116,11 +1115,7 @@ describe('GoonPanel stage contract', () => {
     expect(prev.className.split(/\s+/)).toContain('prev')
     expect(prev.className.split(/\s+/)).toContain('size-8')
     expect(prev.className).not.toMatch(/stage-prev/)
-    expect(next.className.split(/\s+/)).toContain('stage-nav')
-    expect(next.className.split(/\s+/)).toContain('next')
-    expect(next.className.split(/\s+/)).toContain('size-8')
-    expect(next.className).not.toMatch(/stage-next/)
-    // The two selectors must actually pin opposite edges in clicker.css.
+    // The prev selector must pin the left edge in clicker.css.
     const cssPath = [
       resolve(process.cwd(), 'src/ui/clicker.css'),
       resolve(process.cwd(), 'apps/desktop/src/ui/clicker.css'),
@@ -1136,8 +1131,7 @@ describe('GoonPanel stage contract', () => {
     expect(css).toMatch(/\.stage-nav:hover[\s\S]*?opacity:\s*1/)
     // Phosphor icons, never unicode glyphs.
     expect(prev.querySelector('svg')).toBeTruthy()
-    expect(next.querySelector('svg')).toBeTruthy()
-    expect((prev.textContent ?? '') + (next.textContent ?? '')).toBe('')
+    expect(prev.textContent ?? '').toBe('')
   })
 
   it('navigates with the overlay buttons without a footer row', () => {

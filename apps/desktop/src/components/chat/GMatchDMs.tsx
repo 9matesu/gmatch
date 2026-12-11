@@ -1276,7 +1276,7 @@ export function GMatchDMs({
               };
 
               return (
-                <div key={peerId} className="relative" onContextMenu={handleThreadContextMenu}>
+                <div key={peerId} className="group relative" onContextMenu={handleThreadContextMenu}>
                   <button
                     type="button"
                     onClick={() => { playPress(800); setListMode(false); setPlayersCollapsed(false); onSelectGroup?.(null); onSelectRoom?.(null); onSelectPeer({ orbitId: peerId, name, pfp }); setDeleteThreadPeerId(null); }}
@@ -1311,6 +1311,15 @@ export function GMatchDMs({
                       </div>
                       <p className={`text-xs truncate mt-0.5 ${isUnread ? 'text-retro-body font-medium' : 'text-retro-muted'}`}>{thread.last_body || 'No messages yet'}</p>
                     </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete conversation with ${name}`}
+                    title="Delete conversation"
+                    onClick={(e) => { e.stopPropagation(); playPress(800); setDeleteThreadPeerId(showThreadActions ? null : peerId) }}
+                    className="absolute right-2 top-2 z-10 flex min-h-11 min-w-11 items-center justify-center rounded-md text-retro-muted opacity-100 transition-opacity hover:bg-glass-w12 hover:text-retro-fg sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 cursor-pointer"
+                  >
+                    <Trash className="w-4 h-4" />
                   </button>
                   {showThreadActions && (
                     <div className="absolute left-full top-0 ml-2 mt-1 z-10 bg-surface-raised border border-edge rounded-md shadow-lg py-1 min-w-[140px] animate-orbit-pop">
@@ -2120,6 +2129,7 @@ export function GMatchDMs({
           collapsed={playersCollapsed}
           onToggleCollapse={() => setPlayersCollapsed((v) => !v)}
           onOpenProfile={onOpenProfile}
+          onUserContext={onUserContext}
           onMessagePlayer={(p) => {
             playPress(800);
             setListMode(false);

@@ -106,16 +106,32 @@ export function parseImhentaiCover(html: unknown): ImhentaiCover | null {
 export function parseImhentaiGalleryPages(html: unknown, limit = 20): ImhentaiCover[] {
   try {
     if (typeof html !== 'string') return []
-    const srcTag = 'data-src="'
-    const srcStart = html.indexOf(srcTag)
-    if (srcStart === -1) return []
-    const urlStart = srcStart + srcTag.length
-    const urlEnd = html.indexOf('"', urlStart)
-    if (urlEnd === -1) return []
-    const src = html.slice(urlStart, urlEnd)
+    // Page-root derivation: the FIRST data-src on a gallery page can be the
+    // cover THUMB (…/t/1.jpg); rooting every page there 404s pages 2+ and
+    // the round degrades to cover thumbs only. Prefer the first data-src
+    // that looks like a full page file; strip a thumb segment otherwise.
+    let src = ''
+    let root = ''
+    {
+      const re = /data-src="([^"]+)"/g
+      let m: RegExpExecArray | null
+      let first = ''
+      while ((m = re.exec(html))) {
+        const u = m[1]
+        if (!first) first = u
+        if (/\/(?:t|thumb|thumbs)\//i.test(u) || /(?:^|\/)(?:thumb|t)\.[a-z0-9]+(?:[?#]|$)/i.test(u)) continue
+        if (/\d+\.(?:jpg|jpeg|png|webp|gif|avif)(?:[?#]|$)/i.test(u)) {
+          src = u
+          root = u.slice(0, u.lastIndexOf('/') + 1)
+          break
+        }
+      }
+      if (!src && first) {
+        src = first
+        root = first.slice(0, first.lastIndexOf('/') + 1).replace(/\/(?:t|thumb|thumbs)\/$/i, '/')
+      }
+    }
     if (!src) return []
-    const slash = src.lastIndexOf('/')
-    const root = slash === -1 ? '' : src.slice(0, slash + 1)
     // $.parseJSON('...') ext map — string-scan, no regex escapes needed.
     const marker = 'parseJSON('
     const mStart = html.indexOf(marker)

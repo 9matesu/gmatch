@@ -633,7 +633,7 @@ describe('stage Capture/Keep (deliberate saves only)', () => {
     expect(screen.getByTestId('clicker-keep')).toBeDisabled()
   })
 
-  it('Capture opens the forge and charges 1 shard only when creation confirms', () => {
+  it('Capture opens the forge for free and never charges shards', () => {
     const onCreateCard = vi.fn()
     useGame.setState({ current: foe, shards: 2 } as never)
     render(<GridWorkspace onCreateCard={onCreateCard} />)
@@ -642,17 +642,21 @@ describe('stage Capture/Keep (deliberate saves only)', () => {
     const arg = onCreateCard.mock.calls[0][0] as { url: string; clicker: boolean; ticketId: string }
     expect(arg).toMatchObject({ url: foe.url, clicker: true })
     expect(arg.ticketId).toMatch(/^capture:/)
-    // Not charged yet: cancelling the forge must cost nothing.
     expect(useGame.getState().shards).toBe(2)
     act(() => {
       window.dispatchEvent(new CustomEvent('orbit-cards-refresh', { detail: { ticketId: arg.ticketId, cardId: 'card-9' } }))
     })
-    expect(useGame.getState().shards).toBe(1)
+    // Free is free: creation confirms the card, still no charge.
+    expect(useGame.getState().shards).toBe(2)
   })
 
-  it('Capture is disabled without a shard', () => {
+  it('Capture is available with zero shards', () => {
+    const onCreateCard = vi.fn()
     useGame.setState({ current: foe, shards: 0 } as never)
-    render(<GridWorkspace onCreateCard={vi.fn()} />)
-    expect(screen.getByTestId('clicker-capture')).toBeDisabled()
+    render(<GridWorkspace onCreateCard={onCreateCard} />)
+    const btn = screen.getByTestId('clicker-capture')
+    expect(btn).not.toBeDisabled()
+    fireEvent.click(btn)
+    expect(onCreateCard).toHaveBeenCalledTimes(1)
   })
 })

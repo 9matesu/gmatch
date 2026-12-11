@@ -44,16 +44,3 @@ export function rollCardDrop(rand: () => number = Math.random): CardDrop | null 
   const label = frame.charAt(0).toUpperCase() + frame.slice(1)
   return { rarity, frame, name: `${rarity} ${label} Find` }
 }
-
-/**
- * Paid capsule roll: the ticket is guaranteed, so the KO gate is re-rolled
- * until it hits. Rarity and frame stay uniform, which is what the UI prints.
- */
-export function rollCapsuleDrop(rand: () => number = Math.random): CardDrop {
-  let drop = rollCardDrop(rand)
-  while (!drop) drop = rollCardDrop(rand)
-  return drop
-}
-
-/** Printed capsule odds: uniform rarity and frame, ticket always granted. */
-export const CAPSULE_ODDS_LABEL = `${Math.round(100 / RARITIES.length)}% per rarity · ${Math.round(100 / FRAMES.length)}% per frame`

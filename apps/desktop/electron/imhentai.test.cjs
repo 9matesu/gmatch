@@ -55,6 +55,16 @@ const { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTag
     { url: 'https://imhentai.xxx/images/galleries/abcd/2.png', width: 800, height: 600 },
     { url: 'https://imhentai.xxx/images/galleries/abcd/3.webp', width: 1000, height: 1500 },
   ])
+  // Thumb-first markup: the cover thumb (…/t/1.jpg) must not root the page
+  // URLs — pages 2+ built under /t/ 404 and only the cover survives.
+  const thumbFirst = `
+    <img data-src="https://imhentai.xxx/images/galleries/abcd/t/1.jpg">
+    <img data-src="https://imhentai.xxx/images/galleries/abcd/1.jpg">
+    <script>$.parseJSON('{"1":"j,1200,900","2":"p,800,600"}')</script>`
+  assert.deepStrictEqual(parseImhentaiGalleryPages(thumbFirst, 10), [
+    { url: 'https://imhentai.xxx/images/galleries/abcd/1.jpg', width: 1200, height: 900 },
+    { url: 'https://imhentai.xxx/images/galleries/abcd/2.png', width: 800, height: 600 },
+  ])
   // Without the map, the data-src itself is the page (dims unknown).
   const bare = parseImhentaiGalleryPages('<img data-src="https://imhentai.xxx/images/galleries/x/1.jpg">', 10)
   assert.deepStrictEqual(bare, [{ url: 'https://imhentai.xxx/images/galleries/x/1.jpg', width: 0, height: 0 }])
