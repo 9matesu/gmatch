@@ -41,6 +41,7 @@ async function modules() {
     registerLocalObject: vi.mocked(swarm.registerLocalObject),
     sha256HexBlob: vi.mocked(swarm.sha256HexBlob),
     orbitFetch: vi.mocked(api.orbitFetch),
+    prefetchObject: hook.prefetchObject,
     useObjectImage: hook.useObjectImage,
     reset: hook.__resetObjectImageCacheForTests,
   }
@@ -176,6 +177,20 @@ describe('useObjectImage content-addressed rows (L4)', () => {
 
     await waitFor(() => expect(m.orbitFetch).toHaveBeenCalled())
     expect(m.requestSwarmObject).not.toHaveBeenCalledWith('not-a-hash', expect.anything(), expect.anything())
+    h.unmount()
+  })
+
+  it('a hash call does not join a legacy prefetch already in flight', async () => {
+    const m = await modules()
+    // The legacy prefetch hangs on the node; the content ladder must not wait on it.
+    m.orbitFetch.mockImplementation(() => new Promise(() => {}))
+    m.prefetchObject('pref-hash-1', identity)
+
+    const h = renderHook(() => m.useObjectImage('pref-hash-1', identity, { contentHash: CONTENT_HASH }))
+    await waitFor(() => expect(h.result.current.url).toBe('blob:peer-picture'))
+
+    expect(m.requestSwarmObject).toHaveBeenCalledWith(CONTENT_HASH, 5000, { expectedHash: CONTENT_HASH })
+    expect(m.orbitFetch).toHaveBeenCalledTimes(1)
     h.unmount()
   })
 })

@@ -93,8 +93,33 @@ const FAILED_TTL_MS = 30_000
 // A mounted consumer's entry must never be evicted-and-revoked out from under
 // it: the <img>/<video> keeps pointing at that blob URL and dies the moment it
 // is revoked ("Image unavailable" for photos, empty src -> "No preview" for
-// videos). Pin while mounted, unpin on unmount; eviction skips pinned keys.
-const pinned = new Set<string>()
+// videos). Pin with a count while mounted; a pinned URL evicted or replaced is
+// marked stale and revoked when the last pin goes away.
+const pinned = new Map<string, number>()
+const staleUrls = new Map<string, Set<string>>()
+
+function retireUrl(key: string, url: string | undefined): void {
+  if (!url || !url.startsWith('blob:')) return
+  if ((pinned.get(key) || 0) > 0) {
+    const stale = staleUrls.get(key) || new Set<string>()
+    stale.add(url)
+    staleUrls.set(key, stale)
+  } else URL.revokeObjectURL(url)
+}
+
+function unpinKey(key: string): void {
+  const left = (pinned.get(key) || 0) - 1
+  if (left > 0) {
+    pinned.set(key, left)
+    return
+  }
+  pinned.delete(key)
+  const stale = staleUrls.get(key)
+  if (stale) {
+    stale.forEach((url) => URL.revokeObjectURL(url))
+    staleUrls.delete(key)
+  }
+}
 
 /** Test-only: clear the module-level media cache + pins so suites that share
  * the module don't pollute each other with stale blob URLs. */
@@ -103,6 +128,7 @@ export function __resetObjectImageCacheForTests(): void {
   cacheSource.clear()
   failedAt.clear()
   pinned.clear()
+  staleUrls.clear()
   inflight.clear()
   objectFetchQueue.length = 0
   activeObjectFetches = 0
@@ -156,6 +182,11 @@ function cacheGet(rawCardId: string, source: string): ImageState | null {
 
 function cacheSet(rawCardId: string, source: string, img: ImageState): void {
   const cardId = normalizeCardId(rawCardId)
+  const prev = objectCache.get(cardId)
+  const prevSource = cacheSource.get(cardId)
+  if (prev && prevSource !== undefined && prev.url !== img.url) {
+    retireUrl(pinKey(cardId, prevSource), prev.url)
+  }
   cacheSource.set(cardId, source)
   if (img.failed) failedAt.set(cardId, Date.now())
   else failedAt.delete(cardId)
@@ -169,28 +200,30 @@ function cacheSet(rawCardId: string, source: string, img: ImageState): void {
   // ponytail: soft cap while fully pinned; weak-ref map if pressure ever shows.
   while (objectCache.size > CACHE_MAX) {
     const victim = [...objectCache.keys()].find(
-      (k) => !pinned.has(pinKey(k, cacheSource.get(k) || '')),
+      (k) => !((pinned.get(pinKey(k, cacheSource.get(k) || '')) ?? 0) > 0),
     )
     if (!victim) break
     const evicted = objectCache.get(victim)
-    if (evicted?.url) URL.revokeObjectURL(evicted.url)
+    const victimSource = cacheSource.get(victim) || ''
     countMetric('media.evict', `objectImage:${victim}`)
     objectCache.delete(victim)
     cacheSource.delete(victim)
     failedAt.delete(victim)
+    retireUrl(pinKey(victim, victimSource), evicted?.url)
   }
 }
 
-/** Drop a specific object from the LRU and revoke its blob URL if present. */
+/** Drop a specific object from the LRU; revoke its blob URL once unpinned. */
 export function evictObjectImage(rawCardId: string): void {
   const cardId = normalizeCardId(rawCardId)
   const hit = objectCache.get(cardId)
   if (!hit) return
-  if (hit.url && hit.url.startsWith('blob:')) URL.revokeObjectURL(hit.url)
+  const source = cacheSource.get(cardId) || ''
   countMetric('media.evict', `objectImage:${cardId}`)
   objectCache.delete(cardId)
   cacheSource.delete(cardId)
   failedAt.delete(cardId)
+  retireUrl(pinKey(cardId, source), hit.url)
 }
 
 /**
@@ -269,12 +302,19 @@ function withObjectFetchSlot<T>(run: (release: () => void) => Promise<T>): Promi
     }
     // Queue wait is bounded: drop ourselves from the lane and fail honestly
     // instead of starving. release() was never called, so no slot is leaked.
+    let timedOut = false
+    const runQueued = () => {
+      clearTimeout(waitTimer)
+      if (timedOut) return
+      start()
+    }
     const waitTimer = setTimeout(() => {
-      const idx = objectFetchQueue.indexOf(start)
+      timedOut = true
+      const idx = objectFetchQueue.indexOf(runQueued)
       if (idx >= 0) objectFetchQueue.splice(idx, 1)
       reject(new Error('object fetch queue wait exceeded'))
     }, OBJECT_QUEUE_WAIT_CAP_MS)
-    objectFetchQueue.push(() => { clearTimeout(waitTimer); start() })
+    objectFetchQueue.push(runQueued)
   })
 }
 
@@ -618,7 +658,9 @@ function resolveObjectOnce(
   identity: IdentityLike,
   contentHash?: string | null,
 ): Promise<ResolvedObject> {
-  const key = pinKey(cleanId, identity.orbitId)
+  // A legacy prefetch (no hash) and a content-addressed resolve of the same id
+  // take different ladders, so they must not share one in-flight promise.
+  const key = `${pinKey(cleanId, identity.orbitId)}|${isContentAddress(contentHash) ? contentHash.toLowerCase() : ''}`
   const running = inflight.get(key)
   if (running) return running
   // One miss = one resolution, even when many tiles share the promise.
@@ -789,6 +831,13 @@ export function useObjectImage(
       if (!cached.failed) resolvedKeyRef.current = resolvedKey
       awaitingSeederRef.current = Boolean(cached.seedWait)
       setImg(cached)
+      // An adopted transient failure has no timer of its own: without one the
+      // tile stays failed past the 30s TTL until something unrelated retries.
+      if (cached.failed && !cached.terminal) {
+        const wait = Math.max(0, FAILED_TTL_MS - (Date.now() - (failedAt.get(cleanId) ?? 0)))
+        const timer = setTimeout(() => setRetryNonce((n) => n + 1), wait)
+        return () => clearTimeout(timer)
+      }
       return
     }
 
@@ -819,8 +868,8 @@ export function useObjectImage(
   useEffect(() => {
     if (!cardId || !identity) return
     const k = pinKey(cardId, identity.orbitId)
-    pinned.add(k)
-    return () => { pinned.delete(k) }
+    pinned.set(k, (pinned.get(k) || 0) + 1)
+    return () => { unpinKey(k) }
   }, [cardId, identity?.orbitId])
 
   const normalized = normalizeCardId(cardId || '')

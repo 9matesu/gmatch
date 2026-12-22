@@ -18,8 +18,8 @@
 // address nobody predicted heals by the same rule.
 const { app } = require('electron')
 const path = require('node:path')
-const fs = require('node:fs')
 const os = require('node:os')
+const { writeFileAtomic, parseJsonWithBackup } = require('./atomicWrite.cjs')
 
 const PORT = Number(process.env.GMATCH_API_PORT || 8790)
 const HOST_URL = `http://127.0.0.1:${PORT}`
@@ -50,13 +50,8 @@ function configPath() {
 }
 
 function readRawConfig() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'))
-    return raw && typeof raw === 'object' ? raw : null
-  } catch {
-    /* first run / unreadable */
-    return null
-  }
+  const raw = parseJsonWithBackup(configPath())
+  return raw && typeof raw === 'object' ? raw : null
 }
 
 /** @returns {{mode:'host'|'client', url:string, worldId?:string, pausedUrl?:string, pausedReason?:'legacy'|'unreachable'}} */
@@ -93,11 +88,10 @@ function writeServerMode(mode, url, worldId = DEFAULT_WORLD_ID) {
     throw new Error('url must be http(s)://host[:port]')
   }
   const id = isWorldId(worldId) ? worldId : DEFAULT_WORLD_ID
-  fs.mkdirSync(path.dirname(configPath()), { recursive: true })
   // The default world omits the field entirely, so an ordinary install's
   // config file stays byte-for-byte what it always was.
   const world = id === DEFAULT_WORLD_ID ? {} : { worldId: id }
-  fs.writeFileSync(configPath(), JSON.stringify({ mode, url: url || '', v: CONFIG_VERSION, ...world }))
+  writeFileAtomic(configPath(), JSON.stringify({ mode, url: url || '', v: CONFIG_VERSION, ...world }), { backup: true })
 }
 
 /** The active world id alone (host or client), defaulting to the local world. */
@@ -118,8 +112,7 @@ function writeWorldId(worldId) {
   if (!raw || raw.mode !== 'client') throw new Error('only a client world carries a world id')
   const url = raw.url || ''
   const world = worldId === DEFAULT_WORLD_ID ? {} : { worldId }
-  fs.mkdirSync(path.dirname(configPath()), { recursive: true })
-  fs.writeFileSync(configPath(), JSON.stringify({ mode: 'client', url, v: CONFIG_VERSION, ...world }))
+  writeFileAtomic(configPath(), JSON.stringify({ mode: 'client', url, v: CONFIG_VERSION, ...world }), { backup: true })
 }
 
 /**
@@ -129,8 +122,7 @@ function writeWorldId(worldId) {
  */
 function pauseServerMode(url, reason = 'legacy') {
   if (!CLIENT_URL_RE.test(url || '')) return
-  fs.mkdirSync(path.dirname(configPath()), { recursive: true })
-  fs.writeFileSync(
+  writeFileAtomic(
     configPath(),
     JSON.stringify({
       mode: 'client',
@@ -139,6 +131,7 @@ function pauseServerMode(url, reason = 'legacy') {
       paused: true,
       pausedReason: reason === 'unreachable' ? 'unreachable' : 'legacy',
     }),
+    { backup: true },
   )
 }
 

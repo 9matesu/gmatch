@@ -5,6 +5,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const aead = require('./aeadFile.cjs')
+const { writeFileAtomic } = require('./atomicWrite.cjs')
 
 const MAX_DEFAULT = 300 * 1024 * 1024 // 300 MB disk ceiling: bytes stay reachably cached, renderer RAM stays bounded
 
@@ -67,7 +68,7 @@ function put(key, buf) {
   }
   try {
     const encrypted = encrypt(buf)
-    fs.writeFileSync(path.join(dbPath, `${safeKey}.enc`), encrypted)
+    writeFileAtomic(path.join(dbPath, `${safeKey}.enc`), encrypted)
     index.set(safeKey, { size: encrypted.length, ts: Date.now() })
     total += encrypted.length
     evict()
@@ -95,8 +96,15 @@ function putContent(buf) {
   const safeKey = safe(key)
   const hit = index.get(safeKey)
   if (hit) {
-    hit.ts = Date.now()
-    return { key, hash, reused: true }
+    // Reuse only VERIFIED bytes: a truncated/swapped .enc that merely sits in
+    // the index must be rewritten, not served as the picture forever. get()
+    // drops the index entry when the envelope no longer decrypts.
+    const cur = get(key)
+    if (cur && contentHash(cur) === hash) {
+      hit.ts = Date.now()
+      return { key, hash, reused: true }
+    }
+    if (cur) del(key) // decrypts, but it is not these bytes
   }
   return put(key, buf) ? { key, hash, reused: false } : null
 }
@@ -112,8 +120,16 @@ function get(key) {
   if (!meta) return null
   try {
     const raw = fs.readFileSync(path.join(dbPath, `${safeKey}.enc`))
+    const plain = decrypt(raw)
+    if (!plain) {
+      // A bad envelope is a miss, not a resident entry: keeping it made every
+      // later reuse trust bytes that can never decrypt.
+      index.delete(safeKey)
+      total -= meta.size
+      return null
+    }
     meta.ts = Date.now()
-    return decrypt(raw)
+    return plain
   } catch {
     index.delete(safeKey)
     total -= meta.size

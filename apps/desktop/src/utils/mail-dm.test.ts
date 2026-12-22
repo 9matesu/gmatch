@@ -5,6 +5,7 @@ import { seal1to1, open1to1, deliveryToken } from '@orbit/protocol'
 import {
   DmStore,
   DmManager,
+  scopedKey,
   MAX_DM_TEXT,
   clampDmText,
   decodeBody,
@@ -231,6 +232,81 @@ describe('mail DM layer (courier-only, local source of truth)', () => {
     const opened = { kind: 'signal', id: 'e1', to: 'x', body: JSON.stringify({ type: 'offer' }), senderPubHex: alice.publicKeyHex, senderOrbitId: alice.orbitId }
     mgr.handleOpened(opened as any, env as any)
     expect(Object.keys(store.threads())).toHaveLength(0)
+  })
+
+  it('a tombstone id survives thread eviction and a restart, so a replay cannot resurrect it', () => {
+    const { mgr, store } = managerFor(bob)
+    const original = encodeDmBody({ id: 'dead-1', peerId: bob.orbitId, own: true, text: 'secret', ts: 1, status: 'sent' })
+    deliverAlice(mgr, original)
+    deliverAlice(mgr, encodeDeleteBody('dead-1', 2))
+    // Push the tombstone row past the 2000 slice with a long thread.
+    for (let i = 0; i < 2100; i++) {
+      store.appendLocal({ id: `filler-${i}`, peerId: alice.orbitId, own: false, text: 'x', ts: 10 + i, status: 'delivered' })
+    }
+    expect(store.thread(alice.orbitId).some((m) => m.id === 'dead-1')).toBe(false)
+    expect(store.isTombstoned(alice.orbitId, 'dead-1')).toBe(true)
+    expect(new DmStore(bob).isTombstoned(alice.orbitId, 'dead-1')).toBe(true)
+
+    // The courier still holds the original envelope: replaying it must not
+    // bring the deleted content back as a fresh message.
+    deliverAlice(mgr, original)
+    expect(store.thread(alice.orbitId).some((m) => m.id === 'dead-1')).toBe(false)
+  })
+
+  it('quarantines corrupt thread JSON under a backup key and filters invalid entries', () => {
+    localStorage.clear()
+    const key = scopedKey('orbit_mail_threads_v1', bob.orbitId)
+    localStorage.setItem(key, '{not json')
+    const store = new DmStore(bob)
+    expect(store.threads()).toEqual({})
+    expect(localStorage.getItem(`${key}.corrupt`)).toBe('{not json')
+
+    localStorage.setItem(key, JSON.stringify({
+      p: [null, { id: 'ok', peerId: 'p', own: false, text: 'hi', ts: 1, status: 'delivered' }, { bad: 1 }],
+    }))
+    expect(new DmStore(bob).thread('p').map((m) => m.id)).toEqual(['ok'])
+  })
+
+  it('a failed persist throws from handleOpened so the envelope stays unacked', () => {
+    const { mgr, store } = managerFor(bob)
+    const setItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+      if (String(k).includes('orbit_mail_threads')) throw new Error('quota')
+      setItem(String(k), String(v))
+    })
+    try {
+      const body = encodeDmBody({ id: 'x-quota', peerId: bob.orbitId, own: true, text: 'hi', ts: 1, status: 'sent' })
+      expect(() => deliverAlice(mgr, body)).toThrow(/persist/)
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(store.thread(alice.orbitId)).toHaveLength(0)
+  })
+
+  it('concurrent resendFailed calls share one flight (manager timers + hook callers)', async () => {
+    const { mgr, mail, store } = managerFor(alice)
+    const first = await mgr.send(bob.orbitId, 'held')
+    expect(first.status).toBe('failed')
+    store.rememberPeer(bob.orbitId, { publicKeyHex: bob.publicKeyHex, encryptionPubHex: bob.encryptionPubHex })
+
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let attempts = 0
+    mail.send.mockImplementation(async () => {
+      attempts += 1
+      if (attempts === 1) await gate
+      return { v: 2 as const, kind: 'mail' as const, to: 'x', id: 'env-r', sealed: 'x', fromEph: alice.encryptionPubHex }
+    })
+    const p1 = mgr.resendFailed()
+    const p2 = mgr.resendFailed(bob.orbitId)
+    await vi.waitFor(() => expect(attempts).toBe(1))
+    // Give a second, uncoalesced flight its chance to start a duplicate send.
+    await Promise.resolve()
+    release()
+    expect(await p1).toBe(1)
+    expect(await p2).toBe(1)
+    expect(attempts).toBe(1)
+    expect(store.thread(bob.orbitId)[0].status).toBe('sent')
   })
 
   it('thread history persists in localStorage and only trims past the storage backstop', () => {
@@ -583,6 +659,37 @@ describe('DM reply, edit, delete, reactions, receipts, typing', () => {
     const row = store.thread(alice.orbitId)[0]
     expect(row.reactions).toEqual({ ':fire:': [alice.orbitId] })
     expect(row.reactionEmotes).toBeUndefined()
+  })
+
+  it('an edit that arrives before its original is held for redelivery, then applied', () => {
+    const { mgr, store } = managerFor(bob)
+    // No row yet: applying now would silently drop the edit (and the courier
+    // ack would make the loss permanent). Holding = throwing leaves the
+    // envelope unacked; the redelivery after the original lands applies it.
+    expect(() => deliverAlice(mgr, encodeEditBody('late-1', 'fixed', 20))).toThrow()
+    expect(() => deliverAlice(mgr, encodeReactBody('late-1', '🔥', 'add', 21))).toThrow()
+
+    deliverAlice(mgr, encodeDmBody({ id: 'late-1', peerId: bob.orbitId, own: true, text: 'typo', ts: 10, status: 'sent' }))
+    deliverAlice(mgr, encodeEditBody('late-1', 'fixed', 20))
+    deliverAlice(mgr, encodeReactBody('late-1', '🔥', 'add', 21))
+    const row = store.thread(alice.orbitId).find((x) => x.id === 'late-1')
+    expect(row?.text).toBe('fixed')
+    expect(row?.reactions).toEqual({ '🔥': [alice.orbitId] })
+  })
+
+  it('an empty fromEph / sender pubkey does not wipe known peer keys', () => {
+    const { mgr, store } = managerFor(bob)
+    store.rememberPeer(alice.orbitId, {
+      publicKeyHex: alice.publicKeyHex, encryptionPubHex: alice.encryptionPubHex, displayName: 'Alice',
+    })
+    const env = { v: 2 as const, kind: 'mail' as const, to: 'x', id: 'e1', sealed: 's', fromEph: '' }
+    const opened = { kind: 'mail', id: 'e1', to: 'x', body: encodeAckBody('whatever'), senderPubHex: '', senderOrbitId: alice.orbitId }
+    mgr.handleOpened(opened as any, env as any)
+    expect(store.peerKeys(alice.orbitId)).toMatchObject({
+      publicKeyHex: alice.publicKeyHex,
+      encryptionPubHex: alice.encryptionPubHex,
+      displayName: 'Alice',
+    })
   })
 
   it('delete-for-me hides locally without notifying the peer', async () => {

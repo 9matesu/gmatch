@@ -95,6 +95,8 @@ function normaliseEmoteRef(raw: unknown): DmEmoteRef | null {
 
 const THREADS_KEY = 'orbit_mail_threads_v1'
 const KEYS_KEY = 'orbit_mail_peerkeys_v1'
+/** Tombstone ids live outside the thread slice: eviction must never un-delete a message. */
+const TOMBSTONES_KEY = 'orbit_mail_tombstones_v1'
 /** Hard stop on what one sealed body may carry; the composer applies it too. */
 export const MAX_DM_TEXT = 4000
 const MAX_REACTION_LEN = 16
@@ -197,25 +199,36 @@ function readJson<T>(key: string, fallback: T): T {
     const raw = getSecureItem(key)
     return raw ? (JSON.parse(raw) as T) : fallback
   } catch {
+    // Keep the unreadable bytes for inspection instead of silently losing history.
+    const raw = getSecureItem(key)
+    if (raw) {
+      try { setSecureItem(`${key}.corrupt`, raw) } catch { /* backup is best-effort */ }
+    }
     return fallback
   }
 }
 
 function writeJson(key: string, value: unknown): void {
-  try {
-    setSecureItem(key, JSON.stringify(value))
-  } catch {
-    /* quota: threads are capped; ignore */
-  }
+  const json = JSON.stringify(value)
+  setSecureItem(key, json)
+  // setSecureItem swallows quota errors; a write that did not land MUST fail
+  // the caller so the courier leaves the envelope unacked for redelivery.
+  if (getSecureItem(key) !== json) throw new Error('mail-dm: persist failed')
+}
+
+function isMessage(value: unknown): value is DmMessage {
+  return Boolean(value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string' && (value as { id: string }).id)
 }
 
 export class DmStore {
   private readonly threadsKey: string
   private readonly keysKey: string
+  private readonly tombstonesKey: string
 
   constructor(private readonly identity: OrbitIdentity) {
     this.threadsKey = scopedKey(THREADS_KEY, identity.orbitId)
     this.keysKey = scopedKey(KEYS_KEY, identity.orbitId)
+    this.tombstonesKey = scopedKey(TOMBSTONES_KEY, identity.orbitId)
     this.normalisePendingSends()
   }
 
@@ -231,11 +244,40 @@ export class DmStore {
   }
 
   threads(): Record<string, DmMessage[]> {
-    return readJson(this.threadsKey, {})
+    const all = readJson<Record<string, unknown>>(this.threadsKey, {})
+    const out: Record<string, DmMessage[]> = {}
+    for (const [peer, thread] of Object.entries(all || {})) {
+      if (!Array.isArray(thread)) continue
+      out[peer] = thread.filter(isMessage)
+    }
+    return out
   }
 
   thread(peerId: string): DmMessage[] {
     return this.threads()[peerId] || []
+  }
+
+  private tombstoneMap(): Record<string, string[]> {
+    const all = readJson<Record<string, unknown>>(this.tombstonesKey, {})
+    const out: Record<string, string[]> = {}
+    for (const [peer, ids] of Object.entries(all || {})) {
+      if (!Array.isArray(ids)) continue
+      out[peer] = ids.filter((id): id is string => typeof id === 'string' && Boolean(id))
+    }
+    return out
+  }
+
+  isTombstoned(peerId: string, id: string): boolean {
+    return (this.tombstoneMap()[peerId] || []).includes(id)
+  }
+
+  private rememberTombstone(peerId: string, id: string): void {
+    const map = this.tombstoneMap()
+    const ids = map[peerId] || []
+    if (ids.includes(id)) return
+    ids.push(id)
+    map[peerId] = ids
+    writeJson(this.tombstonesKey, map)
   }
 
   /**
@@ -263,7 +305,7 @@ export class DmStore {
     const all = this.threads()
     // Stable ordering by ts: a late envelope (or a replayed edit) must not
     // leave the conversation out of order. Equal stamps keep arrival order.
-    const ordered = [...thread].sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    const ordered = thread.filter(isMessage).sort((a, b) => (a.ts || 0) - (b.ts || 0))
     all[peerId] = ordered.slice(-MAX_PER_THREAD)
     writeJson(this.threadsKey, all)
   }
@@ -299,6 +341,7 @@ export class DmStore {
    * replayed original cannot bring the message back.
    */
   tombstone(peerId: string, id: string, ts: number, own = false): void {
+    this.rememberTombstone(peerId, id)
     const t = this.thread(peerId)
     const existing = t.find((x) => x.id === id)
     if (existing) {
@@ -740,6 +783,7 @@ export class DmManager {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private retryDelay = RETRY_BASE_MS
   private retryRuns = 0
+  private resendFlight: Promise<number> | null = null
   private disposed = false
 
   constructor(private readonly deps: DmManagerDeps) {
@@ -913,6 +957,17 @@ export class DmManager {
    * twice. Bounded so a long backlog cannot flood the courier on every reconnect.
    */
   async resendFailed(peerId?: string, limit = 20): Promise<number> {
+    // Single flight inside the manager: the timer and hook callers share one
+    // replay, so a second trigger cannot double-send every held message.
+    if (this.resendFlight) return this.resendFlight
+    const flight = this.replayFailed(peerId, limit).finally(() => {
+      if (this.resendFlight === flight) this.resendFlight = null
+    })
+    this.resendFlight = flight
+    return flight
+  }
+
+  private async replayFailed(peerId?: string, limit = 20): Promise<number> {
     const peers = peerId ? [peerId] : this.deps.store.threadsWithFailures()
     let sent = 0
     for (const peer of peers) {
@@ -1052,10 +1107,13 @@ export class DmManager {
   }
 
   private applyEdit(peerId: string, id: string, text: string, ts: number): void {
+    if (this.deps.store.isTombstoned(peerId, id)) return
     const msg = this.deps.store.thread(peerId).find((m) => m.id === id)
-    // Only the author can edit. Inbound events are authored by the peer, so a
-    // row we wrote (`own`) must never change here.
-    if (!msg || msg.own || msg.deletedTs) return
+    // No row yet: throw so the envelope stays unacked and is redelivered after
+    // the original lands. Only the author can edit: a row we wrote (`own`)
+    // must never change from an inbound event.
+    if (!msg) throw new Error('mail-dm: edit arrived before its message')
+    if (msg.own || msg.deletedTs) return
     const base = msg.editedTs ?? msg.ts
     if (ts < base) return // stale edit or a replay: loses deterministically
     if (ts === base && text === msg.text) return // idempotent
@@ -1083,8 +1141,10 @@ export class DmManager {
   ): void {
     const clean = normaliseEmoji(emoji)
     if (!clean || !Number.isFinite(ts) || ts <= 0) return
+    if (this.deps.store.isTombstoned(peerId, id)) return
     const msg = this.deps.store.thread(peerId).find((m) => m.id === id)
-    if (!msg || msg.deletedTs) return
+    if (!msg) throw new Error('mail-dm: reaction arrived before its message')
+    if (msg.deletedTs) return
     if (ts <= (msg.reactionTs?.[`${clean}|${peerId}`] ?? 0)) return
     // The code names OUR emote: a peer cannot re-point it at different bytes
     // (or at a key this device never registered).
@@ -1107,8 +1167,10 @@ export class DmManager {
     // so replies/acks can be sealed back without a prior contact entry.
     const prior = this.deps.store.peerKeys(peerId)
     this.deps.store.rememberPeer(peerId, {
-      publicKeyHex: opened.senderPubHex,
-      encryptionPubHex: env.fromEph || '',
+      // An empty fromEph or senderPubHex must not wipe keys already known.
+      publicKeyHex: opened.senderPubHex || prior?.publicKeyHex || '',
+      encryptionPubHex: env.fromEph || prior?.encryptionPubHex || '',
+      ...(prior?.displayName ? { displayName: prior.displayName } : {}),
       // Learn the sender's rotating handle from the sealed body (C2); keep the
       // last known epoch when this body predates rotation.
       epoch: isEpoch(body.e) ? body.e : prior?.epoch,
@@ -1158,6 +1220,9 @@ export class DmManager {
     }
 
     // body.t === 'dm'
+    // A durable tombstone outlives the thread slice: a replayed original never
+    // resurrects deleted content, and gets acked so it stops circulating.
+    if (this.deps.store.isTombstoned(peerId, body.id)) return true
     if (this.deps.store.hasMessage(peerId, body.id)) {
       // Already have it (our own echo, a tombstone, or a mesh+mailbox replay).
       // Re-ack: the first ack may have been lost, and silence left the sender's

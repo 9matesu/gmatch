@@ -126,12 +126,18 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
   // exists at call time (assigned right after construction).
   useEffect(() => {
     if (!identity || mode !== 'courier') {
+      managerRef.current?.dispose()
       setFeedingSender(null)
+      setSwarmDmHandler(null)
+      facadeRef.current = null
       storeRef.current = null
       managerRef.current = null
       domMgrRef.current = null
+      roomsRef.current = null
       clientRef.current = null
       setThreads({})
+      setRoomsState([])
+      setTypingAt({})
       return
     }
     const store = new DmStore(identity)
@@ -322,9 +328,11 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
     setRoomsState(roomMgr.rooms())
     void client.pull() // drain whatever arrived while closed
     return () => {
+      manager.dispose()
       client.stop()
       setSwarmDmHandler(null)
       setFeedingSender(null)
+      facadeRef.current = null
       clientRef.current = null
       managerRef.current = null
       domMgrRef.current = null

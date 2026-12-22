@@ -820,7 +820,9 @@ export function GMatchDMs({
     const peerCommit = inboundTokens.find((t) => t.kind === 'commit' && t.matchId === wager.matchId && t.value !== wager.commitment);
     const peerReveal = inboundTokens.find((t) => t.kind === 'reveal' && t.matchId === wager.matchId && t.value !== wager.seed);
     if (!peerCommit || !peerReveal) return;
-    setWager((prev) => prev ? { ...prev, peerCommitment: peerCommit.value, peerSeed: peerReveal.value } : prev);
+    setWager((prev) => prev && prev.peerCommitment === peerCommit.value && prev.peerSeed === peerReveal.value
+      ? prev
+      : prev ? { ...prev, peerCommitment: peerCommit.value, peerSeed: peerReveal.value } : prev);
     if (revealSentRef.current !== wager.matchId) {
       revealSentRef.current = wager.matchId;
       onSendPm?.(wager.peerId, encodeRevealToken(wager.matchId, wager.seed));

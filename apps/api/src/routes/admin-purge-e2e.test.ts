@@ -109,7 +109,8 @@ describe('admin purge-e2e', () => {
     // Gone: the account and everything it owned.
     expect(await env.DB.prepare('SELECT id FROM Users WHERE id = ?').bind('e2e-victim').first()).toBeNull()
     expect(await env.DB.prepare('SELECT id FROM Objects WHERE id = ?').bind('e2e-obj').first()).toBeNull()
-    expect(await env.DB.prepare('SELECT id FROM LobbyChat WHERE id = ?').bind('e2e-msg').first()).toBeNull()
+    expect(await env.DB.prepare('SELECT sender_id FROM LobbyChat WHERE id = ?').bind('e2e-msg').first())
+      .toMatchObject({ sender_id: 'deleted' })
 
     // Kept: real accounts, and a tag that merely contains "e2e".
     expect(await env.DB.prepare('SELECT id FROM Users WHERE id = ?').bind('real-user').first()).toBeTruthy()

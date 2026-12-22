@@ -445,8 +445,16 @@ describe('p2pSwarm (WebRTC Object Swarm Transfer)', () => {
     const bytes = new Blob(['persist me'])
     wireModuleSeeder(new Map([[id, bytes]]))
     vi.stubGlobal('window', { gmatch: { vaultPutBytes: vi.fn().mockResolvedValue({ ok: false }) } })
-    await expect(requestSwarmObject(id, 2000)).rejects.toThrow(/could not be persisted/i)
-    expect(hasLocalObject(id)).toBe(false)
+    // Both stores must fail: the vault failure now falls back to IndexedDB.
+    // Persistent (not once) so a leftover fire-and-forget persist from another
+    // test cannot consume the rejection first.
+    storageMock.saveObject.mockRejectedValue(new Error('idb unavailable'))
+    try {
+      await expect(requestSwarmObject(id, 2000)).rejects.toThrow(/could not be persisted/i)
+      expect(hasLocalObject(id)).toBe(false)
+    } finally {
+      storageMock.saveObject.mockResolvedValue(undefined)
+    }
     setSwarmTransport(null)
     vi.unstubAllGlobals()
   })
@@ -494,6 +502,84 @@ describe('p2pSwarm (WebRTC Object Swarm Transfer)', () => {
     expect(await handleSwarmMessage({ type: 'SWARM_CHUNK', id: 'cancel-1', index: 39, total: 40, mimeType: 'video/mp4', dataBase64: 'eA==' })).toBe(false)
     expect(cancelSwarmObject('cancel-1')).toBe(false)
     setSwarmTransport(null)
+  })
+
+  it('purge cancels a pending fetch and awaits vault removal', async () => {
+    let releaseVault: () => void = () => {}
+    const vaultRemove = vi.fn(() => new Promise<void>((resolve) => { releaseVault = resolve }))
+    vi.stubGlobal('window', { gmatch: { vaultRemove } })
+    setSwarmTransport(vi.fn())
+    const pending = requestSwarmObject('purge-cancel-1', 5000)
+    const expectation = expect(pending).rejects.toThrow(/cancelled/i)
+
+    let settled = false
+    const purging = purgeSwarmObject('purge-cancel-1').then(() => { settled = true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(vaultRemove).toHaveBeenCalledWith('purge-cancel-1')
+    expect(settled).toBe(false)
+    releaseVault()
+    await purging
+    expect(settled).toBe(true)
+    await expectation
+    expect(hasLocalObject('purge-cancel-1')).toBe(false)
+    setSwarmTransport(null)
+    vi.unstubAllGlobals()
+  })
+
+  it('a persist that finishes after purge does not resurrect the object', async () => {
+    const id = 'purge-race-1'
+    const bytes = new Blob(['r'.repeat(4096)], { type: 'image/png' })
+    wireModuleSeeder(new Map([[id, bytes]]))
+    let releasePut: (value: { ok: boolean; ref: string }) => void = () => {}
+    const put = vi.fn(() => new Promise<{ ok: boolean; ref: string }>((resolve) => { releasePut = resolve }))
+    vi.stubGlobal('window', { gmatch: { vaultPutBytes: put, vaultRemove: vi.fn().mockResolvedValue(undefined) } })
+    storageMock.deleteObject.mockClear()
+    storageMock.saveObject.mockClear()
+
+    const pending = requestSwarmObject(id, 5000)
+    const expectation = expect(pending).rejects.toThrow(/cancelled|purge|could not be persisted/i)
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    await purgeSwarmObject(id)
+    releasePut({ ok: true, ref: 'a'.repeat(64) })
+    await expectation
+    await vi.waitFor(() => {
+      expect(hasLocalObject(id)).toBe(false)
+      expect(storageMock.deleteObject.mock.calls.filter((c) => c[0] === id).length).toBeGreaterThanOrEqual(2)
+    })
+    setSwarmTransport(null)
+    vi.unstubAllGlobals()
+  })
+
+  it('registerLocalObject serializes persists for the same id', async () => {
+    const releases: Array<() => void> = []
+    const put = vi.fn(() => new Promise<{ ok: boolean; ref: string }>((resolve) => {
+      releases.push(() => resolve({ ok: true, ref: 'b'.repeat(64) }))
+    }))
+    vi.stubGlobal('window', { gmatch: { vaultPutBytes: put } })
+    storageMock.saveObject.mockClear()
+
+    registerLocalObject('serial-1', new Blob(['one'], { type: 'image/png' }))
+    registerLocalObject('serial-1', new Blob(['two'], { type: 'image/png' }))
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(put).toHaveBeenCalledTimes(1)
+    releases.shift()?.()
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    releases.shift()?.()
+    await vi.waitFor(() => expect(storageMock.saveObject).toHaveBeenCalledTimes(2))
+    vi.unstubAllGlobals()
+  })
+
+  it('falls back to IndexedDB when the vault write fails', async () => {
+    vi.stubGlobal('window', { gmatch: { vaultPutBytes: vi.fn().mockResolvedValue({ ok: false }) } })
+    storageMock.saveObject.mockClear()
+    const blob = new Blob(['idb-fallback'], { type: 'image/png' })
+    registerLocalObject('idb-fallback-1', blob)
+    await vi.waitFor(() => expect(storageMock.saveObject).toHaveBeenCalled())
+    const row = storageMock.saveObject.mock.calls.at(-1)?.[0] as { id: string; data: ArrayBuffer }
+    expect(row.id).toBe('idb-fallback-1')
+    expect(new TextDecoder().decode(row.data)).toBe('idb-fallback')
+    vi.unstubAllGlobals()
   })
 })
 
@@ -588,7 +674,9 @@ describe('p2pSwarm RAM cache is bounded (memory)', () => {
       await purgeSwarmObject('')
       await purgeSwarmObject('x'.repeat(999))
       expect(vaultRemove).toHaveBeenCalledTimes(1)
-      expect(storageMock.deleteObject).toHaveBeenCalledTimes(1)
+      // The in-flight persist from registerLocalObject may also run its
+      // post-purge cleanup delete; the id is gone either way.
+      expect(storageMock.deleteObject.mock.calls.filter((c) => c[0] === 'purge-me').length).toBeGreaterThanOrEqual(1)
       vi.unstubAllGlobals()
       storageMock.deleteObject.mockClear()
     })

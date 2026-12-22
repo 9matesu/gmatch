@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, waitFor, cleanup } from '@testing-library/react'
+import { renderHook, waitFor, cleanup, act } from '@testing-library/react'
 
 // The LRU in useObjectImage caps at 24 entries. A feed with more than 24
 // object-backed posts evicts the earlier ones — and the current eviction path
@@ -78,6 +78,38 @@ describe('useObjectImage failed-resolution TTL', () => {
       expect(orbitFetch).toHaveBeenCalledTimes(2)
     } finally {
       Date.now = realNow
+      if (defaultImpl) orbitFetch.mockImplementation(defaultImpl)
+    }
+  })
+
+  it('retries an adopted cached transient failure after the remaining TTL, still mounted', async () => {
+    const { useObjectImage } = await import('./useObjectImage')
+    const orbitFetch = (await import('../utils/api')).orbitFetch as ReturnType<typeof vi.fn>
+    const defaultImpl = orbitFetch.getMockImplementation()
+    orbitFetch.mockClear()
+    orbitFetch.mockResolvedValueOnce({ ok: false, status: 404, headers: new Headers(), json: async () => ({}) })
+    const first = renderHook(() => useObjectImage('adopted-fail-1', identity))
+    await waitFor(() => expect(first.result.current.failed).toBe(true))
+    first.unmount()
+    expect(orbitFetch).toHaveBeenCalledTimes(1)
+
+    vi.useFakeTimers()
+    try {
+      orbitFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Type': 'image/png' }),
+        blob: async () => new Blob(['ok'], { type: 'image/png' }),
+      })
+      const h = renderHook(() => useObjectImage('adopted-fail-1', identity))
+      expect(h.result.current.failed).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      expect(h.result.current.failed).toBe(false)
+      expect(h.result.current.url).toMatch(/^blob:/)
+      expect(orbitFetch).toHaveBeenCalledTimes(2)
+      h.unmount()
+    } finally {
+      vi.useRealTimers()
       if (defaultImpl) orbitFetch.mockImplementation(defaultImpl)
     }
   })
@@ -208,7 +240,6 @@ describe('useObjectImage resolveObject edge cases (Fase 4)', () => {
 
   afterEach(() => {
     cleanup()
-    vi.restoreAllMocks()
   })
 
   it('magnet/urn descriptor never touches the network', async () => {
@@ -260,17 +291,21 @@ describe('useObjectImage resolveObject edge cases (Fase 4)', () => {
   it('404 without swarm bytes fails honestly without poisoning the cache', async () => {
     const { useObjectImage } = await import('./useObjectImage')
     const { orbitFetch } = await import('../utils/api')
+    const defaultImpl = vi.mocked(orbitFetch).getMockImplementation()
     vi.mocked(orbitFetch).mockResolvedValue({ ok: false, status: 404 } as Response)
-
-    const h = renderHook(() => useObjectImage('dead-card', identity))
-    await waitFor(() => expect(h.result.current.failed).toBe(true))
-    // The miss was probed on the wire before giving up.
-    expect(vi.mocked(orbitFetch)).toHaveBeenCalledWith(
-      '/api/objects/dead-card',
-      { method: 'GET' },
-      identity,
-    )
-    h.unmount()
+    try {
+      const h = renderHook(() => useObjectImage('dead-card', identity))
+      await waitFor(() => expect(h.result.current.failed).toBe(true))
+      // The miss was probed on the wire before giving up.
+      expect(vi.mocked(orbitFetch)).toHaveBeenCalledWith(
+        '/api/objects/dead-card',
+        { method: 'GET' },
+        identity,
+      )
+      h.unmount()
+    } finally {
+      if (defaultImpl) vi.mocked(orbitFetch).mockImplementation(defaultImpl)
+    }
   })
 })
 
@@ -318,5 +353,98 @@ describe('useObjectImage bounded object fetches', () => {
       releases.splice(0).forEach((release) => release())
       if (defaultImpl) orbitFetch.mockImplementation(defaultImpl)
     }
+  })
+
+  it('a queued fetch that times out never starts when a slot frees', async () => {
+    const { useObjectImage } = await import('./useObjectImage')
+    const orbitFetch = (await import('../utils/api')).orbitFetch as ReturnType<typeof vi.fn>
+    const defaultImpl = orbitFetch.getMockImplementation()
+    const releases = new Map<string, () => void>()
+    orbitFetch.mockClear()
+    orbitFetch.mockImplementation((url: string) => {
+      const id = String(url).split('/').pop() || 'x'
+      if (id.startsWith('block-')) {
+        return new Promise<Response>((resolve) => {
+          releases.set(id, () => resolve({
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'Content-Type': 'image/png' }),
+            blob: async () => new Blob([id], { type: 'image/png' }),
+          } as Response))
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Type': 'image/png' }),
+        blob: async () => new Blob([id], { type: 'image/png' }),
+      } as Response)
+    })
+    try {
+      const blockers = ['block-1', 'block-2', 'block-3'].map((id) =>
+        renderHook(() => useObjectImage(id, identity)),
+      )
+      await waitFor(() => expect(orbitFetch).toHaveBeenCalledTimes(3))
+
+      vi.useFakeTimers()
+      const victim = renderHook(() => useObjectImage('queue-victim', identity))
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+      expect(victim.result.current.failed).toBe(true)
+      vi.useRealTimers()
+
+      orbitFetch.mockClear()
+      releases.get('block-1')?.()
+      await waitFor(() => expect(blockers[0].result.current.url).toMatch(/^blob:/))
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(orbitFetch).not.toHaveBeenCalledWith('/api/objects/queue-victim', expect.anything(), expect.anything())
+
+      victim.unmount()
+      blockers.forEach((hook) => hook.unmount())
+    } finally {
+      vi.useRealTimers()
+      releases.forEach((release) => release())
+      if (defaultImpl) orbitFetch.mockImplementation(defaultImpl)
+    }
+  })
+})
+
+describe('useObjectImage blob URL pins', () => {
+  it('does not revoke a URL another mounted consumer still uses', async () => {
+    const { useObjectImage, evictObjectImage } = await import('./useObjectImage')
+
+    const h1 = renderHook(() => useObjectImage('pin-shared-1', identity))
+    await waitFor(() => expect(typeof h1.result.current.url).toBe('string'))
+    expect(h1.result.current.url).toMatch(/^blob:/)
+    const url = h1.result.current.url as string
+    const h2 = renderHook(() => useObjectImage('pin-shared-1', identity))
+    await waitFor(() => expect(h2.result.current.url).toBe(url))
+
+    revokeSpy.mockClear()
+    evictObjectImage('pin-shared-1')
+    expect(revokeSpy).not.toHaveBeenCalledWith(url)
+    h1.unmount()
+    expect(revokeSpy).not.toHaveBeenCalledWith(url)
+    h2.unmount()
+    expect(revokeSpy).toHaveBeenCalledWith(url)
+  })
+
+  it('revokes the previous URL on replace when unpinned', async () => {
+    const { useObjectImage } = await import('./useObjectImage')
+    const otherIdentity = { orbitId: 'other', publicKeyHex: 'p2', privateKeyHex: 'k2' }
+
+    const h1 = renderHook(() => useObjectImage('pin-replace-1', identity))
+    await waitFor(() => expect(typeof h1.result.current.url).toBe('string'))
+    expect(h1.result.current.url).toMatch(/^blob:/)
+    const oldUrl = h1.result.current.url as string
+    h1.unmount()
+    revokeSpy.mockClear()
+
+    const h2 = renderHook(() => useObjectImage('pin-replace-1', otherIdentity))
+    await waitFor(() => expect(typeof h2.result.current.url).toBe('string'))
+    expect(h2.result.current.url).toMatch(/^blob:/)
+    expect(h2.result.current.url).not.toBe(oldUrl)
+    expect(revokeSpy).toHaveBeenCalledWith(oldUrl)
+    h2.unmount()
   })
 })

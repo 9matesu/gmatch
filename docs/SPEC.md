@@ -1928,6 +1928,38 @@ reload persistence, plus an honest "not delivered" state when sealing fails.
 the E2E node is a full node) and asserts the disabled invite with its reason,
 the lobby composer notice, and the still-working DM lane on the same client.
 
+## 14b. History preservation and stability (Wave 1, 2026-12-22)
+
+- **Chat history is never deleted by moderation or cleanup.** Ban/wipe
+  anonymizes authors (`sender_id = 'deleted'`) across LobbyChat, MatchChat,
+  GroupMessages and PrivateMessages, keeps owned groups (`owner_id =
+  'deleted'`) and removes only the wiped user's membership. Match chat has no
+  time-based prune; hidden rows stay moderated via `hidden_at`.
+- **Account deletion keeps economy history.** `deleteUserCascade` drops the
+  wallet row but retains `LedgerTransactions` and `EconomicOperations`, so the
+  shard-redemption caps and idempotency keys still bind if the same keypair
+  registers again.
+- **Lobby and match chat reads return the NEWEST rows**, re-sorted ascending
+  (the old ascending LIMIT froze a channel on its first 500 messages).
+- **Watch-party media leases only extend transient watch objects** (`is_proxied
+  = 1`, not public/story/avatar/chat); queueing a permanent post never stamps an
+  expiry on it.
+- **Cleanup order:** expired-object dependents and rows are removed in one
+  batch before blobs; orphan blob sweeps only delete files older than a grace
+  window and re-check the row first; maintenance runs are single-flight.
+- **One storage key per install.** `main.cjs` generates/loads `storage.key`
+  (atomic, with `.bak`) before the vault/picture LRU init and passes it to the
+  sidecar, so first-session blobs stay readable. Vault manifests, indexes,
+  secure store and cache envelopes are written atomically; reuse verifies the
+  bytes and rewrites corrupt entries.
+- **DM durability:** tombstones survive the per-thread cap, mail is ACKed only
+  after the message is stored, requests carry deadlines, DM bodies dispatch
+  before edit/react, and `DmManager` is disposed on identity switch.
+- **Clicker:** held KO swaps flush before a round applies, a null current foe
+  promotes the queue head with fresh HP, purge drops the promoted post from the
+  queue, purges filter grid-history snapshots, and interrupted keepsake rows
+  re-kick persistence on load.
+
 ## 15. Notifications — one header centre (2026-10-18)
 
 `components/notifications/NotificationCenter.tsx` is the **only** notification
@@ -2023,9 +2055,9 @@ left-rail dock is gone. The trigger keeps
 
 ### Limitations (honest, not hidden)
 
-- Server rows are pruned after **48h** by the maintenance sweep and the API
-  returns at most **50** (`cleanup.ts`). Notification history is therefore a
-  recent window, not an archive.
+- **Read** server rows are pruned after **48h** by the maintenance sweep;
+  unread rows are kept so an offline player does not lose alerts unseen. The
+  API still returns at most **50** (`cleanup.ts`).
 - An event that happened while this client was offline is recoverable **only if
   a server-side row exists** (likes, comments, replies, mentions, follows, card
   and match events). Courier DMs have no durable relay, so a DM that a peer

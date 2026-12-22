@@ -12,7 +12,9 @@ vi.mock('./proxy', async (importOriginal) => {
 })
 
 import { proxyAndStoreExternal, classifyAndResolve } from './proxy'
-import { resolveWatchSource } from './watch-source'
+import { resolveWatchSource, refreshWatchMediaLease } from './watch-source'
+import { createClient } from '@libsql/client'
+import { D1Turso, ensureSchema } from './db'
 
 const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) }, BUCKET: {} }
 
@@ -53,5 +55,31 @@ describe('resolveWatchSource', () => {
     expect(bad.kind).toBe('provider-unresolved')
     expect(bad.reason).toMatch(/externally|direct video/i)
     expect(bad.sync).toBe('none')
+  })
+})
+
+describe('refreshWatchMediaLease', () => {
+  it('leases only transient watch media and never stamps permanent posts', async () => {
+    const client = createClient({ url: ':memory:' })
+    await ensureSchema(client)
+    const db = new D1Turso(client)
+    for (const id of ['transient', 'permanent-post', 'story', 'avatar', 'chat']) {
+      await db.prepare("INSERT INTO Objects (id, owner_id, size_bytes, mime_type, is_proxied) VALUES (?, 'u1', 1, 'video/mp4', 1)").bind(id).run()
+    }
+    await db.prepare("UPDATE Objects SET is_public = 1 WHERE id IN ('permanent-post', 'story', 'avatar', 'chat')").run()
+    await db.prepare("UPDATE Objects SET expires_at = datetime('now') WHERE id = 'transient'").run()
+    await db.prepare("UPDATE Objects SET is_story = 1 WHERE id = 'story'").run()
+    await db.prepare("UPDATE Objects SET is_avatar = 1 WHERE id = 'avatar'").run()
+    await db.prepare("UPDATE Objects SET is_chat = 1 WHERE id = 'chat'").run()
+
+    await refreshWatchMediaLease(db, ['transient', 'permanent-post', 'story', 'avatar', 'chat'])
+
+    const exp = await db.prepare('SELECT id, expires_at FROM Objects').all<{ id: string; expires_at: string | null }>()
+    const byId = Object.fromEntries(exp.results.map((r) => [r.id, r.expires_at]))
+    expect(byId.transient).not.toBeNull()
+    expect(byId['permanent-post']).toBeNull()
+    expect(byId.story).toBeNull()
+    expect(byId.avatar).toBeNull()
+    expect(byId.chat).toBeNull()
   })
 })

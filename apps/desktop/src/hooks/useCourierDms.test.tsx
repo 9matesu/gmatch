@@ -6,7 +6,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { generateIdentity } from '@orbit/crypto'
 import { seal1to1 } from '@orbit/protocol'
 import { useCourierDms } from './useCourierDms'
-import { encodeDmBody } from '../utils/mail-dm'
+import { DmManager, encodeDmBody } from '../utils/mail-dm'
 import { _resetMailModeCache } from '../utils/mail-mode'
 import { _resetNodeAddress } from '../utils/serverAddress'
 import type { MailSocket } from '../utils/mail-client'
@@ -285,5 +285,37 @@ describe('useCourierDms', () => {
     // One row, not two: the replay updates the existing row by id.
     const mine = (r.result.current.threadFor(bob.orbitId) || []).filter((m) => m.own)
     expect(mine).toHaveLength(1)
+  })
+
+  it('unmounting disposes the DM manager (no leaked retry driver for the next identity)', async () => {
+    const { result, unmount } = renderHook(
+      () => useCourierDms(alice, { fetchImpl: mockFetch({ value: [] }), webSocketFactory: () => new FakeSocket() }),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.courierActive).toBe(true))
+    const disposeSpy = vi.spyOn(DmManager.prototype, 'dispose')
+    unmount()
+    expect(disposeSpy).toHaveBeenCalled()
+    disposeSpy.mockRestore()
+  })
+
+  it('leaving courier mode clears rooms and typing state', async () => {
+    const box: { value: unknown[] } = { value: [] }
+    let currentId: typeof bob | null = bob
+    const { result, rerender } = renderHook(
+      () => useCourierDms(currentId, { fetchImpl: mockFetch(box), webSocketFactory: () => new FakeSocket() }),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.courierActive).toBe(true))
+    box.value.push(seal1to1(JSON.stringify({ t: 'dm_typing', at: Date.now() }), 'mail', alice, bob))
+    await result.current.pull()
+    await waitFor(() => expect(result.current.isTyping(alice.orbitId)).toBe(true))
+
+    currentId = null
+    rerender()
+    await waitFor(() => expect(result.current.courierActive).toBe(false))
+    expect(result.current.rooms).toEqual([])
+    expect(result.current.isTyping(alice.orbitId)).toBe(false)
+    expect(result.current.threads).toEqual({})
   })
 })

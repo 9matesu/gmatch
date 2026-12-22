@@ -107,6 +107,7 @@ process.on('unhandledRejection', (reason) => mainLog(`unhandledRejection: ${reas
 // One-shot camera permission consumed by setPermissionRequestHandler.
 let cameraGrantOnce = false
 const { createSecureStore } = require('./secureStore.cjs')
+const { ensureStorageKey } = require('./storageKey.cjs')
 const apiSidecar = require('./apiSidecar.cjs')
 const { createSidecarSupervisor } = require('./sidecarSupervision.cjs')
 const mediaqInstaller = require('./mediaqInstaller.cjs')
@@ -1349,14 +1350,16 @@ app.whenReady().then(async () => {
   // will-prevent-unload key-save gate as the native titlebar.
 
   registerWindowHandlers({ ipcMain })
-  const storageKeyPath = path.join(app.getPath('userData'), 'storage.key')
-  let diskKey = null
-  try { diskKey = fs.readFileSync(storageKeyPath, 'utf8').trim() } catch {}
-  imageCache.init(app.getPath('userData'), UA, diskKey)
+  // ONE storage key for the whole install, generated-or-loaded before any store
+  // writes anything and handed to the sidecar below. Reading storage.key here
+  // yielded null on a fresh install, so the LRU/vault encrypted under the
+  // fallback key while the sidecar generated a real key moments later.
+  const storageKey = ensureStorageKey(app.getPath('userData'), process.env.STORAGE_ENCRYPTION_KEY)
+  imageCache.init(app.getPath('userData'), UA, storageKey)
   bootMetrics.mark('imageCache.init')
   // Same storage key as the picture LRU: the vault holds adult media and must
   // never write it to disk in the clear.
-  vault.init(app.getPath('userData'), diskKey)
+  vault.init(app.getPath('userData'), storageKey)
   bootMetrics.mark('vault.init')
   // How much local media the boot scan had to look at. A spike in a fresh
   // profile and a spike after months of keepsakes are not the same bug.
@@ -1529,7 +1532,7 @@ app.whenReady().then(async () => {
       process.env.GMATCH_HOST_MODE = '1'
       mainLog('boot: starting bundled server (host mode, background)')
       try {
-        await apiSidecar.startApi()
+        await apiSidecar.startApi(storageKey)
         mainLog('boot: bundled server ready')
         sidecarSupervisor.markHealthy()
         bootMetrics.mark('sidecar.healthy')
@@ -1544,7 +1547,7 @@ app.whenReady().then(async () => {
       }
     } else {
       try {
-        await apiSidecar.startApi()
+        await apiSidecar.startApi(storageKey)
         sidecarSupervisor.markHealthy()
       } catch (err) {
         // Sidecar down (e.g. bun missing): the renderer still boots and shows

@@ -40,7 +40,7 @@ export interface CleanupStats {
 /**
  * Continuous automatic expiration sweeper:
  * Removes expired stories, expired cards/objects, expired lobby images, expired sessions,
- * stale rate limits, old tournament match cards, old match chats, and ended matches older than 3 days.
+ * stale rate limits, old tournament match cards, and ended matches older than 3 days.
  * Runs on every maintenance tick (e.g. every minute) and lazy request guards.
  */
 export async function deleteExpiredContent(
@@ -72,20 +72,30 @@ export async function deleteExpiredContent(
     .catch(() => ({ results: [] }))
 
   if (expiredObjs.results && expiredObjs.results.length > 0) {
-    for (const row of expiredObjs.results) {
-      if (bucket) {
-        await bucket.delete(`objects/${row.id}`).catch(() => {})
+    const ids = expiredObjs.results.map((r) => r.id)
+    const ph = ids.map(() => '?').join(',')
+    // Rows first, blobs second: a failed blob unlink must never leave a live
+    // Objects row pointing at deleted bytes.
+    await db.atomicBatch([
+      db.prepare(`DELETE FROM CommentLikes WHERE comment_id IN (SELECT id FROM Comments WHERE object_id IN (${ph}))`).bind(...ids),
+      db.prepare(`DELETE FROM Comments WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM PostLikes WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM Saves WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM StoryViews WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM Likes WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM Favorites WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM Recipients WHERE object_id IN (${ph})`).bind(...ids),
+      db.prepare(
+        "DELETE FROM Objects WHERE (is_story = 1 OR expires_at IS NOT NULL) AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime(?)"
+      ).bind(nowIso),
+    ]).catch(() => {})
+    if (bucket) {
+      for (const id of ids) {
+        await bucket.delete(`objects/${id}`).catch(() => {})
         stats.deletedBlobs = (stats.deletedBlobs || 0) + 1
       }
     }
-    await db
-      .prepare(
-        "DELETE FROM Objects WHERE (is_story = 1 OR expires_at IS NOT NULL) AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime(?)"
-      )
-      .bind(nowIso)
-      .run()
-      .catch(() => {})
-    stats.expiredObjects = expiredObjs.results.length
+    stats.expiredObjects = ids.length
   }
 
   // 2. Expired or empty LobbyImages
@@ -98,20 +108,22 @@ export async function deleteExpiredContent(
     .catch(() => ({ results: [] }))
 
   if (expiredLobby.results && expiredLobby.results.length > 0) {
-    for (const row of expiredLobby.results) {
-      if (bucket) {
-        await bucket.delete(`lobby/${row.id}`).catch(() => {})
+    const ids = expiredLobby.results.map((r) => r.id)
+    const ph = ids.map(() => '?').join(',')
+    await db.atomicBatch([
+      db.prepare(`DELETE FROM LobbyComments WHERE image_id IN (${ph})`).bind(...ids),
+      db.prepare(`DELETE FROM LobbyLikes WHERE image_id IN (${ph})`).bind(...ids),
+      db.prepare(
+        "DELETE FROM LobbyImages WHERE (expires_at IS NOT NULL AND datetime(expires_at) <= datetime(?)) OR (content_url IS NULL OR content_url = '')"
+      ).bind(nowIso),
+    ]).catch(() => {})
+    if (bucket) {
+      for (const id of ids) {
+        await bucket.delete(`lobby/${id}`).catch(() => {})
         stats.deletedBlobs = (stats.deletedBlobs || 0) + 1
       }
     }
-    await db
-      .prepare(
-        "DELETE FROM LobbyImages WHERE (expires_at IS NOT NULL AND datetime(expires_at) <= datetime(?)) OR (content_url IS NULL OR content_url = '')"
-      )
-      .bind(nowIso)
-      .run()
-      .catch(() => {})
-    stats.expiredLobbyImages = expiredLobby.results.length
+    stats.expiredLobbyImages = ids.length
   }
 
   // 3. Expired Sessions
@@ -141,9 +153,9 @@ export async function deleteExpiredContent(
     .run()
     .catch(() => {})
 
-  // 3d. Notifications are kept for 48h then pruned.
+  // 3d. Read notifications are kept for 48h then pruned; unread ones stay.
   await db
-    .prepare("DELETE FROM Notifications WHERE datetime(created_at) < datetime(?, '-2 days')")
+    .prepare("DELETE FROM Notifications WHERE read = 1 AND datetime(created_at) < datetime(?, '-2 days')")
     .bind(nowIso)
     .run()
     .catch(() => {})
@@ -170,15 +182,6 @@ export async function deleteExpiredContent(
       "DELETE FROM MatchCards WHERE datetime(created_at) < datetime(?, '-1 day') OR room_id NOT IN (SELECT id FROM MatchRooms WHERE status != 'closed')"
     )
     .bind(nowIso)
-    .run()
-    .catch(() => {})
-
-  // 6. Stale MatchChat (ended matches > 6h, or chats > 2 days)
-  await db
-    .prepare(
-      "DELETE FROM MatchChat WHERE match_id IN (SELECT id FROM GameMatches WHERE status = 'ended' AND datetime(updated_at) < datetime(?, '-6 hours')) OR datetime(created_at) < datetime(?, '-2 days')"
-    )
-    .bind(nowIso, nowIso)
     .run()
     .catch(() => {})
 
@@ -395,11 +398,36 @@ export async function maybeResetDailyScores(db: D1Turso, now: number = Date.now(
   return true
 }
 
+let maintenanceRunning = false
 export async function runPeriodicMaintenance(
   db: D1Turso,
   bucket?: LocalBlobStore,
   now: number = Date.now(),
   forceWipe = false
+): Promise<CleanupStats> {
+  // One run at a time: an overlapping tick would repeat the sweeps and
+  // contend for the SQLite writer lock. A skipped tick is a no-op.
+  if (maintenanceRunning) {
+    return {
+      expiredStories: 0, expiredObjects: 0, expiredLobbyImages: 0,
+      expiredSessions: 0, staleRateLimits: 0, staleMatchCards: 0,
+      staleMatchChat: 0, staleMatches: 0, deletedBlobs: 0,
+      sweptOrphanBlobs: 0, pictureWiped: false, dailyScoresReset: false,
+    }
+  }
+  maintenanceRunning = true
+  try {
+    return await runMaintenanceBody(db, bucket, now, forceWipe)
+  } finally {
+    maintenanceRunning = false
+  }
+}
+
+async function runMaintenanceBody(
+  db: D1Turso,
+  bucket: LocalBlobStore | undefined,
+  now: number,
+  forceWipe: boolean
 ): Promise<CleanupStats> {
   // NOTE: the 3-day `deleteOfflineUsers` wipe and its warning were REMOVED
   // (data-integrity milestone). Users and their content now survive any

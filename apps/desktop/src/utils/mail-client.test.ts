@@ -341,6 +341,106 @@ describe('MailClient (blind courier)', () => {
     expect(ackPayload.epoch).toBe(curEpoch)
     expect(ackPayload.pubkey).toBe(bob.publicKeyHex)
   })
+
+  it('dispatches dm bodies before dm_edit/dm_react, acking only after the handler runs', async () => {
+    const { seal1to1 } = await import('@orbit/protocol')
+    const dmEnv = seal1to1(JSON.stringify({ t: 'dm', id: 'm1', text: 'hi', ts: 1 }), 'mail', alice, bob)
+    const editEnv = seal1to1(JSON.stringify({ t: 'dm_edit', id: 'm1', text: 'fixed', ts: 2 }), 'mail', alice, bob)
+    const reactEnv = seal1to1(JSON.stringify({ t: 'dm_react', id: 'm1', emoji: '🔥', op: 'add', ts: 3 }), 'mail', alice, bob)
+    // Adversarial box order: edit and reaction listed before the original.
+    let box = [editEnv, reactEnv, dmEnv]
+    const ackedIds: string[] = []
+    const fetchImpl = makeFetch(async (url, init) => {
+      if (url.endsWith('/ack')) {
+        const ids = (JSON.parse(String(init!.body)) as { ids: string[] }).ids
+        ackedIds.push(...ids)
+        box = box.filter((e) => !ids.includes(e.id))
+        return okJson({ ok: true })
+      }
+      return okJson({ envelopes: box })
+    })
+    const order: string[] = []
+    const onMail = vi.fn((opened: { body: string }) => { order.push(JSON.parse(opened.body).t as string) })
+    const { c } = client({ fetchImpl, onMail })
+    await c.pull()
+    expect(order).toEqual(['dm', 'dm_edit', 'dm_react'])
+    expect(ackedIds).toEqual([dmEnv.id, editEnv.id, reactEnv.id])
+  })
+
+  it('a handler failure leaves its envelope unacked for redelivery; others still ack', async () => {
+    const { seal1to1 } = await import('@orbit/protocol')
+    const envA = seal1to1('first', 'mail', alice, bob)
+    const envB = seal1to1('second', 'mail', alice, bob)
+    let box = [envA, envB]
+    const ackedIds: string[] = []
+    const fetchImpl = makeFetch(async (url, init) => {
+      if (url.endsWith('/ack')) {
+        const ids = (JSON.parse(String(init!.body)) as { ids: string[] }).ids
+        ackedIds.push(...ids)
+        box = box.filter((e) => !ids.includes(e.id))
+        return okJson({ ok: true })
+      }
+      return okJson({ envelopes: box })
+    })
+    const handled: string[] = []
+    let failFirst = true
+    const onMail = vi.fn((opened: { body: string }) => {
+      if (opened.body === 'first' && failFirst) throw new Error('store down')
+      handled.push(opened.body)
+    })
+    const { c } = client({ fetchImpl, onMail })
+    await c.pull()
+    expect(handled).toEqual(['second'])
+    expect(ackedIds).toEqual([envB.id])
+
+    failFirst = false
+    await c.pull()
+    expect(handled).toEqual(['second', 'first'])
+    expect(ackedIds).toEqual([envB.id, envA.id])
+  })
+
+  it('mailbox requests carry abort deadlines; a hung base times out as a transport failure', async () => {
+    vi.useFakeTimers()
+    try {
+      const signals: Array<AbortSignal | null | undefined> = []
+      let deadGets = 0
+      let hubGets = 0
+      const fetchImpl = makeFetch(async (url, init) => {
+        signals.push(init?.signal)
+        if (url.startsWith('http://dead.test')) {
+          if (init?.method !== 'PUT') deadGets += 1
+          // Hang until the request deadline aborts us, like a dead LAN box.
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'TimeoutError')))
+          })
+        }
+        if (url.endsWith('/ack')) return okJson({ ok: true })
+        hubGets += 1
+        return okJson({ envelopes: [] })
+      })
+      const { c } = client({ apiBase: 'https://hub.test', extraBases: ['http://dead.test'], fetchImpl })
+      const pulling = c.pull()
+      await vi.advanceTimersByTimeAsync(9_000)
+      await pulling
+      expect(hubGets).toBeGreaterThan(0)
+      expect(deadGets).toBe(1)
+      expect(signals.length).toBeGreaterThan(0)
+      expect(signals.every((s) => s && typeof s.addEventListener === 'function')).toBe(true)
+
+      // The dead base timed out at transport level: it is cooled, not re-dialed.
+      await c.pull()
+      expect(deadGets).toBe(1)
+
+      // PUT carries its (longer) deadline too and rejects when it fires.
+      const sending = c.send('hello', 'mail', alice, { base: 'http://dead.test' }).then(
+        () => 'sent', (e: unknown) => e,
+      )
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(await sending).toBeInstanceOf(Error)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('MailClient multi-base mailboxes (receiver drains every legitimate box)', () => {

@@ -455,8 +455,10 @@ lobby.get('/match/:matchId/chat', orbitAuth, async (c) => {
     return c.json({ error: 'Match not found or you are not a participant' }, 404)
   }
   const rows = await c.env.DB.prepare(
-    `SELECT id, match_id, sender_id, sender_name, body, created_at FROM MatchChat
-     WHERE match_id = ? AND hidden_at IS NULL ORDER BY created_at ASC LIMIT 50`
+    `SELECT id, match_id, sender_id, sender_name, body, created_at FROM (
+       SELECT id, match_id, sender_id, sender_name, body, created_at FROM MatchChat
+       WHERE match_id = ? AND hidden_at IS NULL ORDER BY created_at DESC LIMIT 50
+     ) ORDER BY created_at ASC`
   ).bind(matchId).all<{ id: string; match_id: string; sender_id: string; sender_name: string | null; body: string; created_at: string }>()
   return c.json({ messages: rows.results })
 })
@@ -755,35 +757,43 @@ lobby.get('/chat', orbitAuth, async (c) => {
   try {
     if (channel) {
 const rows = await c.env.DB.prepare(
-        `SELECT lc.id, lc.sender_id, lc.sender_name, lc.body, lc.created_at,
-                COALESCE(lc.channel, 'global_lobby') as channel,
-                lc.attachment_id,
-                o.content_url as attachment_url, o.mime_type as attachment_mime
-         FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
-         WHERE COALESCE(lc.channel, 'global_lobby') = ? AND lc.hidden_at IS NULL
-         ORDER BY lc.created_at ASC
-         LIMIT 500`
+        `SELECT id, sender_id, sender_name, body, created_at, channel,
+                attachment_id, attachment_url, attachment_mime FROM (
+           SELECT lc.id, lc.sender_id, lc.sender_name, lc.body, lc.created_at,
+                  COALESCE(lc.channel, 'global_lobby') as channel,
+                  lc.attachment_id,
+                  o.content_url as attachment_url, o.mime_type as attachment_mime
+           FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
+           WHERE COALESCE(lc.channel, 'global_lobby') = ? AND lc.hidden_at IS NULL
+           ORDER BY lc.created_at DESC
+           LIMIT 500
+         ) ORDER BY created_at ASC`
       ).bind(channel).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; channel: string; attachment_id: string | null; attachment_url: string | null; attachment_mime: string | null }>()
       return c.json({ messages: rows.results })
     }
 
     const rows = await c.env.DB.prepare(
-       `SELECT lc.id, lc.sender_id, lc.sender_name, lc.body, lc.created_at,
-               COALESCE(lc.channel, 'global_lobby') as channel,
-               lc.attachment_id,
-               o.content_url as attachment_url, o.mime_type as attachment_mime
-        FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
-        WHERE lc.hidden_at IS NULL
-        ORDER BY lc.created_at ASC
-        LIMIT 500`
+       `SELECT id, sender_id, sender_name, body, created_at, channel,
+               attachment_id, attachment_url, attachment_mime FROM (
+          SELECT lc.id, lc.sender_id, lc.sender_name, lc.body, lc.created_at,
+                 COALESCE(lc.channel, 'global_lobby') as channel,
+                 lc.attachment_id,
+                 o.content_url as attachment_url, o.mime_type as attachment_mime
+          FROM LobbyChat lc LEFT JOIN Objects o ON o.id = lc.attachment_id
+          WHERE lc.hidden_at IS NULL
+          ORDER BY lc.created_at DESC
+          LIMIT 500
+        ) ORDER BY created_at ASC`
     ).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; channel: string; attachment_id: string | null; attachment_url: string | null; attachment_mime: string | null }>()
     return c.json({ messages: rows.results })
   } catch {
     const rows = await c.env.DB.prepare(
-      `SELECT id, sender_id, sender_name, body, created_at, attachment_id FROM LobbyChat
-       WHERE hidden_at IS NULL
-       ORDER BY created_at ASC
-       LIMIT 500`
+      `SELECT id, sender_id, sender_name, body, created_at, attachment_id FROM (
+         SELECT id, sender_id, sender_name, body, created_at, attachment_id FROM LobbyChat
+         WHERE hidden_at IS NULL
+         ORDER BY created_at DESC
+         LIMIT 500
+       ) ORDER BY created_at ASC`
     ).all<{ id: string; sender_id: string; sender_name: string | null; body: string; created_at: string; attachment_id: string | null }>()
     return c.json({ messages: rows.results })
   }

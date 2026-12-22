@@ -1302,18 +1302,20 @@ admin.post('/users/:id/ban', async (c) => {
     'INSERT INTO Bans (id, user_id, banned_by, reason, scope, ban_scope_chat, ban_scope_pm) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).bind(banId, userId, orbitId, reason, scope, banScopeChat ? 1 : 0, banScopePm ? 1 : 0).run()
 
-  // Wipe all content (cards, stories, likes, PMs, chats) but keep the account.
+  // Wipe user content but keep the account and shared chat history.
+  let wiped = false
   if (wipe) {
     try {
       await wipeUserContent(c.env.DB, userId, { BUCKET: c.env.BUCKET })
+      wiped = true
     } catch (error) {
       console.warn('[admin] wipe failed on ban:', error)
     }
   }
 
-  await logAdminAction(c.env.DB, orbitId, 'ban_user', { id: userId, type: 'user' }, `wipe=${wipe} ${reason}`)
+  await logAdminAction(c.env.DB, orbitId, 'ban_user', { id: userId, type: 'user' }, `wipe=${wiped} ${reason}`)
 
-  return c.json({ success: true, banId, wiped: wipe })
+  return c.json({ success: true, banId, wiped })
 })
 
 // Unban a user

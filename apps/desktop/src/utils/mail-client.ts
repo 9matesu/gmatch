@@ -78,6 +78,10 @@ const BASE_COOLDOWN_MS = 2 * POLL_INTERVAL_MS
 const WS_FAIL_LIMIT = 2
 /** Bounded receiver fan-out: at most this many mailbox bases are drained. */
 const MAX_MAIL_BASES = 4
+/** Deadlines for mailbox calls: a hung box must never leave a pull pending forever. */
+const MAIL_GET_TIMEOUT_MS = 8_000
+const MAIL_ACK_TIMEOUT_MS = 8_000
+const MAIL_PUT_TIMEOUT_MS = 15_000
 
 /** Ed25519 ack body proving box ownership: sig over `<token>|<ids>`. */
 export function ackBody(identity: OrbitIdentity, token: string, ids: string[], epoch?: string): { ids: string[]; pubkey: string; sig: string; epoch?: string } {
@@ -349,11 +353,18 @@ export class MailClient {
       encryptionPubHex: id.encryptionPubHex,
     }, recipient, { ...opts, id: opts?.id ?? randomId() })
     const target = (opts?.base || this.deps.apiBase).replace(/\/+$/, '')
-    const res = await this.fetcher()(`${target}/api/mail/${env.to}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ env }),
-    })
+    let res: Response
+    try {
+      res = await this.fetcher()(`${target}/api/mail/${env.to}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ env }),
+        signal: AbortSignal.timeout(MAIL_PUT_TIMEOUT_MS),
+      })
+    } catch (e) {
+      // A timeout arrives as DOMException; normalize to Error for callers.
+      throw new Error(`mail PUT failed (${(e as Error)?.name || 'network'})`)
+    }
     if (!res.ok) throw new Error(`mail PUT failed (${res.status})`)
     this.lastActivityAt = Date.now()
     this.log(`[mail] sealed ${kind} envelope delivered to courier (id ${env.id})`)
@@ -419,7 +430,9 @@ export class MailClient {
       if (base !== primary && this.inCooldown(base, now)) continue
       for (const token of this.watchedTokens()) {
         jobs.push((async () => {
-          const res = await this.fetcher()(`${base}/api/mail/${token}`).catch(() => null)
+          const res = await this.fetcher()(`${base}/api/mail/${token}`, {
+            signal: AbortSignal.timeout(MAIL_GET_TIMEOUT_MS),
+          }).catch(() => null)
           if (!res) {
             // Transport-level failure (TypeError / network / timeout), NOT an
             // HTTP status. Cool a non-primary base briefly; the primary is the
@@ -447,19 +460,41 @@ export class MailClient {
           }
           const envelopes = (body as { envelopes?: Envelope[] } | null)?.envelopes
           if (!Array.isArray(envelopes) || envelopes.length === 0) return
-          const consumed: string[] = []
+          const ready: Array<{ o: OpenedEnvelope; env: Envelope }> = []
           for (const env of envelopes) {
-
             if (!env.id || claimed.has(env.id)) continue
             try {
               const o = open1to1(env, this.deps.identity.encryptionPrivHex)
               claimed.add(env.id)
-              opened.push(o)
-              consumed.push(env.id)
-              this.deps.onMail(o, env)
+              ready.push({ o, env })
             } catch {
               // Not openable by us (token collision/corruption) — leave it; the
               // courier TTL collects it. Never ack what we cannot open.
+            }
+          }
+          // A dm must land before edits/reactions on that same message: the
+          // box lists in arrival order, so an edit can be stored before its
+          // original and then silently dropped. Stable sort keeps every other
+          // body kind in its original order.
+          const rank = (body: string): number => {
+            try {
+              const t = (JSON.parse(body) as { t?: unknown } | null)?.t
+              return t === 'dm' ? 0 : (t === 'dm_edit' || t === 'dm_react' ? 1 : 2)
+            } catch {
+              return 2
+            }
+          }
+          ready.sort((a, b) => rank(a.o.body) - rank(b.o.body))
+          const consumed: string[] = []
+          for (const { o, env } of ready) {
+            try {
+              this.deps.onMail(o, env)
+              // Ack ONLY after the store/handler succeeded; a failure leaves
+              // the envelope in the box for redelivery.
+              opened.push(o)
+              consumed.push(env.id)
+            } catch {
+              this.log(`[mail] handler failed for envelope ${env.id}; left unacked`)
             }
           }
           if (consumed.length > 0) {
@@ -469,6 +504,7 @@ export class MailClient {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(ackBody(this.deps.identity, token, consumed, epoch)),
+              signal: AbortSignal.timeout(MAIL_ACK_TIMEOUT_MS),
             }).catch(() => { /* mail stays until TTL; a later pull re-consumes */ })
           }
         })())

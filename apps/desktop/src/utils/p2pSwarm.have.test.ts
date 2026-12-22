@@ -109,6 +109,9 @@ describe('answering a SWARM_HAVE', () => {
   }
 
   it('a HAVE retry refuses bytes that do not match the hash of the timed-out fetch', async () => {
+    // Let fire-and-forget persists from earlier tests settle before stubbing
+    // the vault, or they would call this test's put with their own bytes.
+    await new Promise((r) => setTimeout(r, 20))
     const realHash = await sha256HexBlob(new Blob(['the real object bytes']))
     const put = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('window', { gmatch: { vaultPutBytes: put } })

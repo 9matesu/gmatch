@@ -9,6 +9,7 @@ const net = require('node:net')
 const { createHash } = require('node:crypto')
 const { adminPinHash } = require('./admin-pin.cjs')
 const { createApiLease } = require('./apiSidecarLease.cjs')
+const { ensureStorageKey } = require('./storageKey.cjs')
 
 const PORT = Number(process.env.GMATCH_API_PORT || 8790)
 const API_BASE = `http://127.0.0.1:${PORT}`
@@ -102,25 +103,13 @@ function bunBin() {
   return 'bun'
 }
 
-async function startApi() {
+async function startApi(storageKey) {
   intentionalStop = false
   // At-rest encryption key for blobs/PMs (apps/api/src/crypto.ts hard-requires
-  // a 64-hex key). Generate once per install and persist in userData so a raw
-  // DB dump never yields plaintext — and so packaged host mode can take
-  // uploads without the user installing anything.
-  let storageKey = process.env.STORAGE_ENCRYPTION_KEY
-  if (!storageKey) {
-    const keyPath = path.join(app.getPath('userData'), 'storage.key')
-    try {
-      storageKey = fs.readFileSync(keyPath, 'utf8').trim()
-    } catch {
-      /* generate below */
-    }
-    if (!/^[0-9a-f]{64}$/i.test(storageKey || '')) {
-      storageKey = require('node:crypto').randomBytes(32).toString('hex')
-      try { fs.writeFileSync(keyPath, storageKey) } catch (e) { console.warn('[api] could not persist storage key:', e.message) }
-    }
-  }
+  // a 64-hex key). main.cjs passes the key it already generated for the vault
+  // and picture LRU; standalone callers (supervisor, IPC, tests) resolve the
+  // same persisted key through ensureStorageKey instead of generating another.
+  storageKey = ensureStorageKey(app.getPath('userData'), storageKey || process.env.STORAGE_ENCRYPTION_KEY)
   // Host mode: the app IS the server. Spawn the
   // BUNDLED api-stage (bun.exe + self-contained server) so nothing needs to
   // be installed on the machine. Dev keeps the repo-local sidecar path.

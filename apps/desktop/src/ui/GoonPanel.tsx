@@ -205,14 +205,24 @@ export default function GoonPanel({
     root.querySelector<HTMLButtonElement>('button[aria-label="Attack the current foe"]')?.focus()
   }, [])
 
+  const showOffline = feedOffline || !current || failedUrl === current.url
+  // Motion posts (redgifs mp4/webm) play inline; gifs stay on <img>.
+  const isMotion =
+    !showOffline &&
+    !!current &&
+    (current.kind === 'video' || isVideoUrl(current.url)) &&
+    !/\.gif(?:[?#]|$)/i.test(current.url)
+
   const onImageError = useCallback(() => {
-    if (current?.preview && shownUrl !== current.preview) {
+    // The preview fallback is for still images only: a broken video cannot be
+    // "repaired" by pointing the <video> at a poster, so advance immediately.
+    if (!isMotion && current?.preview && shownUrl !== current.preview) {
       setShownUrl(current.preview)
       return
     }
     setFailedUrl(current?.url ?? null)
     advanceFeed()
-  }, [advanceFeed, current, shownUrl])
+  }, [advanceFeed, current, shownUrl, isMotion])
 
   // Warm the cache so the player never waits: the active grid + ~10 foes
   // ahead and ~5 back, deduped and bounded (services/imageCache).
@@ -441,16 +451,9 @@ export default function GoonPanel({
     }
   }
 
-  const showOffline = feedOffline || !current || failedUrl === current.url
   // A KO reveal owns the stage for its short stamp: the drained foe's image
   // stays mounted behind it and the offline diagnostic strip is suppressed.
   const revealActive = koFx !== null
-  // Motion posts (redgifs mp4/webm) play inline; gifs stay on <img>.
-  const isMotion =
-    !showOffline &&
-    !!current &&
-    (current.kind === 'video' || isVideoUrl(current.url)) &&
-    !/\.gif(?:[?#]|$)/i.test(current.url)
   const inBattle = !showOffline && foeMaxHp > 0
 
   const [stageLoaded, setStageLoaded] = useState(false)

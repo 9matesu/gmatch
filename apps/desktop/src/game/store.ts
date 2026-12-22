@@ -7,6 +7,7 @@ import { buildRoundQueries, roundQueryKey, PILLS_PER_ROUND, RECENT_QUERY_DEPTH, 
 import { anyTagBlocked, getUserExcludes, banTagsInBlocklist, isNoise, isQueryBlocked, rankTags, setUserExcludes } from './tagFilter'
 import { tagHitsAnyTerm } from '@orbit/shared'
 import * as sfx from '../utils/sounds'
+import { ensurePermanentMedia } from '../utils/mediaVault'
 import { learnPurge, setCoRules, setFeedIntent } from './tagCooccur'
 import { KILL_XP, foeMaxHp, killBonusPoints } from './battle'
 import { ALL_CAP_IDS, CAPS, activeCaps, capPrice, capStackMultiplier, capStacks, popCap as popCapList } from './caps'
@@ -431,15 +432,16 @@ function pushPast(past: BooruPost[], post: BooruPost | null): BooruPost[] {
  * to it.
  */
 function purgeFoesWithTag(
-  s: { current: BooruPost | null; queue: BooruPost[]; grid: GridCell[]; past: BooruPost[] },
+  s: { current: BooruPost | null; queue: BooruPost[]; grid: GridCell[]; past: BooruPost[]; gridPast: GridCell[][] },
   term: string,
-): { current: BooruPost | null; queue: BooruPost[]; grid: GridCell[]; past: BooruPost[] } {
+): { current: BooruPost | null; queue: BooruPost[]; grid: GridCell[]; past: BooruPost[]; gridPast: GridCell[][] } {
   const hits = (p: BooruPost) => p.tags.some((t) => tagHitsAnyTerm(t, [term]))
   return {
     current: s.current && hits(s.current) ? null : s.current,
     queue: s.queue.filter((p) => !hits(p)),
     grid: s.grid.filter((c) => !hits(c.post)),
     past: s.past.filter((p) => !hits(p)),
+    gridPast: s.gridPast.map((cells) => cells.filter((c) => !hits(c.post))),
   }
 }
 
@@ -648,8 +650,7 @@ function kickKeepsakePersist(img: GalleryImage) {
   // ensurePermanentMedia is the one persist+read-back contract: an IDB-only
   // write must stay retryable, never claim a "persisted" badge the vault
   // cannot back up.
-  void import('../utils/mediaVault')
-    .then(({ ensurePermanentMedia }) => ensurePermanentMedia(img.url, img.kind))
+  void ensurePermanentMedia(img.url, img.kind)
     .then((res) => {
       useGame.setState((s) => ({
         gallery: s.gallery.map((g) =>
@@ -1006,7 +1007,23 @@ export const useGame = create<GameState>((set, get) => ({
     flushPending()
     const s = get()
     if (!isGridMode(mode)) {
-      if (s.viewMode !== mode) set({ viewMode: mode })
+      if (s.viewMode === mode) return
+      const promote = !s.current && s.queue.length > 0
+      const foe = foeMaxHp(tierForXp(s.xp))
+      set({
+        viewMode: mode,
+        ...(promote
+          ? {
+              current: s.queue[0],
+              queue: s.queue.slice(1),
+              foeHp: foe,
+              foeMaxHp: foe,
+              foeClicks: 0,
+              feedOffline: false,
+            }
+          : {}),
+      })
+      if (promote) warmFoe(s.queue[1] ?? null)
       return
     }
     const target = gridSizeForMode(mode)
@@ -1074,8 +1091,13 @@ export const useGame = create<GameState>((set, get) => ({
     }
     // The foes already on screen must go too — the back arrow included.
     const purged = purgeFoesWithTag(get(), t)
-    set(purged)
-    if (!get().current && get().queue.length > 0) get().advanceFeed()
+    const gridFill = isGridMode(get().viewMode)
+      ? fillGrid(purged.grid, purged.queue, tierForXp(get().xp), gridSizeForMode(get().viewMode))
+      : null
+    set({ ...purged, ...(gridFill ?? {}) })
+    // Grid mode has no single current foe: advanceFeed would promote a stray
+    // one out of the queue and break the board.
+    if (!isGridMode(get().viewMode) && !get().current && get().queue.length > 0) get().advanceFeed()
     get().save()
     return true
   },
@@ -1264,44 +1286,44 @@ export const useGame = create<GameState>((set, get) => ({
     const s = get()
     if (s.fetching) return
     set({ fetching: true })
-    // Player-owned tags only — no hardcoded seeds. Nothing owned: the market
-    // waits for custom tags added in the Tags tab or drained-foe discovery.
-    const owned = feedQuery(s.tags)
-    if (owned.length === 0) {
+    try {
+      // Player-owned tags only — no hardcoded seeds. Nothing owned: the market
+      // waits for custom tags added in the Tags tab or drained-foe discovery.
+      const owned = feedQuery(s.tags)
+      if (owned.length === 0) return
+      const q = buildRoundQueries({ pills: owned, count: 1 })
+      if (q.length === 0) return
+      // Silent: market discovery must not mark the pool seen — those pictures
+      // still belong to future feed rounds.
+      const res = await fetchPosts({ tags: q[0], limit: 30, silent: true })
+      // Merge against FRESH owned state: a level bought or selected while the
+      // request was in flight must survive the refresh.
+      const fresh = get().tags
+      const prev = new Map(fresh.map((t) => [t.name, t]))
+      let offers: OwnedTag[]
+      if (res.ok && res.posts.length > 0) {
+        offers = rankTags(res.posts.flatMap((p) => p.tags))
+          .slice(0, 24)
+          .map(({ name, frequency }) => {
+            const old = prev.get(name)
+            return {
+              name,
+              level: old?.level ?? 0,
+              selected: old ? old.selected ?? old.level > 0 : false,
+              ...deriveTagStats(name, frequency),
+            }
+          })
+      } else {
+        // Feed down: keep the current market as-is (owned tags always kept below).
+        offers = fresh.filter((t) => t.level === 0)
+      }
+      const keptOwned = fresh.filter(
+        (t) => t.level > 0 && !offers.some((o) => o.name === t.name),
+      )
+      set({ tags: [...offers, ...keptOwned] })
+    } finally {
       releaseFetch()
-      return
     }
-    const q = buildRoundQueries({ pills: owned, count: 1 })
-    if (q.length === 0) {
-      releaseFetch()
-      return
-    }
-    // Silent: market discovery must not mark the pool seen — those pictures
-    // still belong to future feed rounds.
-    const res = await fetchPosts({ tags: q[0], limit: 30, silent: true })
-    const prev = new Map(s.tags.map((t) => [t.name, t]))
-    let offers: OwnedTag[]
-    if (res.ok && res.posts.length > 0) {
-      offers = rankTags(res.posts.flatMap((p) => p.tags))
-        .slice(0, 24)
-        .map(({ name, frequency }) => {
-          const old = prev.get(name)
-          return {
-            name,
-            level: old?.level ?? 0,
-            selected: old ? old.selected ?? old.level > 0 : false,
-            ...deriveTagStats(name, frequency),
-          }
-        })
-    } else {
-      // Feed down: keep the current market as-is (owned tags always kept below).
-      offers = s.tags.filter((t) => t.level === 0)
-    }
-    const keptOwned = s.tags.filter(
-      (t) => t.level > 0 && !offers.some((o) => o.name === t.name),
-    )
-    set({ tags: [...offers, ...keptOwned] })
-    releaseFetch()
   },
 
   toggleFeedCategory: (cat: 'real' | 'hentai') => {
@@ -1367,6 +1389,7 @@ export const useGame = create<GameState>((set, get) => ({
         // Round-robin: ONE player-owned tag per fetch, rotating. No owned tags
         // (setup not done / melted): stay offline — setup picks drive the feed.
         if (owned.length === 0) {
+          flushPending()
           set({
             current: null,
             queue: [],
@@ -1421,6 +1444,10 @@ export const useGame = create<GameState>((set, get) => ({
           if (priority) set({ priorityTag: null })
         }
       }
+      // A KO may have committed while the awaits were in flight. Flush its held
+      // swap BEFORE applying this round, or commitNextFoe would overwrite the
+      // freshly fetched queue with the pre-fetch snapshot.
+      flushPending()
       if (posts && posts.length > 0) {
         // Success: clear the offline flag + reset the retry backoff.
         clearFeedRetry()
@@ -1456,21 +1483,28 @@ export const useGame = create<GameState>((set, get) => ({
           }
           // Append, never replace: a background round (tag change, top-up)
           // must not throw away the queue the player is about to walk. Only
-          // an empty queue takes the round's head as the new current foe.
+          // when there is no current foe does the head of the queue step up
+          // (with fresh HP), falling back to the round's head if empty.
+          const existing = get().current
           const queueBefore = get().queue
-          const queued = queueBefore.length > 0
+          const promoted = !existing && queueBefore.length > 0
+          const current = existing ?? queueBefore[0] ?? usablePosts[0]
+          const queue = [
+            ...(promoted ? queueBefore.slice(1) : queueBefore),
+            ...(existing || promoted ? usablePosts : usablePosts.slice(1)),
+          ]
           set({
-            current: queued ? get().current : usablePosts[0],
-            queue: queued ? [...queueBefore, ...usablePosts] : usablePosts.slice(1),
-            foeHp: queued ? get().foeHp : foe,
-            foeMaxHp: queued ? get().foeMaxHp : foe,
-            foeClicks: queued ? get().foeClicks : 0,
+            current,
+            queue,
+            foeHp: existing ? get().foeHp : foe,
+            foeMaxHp: existing ? get().foeMaxHp : foe,
+            foeClicks: existing ? get().foeClicks : 0,
             feedCursor: cursor,
             feedOffline: false,
             feedEmptyFresh: false,
             fetching: false,
           })
-          warmFoe(queued ? queueBefore[0] : usablePosts[1] ?? null)
+          warmFoe(queue[0] ?? null)
           warmBatch(usablePosts)
         } else {
           scheduleFeedRetry()
@@ -1642,13 +1676,15 @@ export const useGame = create<GameState>((set, get) => ({
     // The foe promoted off the queue also needs its OWN full HP bar — the
     // old code left the drained foe's remaining HP on the replacement.
     const purgingCurrent = !!s.current && s.current.id === post.id
-    const nextCurrent = purgingCurrent ? s.queue.find((p) => p.id !== post.id) ?? null : s.current
+    const queue = s.queue.filter((p) => p.id !== post.id)
+    const nextCurrent = purgingCurrent ? queue[0] ?? null : s.current
     const freshHp = foeMaxHp(tierForXp(s.xp))
     set({
       current: nextCurrent,
-      queue: s.queue.filter((p) => p.id !== post.id),
+      queue: purgingCurrent ? queue.slice(1) : queue,
       past: s.past.filter((p) => p.id !== post.id),
       grid: isGridMode(s.viewMode) ? s.grid.filter((c) => c.post.id !== post.id) : s.grid,
+      gridPast: s.gridPast.map((cells) => cells.filter((c) => c.post.id !== post.id)),
       ...(purgingCurrent
         ? { foeHp: nextCurrent ? freshHp : 0, foeMaxHp: nextCurrent ? freshHp : 0, foeClicks: 0 }
         : {}),
@@ -1789,6 +1825,7 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   brainmelt: () => {
+    flushPending()
     const s = get()
     if (!canBrainmelt(tierForXp(s.xp))) return false
     const out = applyBrainmelt({
@@ -1820,6 +1857,7 @@ export const useGame = create<GameState>((set, get) => ({
       foeMaxHp: 0,
       foeClicks: 0,
       pendingDrops: [],
+      pendingNext: null,
       // A new run starts with a cold combo: carrying the old streak across a
       // prestige would pay an unearned heat multiplier on the first click.
       heatStreak: 0,
@@ -1844,6 +1882,7 @@ export const useGame = create<GameState>((set, get) => ({
       foeMaxHp: 0,
       foeClicks: 0,
       pendingDrops: [],
+      pendingNext: null,
       heatStreak: 0,
       lastClickAt: 0,
       shards: out.shards,
@@ -1980,6 +2019,11 @@ export const useGame = create<GameState>((set, get) => ({
       viewMode: d.viewMode,
       lastSeenAt: now,
     })
+    // A keep interrupted mid-download (or failed) stays retryable across
+    // launches: re-kick the persist lane for its bytes.
+    for (const img of d.gallery) {
+      if (img.url && (img.saveState === 'downloading' || img.saveState === 'failed')) kickKeepsakePersist(img)
+    }
   },
 
   reload: () => {

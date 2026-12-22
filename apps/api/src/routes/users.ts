@@ -804,8 +804,6 @@ export async function deleteUserCascade(
   del('DELETE FROM StoreUnlocks WHERE user_id = ?', userId)
   del('DELETE FROM UserInventory WHERE user_id = ?', userId)
   del('DELETE FROM Wallets WHERE user_id = ?', userId)
-  del('DELETE FROM LedgerTransactions WHERE user_id = ?', userId)
-  del('DELETE FROM EconomicOperations WHERE user_id = ?', userId)
   del('DELETE FROM CardOwnership WHERE owner_id = ?', userId)
   del('DELETE FROM Comments WHERE author_id = ?', userId)
   del('DELETE FROM CommentLikes WHERE user_id = ?', userId)
@@ -836,10 +834,11 @@ export async function deleteUserCascade(
  * Wipe ALL of a user's content while KEEPING the account row (used by the
  * "ban + wipe" admin action and the report-ban triage). Deletes every Object
  * the user owns (cards media, stories, lobby images), all likes/favorites/
- * recipient grants to and from the user, private messages, match + lobby + group
- * chat, their minted Cards (ownership/history/deck/listings), owned chat groups,
- * notifications and invites, then resets the user's counters and score. The
- * user stays registered so their ban record and identity remain intact.
+ * recipient grants to and from the user, their minted Cards (ownership/history/
+ * deck/listings), decks, notifications and invites, then resets the user's
+ * counters and score. Chat history, groups and memberships survive with the
+ * author anonymized to 'deleted' so other people's history stays readable.
+ * The user stays registered so their ban record and identity remain intact.
  */
 export async function wipeUserContent(
   db: D1Turso,
@@ -857,9 +856,6 @@ export async function wipeUserContent(
 
   const userDecks = await db.prepare('SELECT id FROM Decks WHERE owner_id = ?').bind(userId).all()
   const deckIds = (userDecks.results as any[]).map(d => d.id)
-
-  const userGroups = await db.prepare('SELECT id FROM ChatGroups WHERE owner_id = ?').bind(userId).all()
-  const groupIds = (userGroups.results as any[]).map(g => g.id)
 
   // Users who liked the wiped account's objects need their counters recomputed
   let affectedUsers: string[] = []
@@ -898,10 +894,11 @@ export async function wipeUserContent(
   stmts.push(db.prepare('DELETE FROM LobbyImages WHERE owner_id = ?').bind(userId))
   stmts.push(db.prepare('DELETE FROM LobbyLikes WHERE user_id = ?').bind(userId))
   stmts.push(db.prepare('DELETE FROM LobbyComments WHERE user_id = ?').bind(userId))
-  stmts.push(db.prepare('DELETE FROM LobbyChat WHERE sender_id = ?').bind(userId))
-  stmts.push(db.prepare('DELETE FROM PrivateMessages WHERE sender_id = ? OR recipient_id = ?').bind(userId, userId))
-  stmts.push(db.prepare('DELETE FROM MatchChat WHERE sender_id = ?').bind(userId))
-  stmts.push(db.prepare('DELETE FROM GroupMessages WHERE sender_id = ?').bind(userId))
+  stmts.push(db.prepare("UPDATE LobbyChat SET sender_id = 'deleted', sender_name = 'Deleted' WHERE sender_id = ?").bind(userId))
+  stmts.push(db.prepare("UPDATE PrivateMessages SET sender_id = 'deleted' WHERE sender_id = ?").bind(userId))
+  stmts.push(db.prepare("UPDATE PrivateMessages SET recipient_id = 'deleted' WHERE recipient_id = ?").bind(userId))
+  stmts.push(db.prepare("UPDATE MatchChat SET sender_id = 'deleted', sender_name = 'Deleted' WHERE sender_id = ?").bind(userId))
+  stmts.push(db.prepare("UPDATE GroupMessages SET sender_id = 'deleted' WHERE sender_id = ?").bind(userId))
   if (cardIds.length > 0) {
     stmts.push(db.prepare(`DELETE FROM CardOwnership WHERE card_id IN (${cardIds.map(() => '?').join(',')})`).bind(...cardIds))
     stmts.push(db.prepare(`DELETE FROM CardHistory WHERE card_id IN (${cardIds.map(() => '?').join(',')})`).bind(...cardIds))
@@ -915,10 +912,8 @@ export async function wipeUserContent(
     stmts.push(db.prepare(`DELETE FROM DeckCards WHERE deck_id IN (${deckIds.map(() => '?').join(',')})`).bind(...deckIds))
   }
   stmts.push(db.prepare('DELETE FROM Decks WHERE owner_id = ?').bind(userId))
-  if (groupIds.length > 0) {
-    stmts.push(db.prepare(`DELETE FROM ChatGroupMembers WHERE group_id IN (${groupIds.map(() => '?').join(',')})`).bind(...groupIds))
-  }
-  stmts.push(db.prepare('DELETE FROM ChatGroups WHERE owner_id = ?').bind(userId))
+  stmts.push(db.prepare("UPDATE ChatGroups SET owner_id = 'deleted' WHERE owner_id = ?").bind(userId))
+  stmts.push(db.prepare('DELETE FROM ChatGroupMembers WHERE user_id = ?').bind(userId))
   stmts.push(db.prepare('DELETE FROM Notifications WHERE user_id = ?').bind(userId))
   stmts.push(db.prepare('DELETE FROM MatchInvites WHERE inviter_id = ? OR invitee_id = ?').bind(userId, userId))
   stmts.push(db.prepare('DELETE FROM LobbyPlayers WHERE user_id = ?').bind(userId))

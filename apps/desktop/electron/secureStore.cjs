@@ -8,8 +8,8 @@
 //
 // Factory pattern: createSecureStore({ userDataPath, available,
 // encryptString, decryptString }) so the core is testable without Electron.
-const fs = require('fs')
 const path = require('path')
+const { writeFileAtomic, parseJsonWithBackup } = require('./atomicWrite.cjs')
 
 const MAGIC = 'gsk1' // file format tag
 
@@ -27,14 +27,9 @@ function createSecureStore({ userDataPath, available, encryptString, decryptStri
   let dirty = false
   let timer = null
 
-  // Load existing (best-effort; a corrupt file starts empty, never crashes).
-  try {
-    const raw = fs.readFileSync(file, 'utf8')
-    const parsed = JSON.parse(raw)
-    if (parsed && parsed.magic === MAGIC && parsed.entries) entries = parsed.entries
-  } catch {
-    /* first run or corrupt — empty */
-  }
+  // Load existing (best-effort; a truncated file falls back to .bak, never crashes).
+  const parsed = parseJsonWithBackup(file)
+  if (parsed && parsed.magic === MAGIC && parsed.entries) entries = parsed.entries
 
   function encryptValue(plain) {
     if (!available) return { plain: bufHex(Buffer.from(String(plain), 'utf8')) }
@@ -54,8 +49,7 @@ function createSecureStore({ userDataPath, available, encryptString, decryptStri
   }
 
   function flush() {
-    fs.mkdirSync(userDataPath, { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ magic: MAGIC, entries }), 'utf8')
+    writeFileAtomic(file, JSON.stringify({ magic: MAGIC, entries }), { backup: true })
     dirty = false
   }
 

@@ -3,7 +3,7 @@ import { createClient, type Client } from '@libsql/client'
 import { D1Turso, ensureSchema } from './db'
 import { LocalBlobStore } from './blob'
 import { maybeNormalizeTags, deleteExpiredContent, sweepOrphanedBlobs, runPeriodicMaintenance, maybeWipePictures } from './cleanup'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +21,11 @@ async function makeDb(): Promise<D1Turso> {
   const client: Client = createClient({ url: ':memory:' })
   await ensureSchema(client)
   return new D1Turso(client)
+}
+
+async function ageBlob(base: string, key: string) {
+  const old = new Date(Date.now() - 20 * 60_000)
+  await utimes(join(base, key), old, old)
 }
 
 describe('maybeNormalizeTags', () => {
@@ -117,6 +122,47 @@ describe('deleteExpiredContent', () => {
     expect((await row('live'))?.status).toBe('sent')
     expect((await row('done'))?.status).toBe('executed')
   })
+
+  it('keeps unread notifications and all match chat history', async () => {
+    const db = await makeDb()
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString()
+    await db.prepare("INSERT INTO Notifications (id, user_id, type, title, read, created_at) VALUES ('unread', 'u1', 'system', 'hi', 0, ?), ('read', 'u1', 'system', 'bye', 1, ?)").bind(old, old).run()
+    await db.prepare("INSERT INTO MatchChat (id, match_id, sender_id, body, created_at) VALUES ('old-mc', 'm1', 'u1', 'gg', ?)").bind(old).run()
+
+    await deleteExpiredContent(db, undefined, Date.now())
+
+    expect(await db.prepare('SELECT id FROM Notifications').all()).toMatchObject({ results: [{ id: 'unread' }] })
+    expect(await db.prepare('SELECT id FROM MatchChat').all()).toMatchObject({ results: [{ id: 'old-mc' }] })
+  })
+
+  it('deletes expired object rows and dependents before its blobs', async () => {
+    const db = await makeDb()
+    const past = new Date(Date.now() - 3600_000).toISOString()
+    await db.prepare("INSERT INTO Users (id, public_key) VALUES ('u1', 'p1')").run()
+    await db.prepare("INSERT INTO Objects (id, owner_id, size_bytes, mime_type, is_story, expires_at) VALUES ('exp', 'u1', 3, 'image/jpeg', 1, ?)").bind(past).run()
+    await db.prepare("INSERT INTO Comments (id, object_id, author_id, body) VALUES ('c1', 'exp', 'u1', 'hi')").run()
+    await db.prepare("INSERT INTO CommentLikes (comment_id, user_id) VALUES ('c1', 'u1')").run()
+    await db.prepare("INSERT INTO PostLikes (object_id, user_id) VALUES ('exp', 'u1')").run()
+    await db.prepare("INSERT INTO Saves (object_id, user_id) VALUES ('exp', 'u1')").run()
+    await db.prepare("INSERT INTO StoryViews (object_id, viewer_id) VALUES ('exp', 'u1')").run()
+    const blobStore = new LocalBlobStore(dir)
+    await blobStore.put('objects/exp', new Uint8Array([1]))
+
+    let rowStillThereDuringBlobDelete = true
+    const failingBucket: any = {
+      delete: async (key: string) => {
+        rowStillThereDuringBlobDelete = !!(await db.prepare('SELECT id FROM Objects WHERE id = ?').bind(key.replace('objects/', '')).first())
+        throw new Error('disk offline')
+      },
+    }
+    const stats = await deleteExpiredContent(db, failingBucket, Date.now())
+    expect(stats.expiredObjects).toBe(1)
+    expect(rowStillThereDuringBlobDelete).toBe(false)
+    for (const table of ['Objects', 'Comments', 'CommentLikes', 'PostLikes', 'Saves', 'StoryViews']) {
+      expect((await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n).toBe(0)
+    }
+    expect(await blobStore.get('objects/exp')).not.toBeNull()
+  })
 })
 
 describe('sweepOrphanedBlobs', () => {
@@ -130,6 +176,8 @@ describe('sweepOrphanedBlobs', () => {
     await blobStore.put('objects/legit-obj', new Uint8Array([1, 2, 3]))
     await blobStore.put('objects/orphan-obj', new Uint8Array([4, 5, 6]))
     await blobStore.put('lobby/orphan-lobby', new Uint8Array([7, 8, 9]))
+    await ageBlob(dir, 'objects/orphan-obj')
+    await ageBlob(dir, 'lobby/orphan-lobby')
 
     const swept = await sweepOrphanedBlobs(db, blobStore)
     expect(swept).toBe(2)
@@ -137,6 +185,31 @@ describe('sweepOrphanedBlobs', () => {
     expect(await blobStore.get('objects/legit-obj')).not.toBeNull()
     expect(await blobStore.get('objects/orphan-obj')).toBeNull()
     expect(await blobStore.get('lobby/orphan-lobby')).toBeNull()
+  })
+
+  it('spares fresh blobs and re-checks the DB before deleting an aged orphan', async () => {
+    const db = await makeDb()
+    const blobStore = new LocalBlobStore(dir)
+    await blobStore.put('objects/fresh', new Uint8Array([1]))
+    await blobStore.put('objects/aged', new Uint8Array([2]))
+    await ageBlob(dir, 'objects/aged')
+
+    // Simulate the row being registered during the sweep.
+    let deleted = 0
+    const racingBucket: any = {
+      ...blobStore,
+      delete: async (key: string) => {
+        deleted++
+        if (key === 'objects/aged') {
+          await db.prepare("INSERT INTO Objects (id, owner_id, size_bytes, mime_type) VALUES ('aged', 'u', 1, 'image/jpeg')").run()
+        }
+        return blobStore.delete(key)
+      },
+    }
+    expect(await sweepOrphanedBlobs(db, racingBucket)).toBe(0)
+    expect(deleted).toBe(0)
+    expect(await blobStore.get('objects/fresh')).not.toBeNull()
+    expect(await blobStore.get('objects/aged')).not.toBeNull()
   })
 })
 
@@ -169,6 +242,28 @@ describe('runPeriodicMaintenance', () => {
     const stats = await runPeriodicMaintenance(db, blobStore, Date.now(), true)
     expect(stats.pictureWiped).toBe(true)
     expect(stats.dailyScoresReset).toBe(true)
+  })
+
+  it('does not overlap an in-flight maintenance run', async () => {
+    const db = await makeDb()
+    let rateLimitDeletes = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const slowDb: any = Object.create(db)
+    slowDb.prepare = (sql: string) => {
+      const stmt = db.prepare(sql)
+      if (sql === 'DELETE FROM RateLimits WHERE window_start < ?') {
+        return { bind: (...args: any[]) => ({ run: async () => { rateLimitDeletes++; await gate; return stmt.bind(...args).run() } }) }
+      }
+      return stmt
+    }
+
+    const first = runPeriodicMaintenance(slowDb, undefined, Date.now())
+    const second = await runPeriodicMaintenance(slowDb, undefined, Date.now())
+    expect(second.expiredObjects).toBe(0)
+    release()
+    await first
+    expect(rateLimitDeletes).toBe(1)
   })
 })
 

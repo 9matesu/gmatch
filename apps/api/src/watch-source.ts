@@ -1,5 +1,17 @@
 import { classifyStaticUrl, type WatchSourceResolution } from '@orbit/shared'
 import { proxyAndStoreExternal, classifyAndResolve, isPrivateTarget, pageTitleFor } from './proxy'
+import type { D1Turso } from './db'
+
+/** Re-extend the lease on live transient watch media only; permanent posts stay lease-free. */
+export async function refreshWatchMediaLease(db: D1Turso, ids: string[]): Promise<void> {
+  if (!ids.length) return
+  const ph = ids.map(() => '?').join(',')
+  await db.prepare(
+    `UPDATE Objects SET expires_at = datetime('now', '+1 day')
+     WHERE id IN (${ph}) AND is_proxied = 1 AND is_public = 0
+       AND is_story = 0 AND is_avatar = 0 AND is_chat = 0`
+  ).bind(...ids).run()
+}
 
 const PARSE_ERROR = 'Could not find a playable video at that link.'
 const RELAY_MAX_BYTES = 500 * 1024 * 1024

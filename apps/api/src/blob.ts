@@ -70,6 +70,17 @@ export class LocalBlobStore {
     }
   }
 
+  async stat(key: string): Promise<{ size: number; mtimeMs: number } | null> {
+    const filePath = this.resolve(key)
+    if (!filePath) return null
+    try {
+      const info = await stat(filePath)
+      return { size: info.size, mtimeMs: info.mtimeMs }
+    } catch {
+      return null
+    }
+  }
+
   async delete(key: string): Promise<void> {
     const filePath = this.resolve(key)
     if (!filePath) return

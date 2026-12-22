@@ -24,6 +24,7 @@ const fs = require('fs')
 const path = require('path')
 const nodeCrypto = require('crypto')
 const aead = require('./aeadFile.cjs')
+const { writeFileAtomic, parseJsonWithBackup } = require('./atomicWrite.cjs')
 const imageCache = require('./imageCache.cjs')
 
 const SCHEME = 'vault'
@@ -38,6 +39,11 @@ function localKey(hash) {
 
 let dir = null
 let encKey = null
+/** Key blobs written before storage.key existed were encrypted under (the
+ *  machine-bound sha256(userDataPath) fallback). Decrypt failures retry under
+ *  it once and re-encrypt (small entries only, see readFileBytes). */
+let legacyKey = null
+const MIGRATE_MAX_BYTES = 8 * 1024 * 1024
 /** storeKey -> entry */
 let manifest = {}
 /** content hash -> storeKey (dedupe + lookup by content) */
@@ -69,38 +75,35 @@ function loadManifest() {
   manifest = {}
   byHash = new Map()
   unhashable.clear()
-  try {
-    const raw = fs.readFileSync(manifestPath(), 'utf8')
-    const d = JSON.parse(raw)
-    if (d && typeof d === 'object') {
-      for (const [storeKey, e] of Object.entries(d)) {
-        if (!e || typeof e !== 'object') continue
-        const file = fileOf(e)
-        if (typeof file !== 'string' || typeof e.bytes !== 'number') continue
-        const entry = {
-          file,
-          mime: String(e.mime || ''),
-          bytes: e.bytes,
-          atime: Number(e.atime) || 0,
-          pins: Number(e.pins) || 0,
-        }
-        if (typeof e.hash === 'string' && HASH_RE.test(e.hash)) entry.hash = e.hash.toLowerCase()
-        if (e.enc) entry.enc = 1
-        manifest[storeKey] = entry
-        if (entry.hash) {
-          byHash.set(entry.hash, storeKey)
-          byHash.set(entry.hash.slice(0, 40), storeKey)
-        }
+  // A truncated manifest (crash mid-write in an older build) must not wipe
+  // the index: fall back to the .bak copy written beside it.
+  const d = parseJsonWithBackup(manifestPath())
+  if (d && typeof d === 'object') {
+    for (const [storeKey, e] of Object.entries(d)) {
+      if (!e || typeof e !== 'object') continue
+      const file = fileOf(e)
+      if (typeof file !== 'string' || typeof e.bytes !== 'number') continue
+      const entry = {
+        file,
+        mime: String(e.mime || ''),
+        bytes: e.bytes,
+        atime: Number(e.atime) || 0,
+        pins: Number(e.pins) || 0,
+      }
+      if (typeof e.hash === 'string' && HASH_RE.test(e.hash)) entry.hash = e.hash.toLowerCase()
+      if (e.enc) entry.enc = 1
+      manifest[storeKey] = entry
+      if (entry.hash) {
+        byHash.set(entry.hash, storeKey)
+        byHash.set(entry.hash.slice(0, 40), storeKey)
       }
     }
-  } catch {
-    /* missing/corrupt -- start empty */
   }
 }
 
 function writeManifest() {
   try {
-    if (manifestPath()) fs.writeFileSync(manifestPath(), JSON.stringify(manifest))
+    if (manifestPath()) writeFileAtomic(manifestPath(), JSON.stringify(manifest), { backup: true })
   } catch {
     /* disk hiccup -- memory still authoritative this session */
   }
@@ -126,10 +129,16 @@ function dropEntry(storeKey) {
   if (!e) return false
   const file = fileOf(e)
   delete manifest[storeKey]
-  if (e.hash && byHash.get(e.hash) === storeKey) {
-    const alt = Object.keys(manifest).find((k) => fileOf(manifest[k]) === file)
-    if (alt) byHash.set(e.hash, alt)
-    else byHash.delete(e.hash)
+  if (e.hash) {
+    // Both the full hash and its 40-hex alias index this entry; drop both.
+    const alt = Object.keys(manifest).find(
+      (k) => fileOf(manifest[k]) === file && manifest[k].hash,
+    )
+    for (const hk of [e.hash, e.hash.slice(0, 40)]) {
+      if (byHash.get(hk) !== storeKey) continue
+      if (alt) byHash.set(hk, alt)
+      else byHash.delete(hk)
+    }
   }
   if (file && !referencedByOthers(file, storeKey)) {
     try {
@@ -157,12 +166,56 @@ function makeRoom(need) {
 function readFileBytes(entry) {
   const buf = fs.readFileSync(fileFor(fileOf(entry)))
   if (!entry.enc) return buf
-  return aead.decrypt(buf, encKey)
+  const plain = aead.decrypt(buf, encKey)
+  if (plain) return plain
+  return migrateLegacy(fileOf(entry), buf)
+}
+
+/** A blob that only decrypts under the pre-storage.key fallback is re-encrypted
+ *  under the current key in place (first-session installs). Large entries are
+ *  skipped and reported: decrypting/re-writing a whole video on a lookup is
+ *  not worth it, and probe() surfaces them as unreadable instead. */
+function migrateLegacy(file, raw) {
+  if (!encKey || !legacyKey || encKey.equals(legacyKey)) return null
+  if (raw.length > MIGRATE_MAX_BYTES) {
+    console.warn(`[vault] legacy-key migration skipped for large entry ${file} (${raw.length} bytes)`)
+    return null
+  }
+  const plain = aead.decrypt(raw, legacyKey)
+  if (!plain) return null
+  try {
+    writeFileBytes(file, plain)
+  } catch {
+    return null
+  }
+  for (const k of Object.keys(manifest)) {
+    if (fileOf(manifest[k]) === file) {
+      verifiedEntries.delete(k)
+      unhashable.delete(k)
+    }
+  }
+  return plain
+}
+
+/** True when the file named `hash` exists, decrypts (legacy migration
+ *  included) and hashes to its own name. Existence alone used to be trusted,
+ *  so a truncated/corrupt reuse silently kept broken bytes forever. */
+function existingFileOk(hash) {
+  try {
+    const p = fileFor(hash)
+    if (!p || !fs.existsSync(p)) return false
+    const raw = fs.readFileSync(p)
+    let plain = encKey ? aead.decrypt(raw, encKey) : raw
+    if (!plain && encKey) plain = migrateLegacy(hash, raw)
+    return Boolean(plain && hashOf(plain) === hash)
+  } catch {
+    return false
+  }
 }
 
 function writeFileBytes(file, buf) {
   const out = encKey ? aead.encrypt(buf, encKey) : buf
-  fs.writeFileSync(fileFor(file), out)
+  writeFileAtomic(fileFor(file), out)
 }
 
 /** Index (or re-index) bytes already on disk under a content hash. */
@@ -181,10 +234,13 @@ function indexContent(storeKey, file, hash, mime, bytes, pins) {
     hash,
     enc: encKey ? 1 : 0,
   }
-  if (prev && prev.hash && prev.hash !== hash && byHash.get(prev.hash) === storeKey) {
-    byHash.delete(prev.hash)
+  if (prev && prev.hash && prev.hash !== hash) {
+    for (const hk of [prev.hash, prev.hash.slice(0, 40)]) {
+      if (byHash.get(hk) === storeKey) byHash.delete(hk)
+    }
   }
   byHash.set(hash, storeKey)
+  byHash.set(hash.slice(0, 40), storeKey)
 }
 
 /**
@@ -271,6 +327,7 @@ function init(userDataPath, storageKeyHex) {
     dir = null
   }
   encKey = aead.keyFrom(storageKeyHex, userDataPath)
+  legacyKey = aead.keyFrom(null, userDataPath)
   loadManifest()
 }
 
@@ -307,6 +364,13 @@ function get(ref) {
       // good. `probe` reports the same row as unreadable; this path just misses
       // it for now and `pin` can re-fetch it later.
       return null
+    }
+    // A known-bad encrypted entry gets ONE legacy-key migration attempt here
+    // (probe() does the first check); get() must not re-decrypt on every call.
+    if (hit.entry.enc && verifiedEntries.get(hit.storeKey) === false) {
+      let plain = null
+      try { plain = readFileBytes(hit.entry) } catch { plain = null }
+      if (plain) verifiedEntries.set(hit.storeKey, true)
     }
     hit.entry.atime = Date.now()
     return `${SCHEME}://f/${fileOf(hit.entry)}`
@@ -432,7 +496,7 @@ async function pin(url) {
     if (!makeRoom(buf.length)) return null
     const hash = hashOf(buf)
     try {
-      if (!fs.existsSync(fileFor(hash))) writeFileBytes(hash, buf)
+      if (!existingFileOk(hash)) writeFileBytes(hash, buf)
     } catch {
       return null
     }
@@ -573,15 +637,22 @@ async function pinStream(url, { onProgress } = {}) {
       }
     }
     const contentHash = hash.digest('hex')
+    const dest = fileFor(contentHash)
     try {
-      if (fs.existsSync(fileFor(contentHash))) {
-        fs.rmSync(tmp, { force: true }) // identical bytes already stored
+      if (fs.existsSync(dest) && existingFileOk(contentHash)) {
+        fs.rmSync(tmp, { force: true }) // identical bytes already stored (verified)
       } else {
-        fs.renameSync(tmp, fileFor(contentHash))
+        fs.renameSync(tmp, dest)
       }
     } catch {
-      try { fs.rmSync(tmp, { force: true }) } catch {}
-      return fail('write')
+      try {
+        // Replace a corrupt existing file rather than trusting its name.
+        fs.unlinkSync(dest)
+        fs.renameSync(tmp, dest)
+      } catch {
+        try { fs.rmSync(tmp, { force: true }) } catch {}
+        return fail('write')
+      }
     }
     if (onProgress) {
       try { onProgress({ bytes, total: total || bytes }) } catch {}
@@ -609,8 +680,9 @@ function putBytes(hash, mime, data, alias) {
     const want = String(hash || '').toLowerCase()
     if (!HASH_RE.test(want)) return { ok: false, reason: 'bad-hash' }
     if (hashOf(buf) !== want) return { ok: false, reason: 'hash-mismatch' }
-    if (!fs.existsSync(fileFor(want))) {
-      if (!makeRoom(buf.length)) return { ok: false, reason: 'quota' }
+    const exists = fs.existsSync(fileFor(want))
+    if (!exists || !existingFileOk(want)) {
+      if (!exists && !makeRoom(buf.length)) return { ok: false, reason: 'quota' }
       try {
         writeFileBytes(want, buf)
       } catch {

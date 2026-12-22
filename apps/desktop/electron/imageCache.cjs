@@ -9,6 +9,7 @@ const path = require('path')
 const http = require('http')
 const https = require('https')
 const mem = require('./diskImageCache.cjs')
+const { writeFileAtomic } = require('./atomicWrite.cjs')
 let electronNet = null
 try {
   electronNet = require('electron').net
@@ -125,7 +126,7 @@ function saveIndex() {
       .map(([url, m]) => ({ url, key: m.key, hash: m.hash || '', mime: m.mime, bytes: m.bytes, ts: m.ts || 0, tags: m.tags || [] }))
       .sort((a, b) => (b.ts || 0) - (a.ts || 0))
       .slice(0, INDEX_MAX_ENTRIES)
-    fs.writeFileSync(indexPath, JSON.stringify(rows), 'utf8')
+    writeFileAtomic(indexPath, JSON.stringify(rows))
   } catch {
     /* the index is a cache: a failed write is not fatal */
   }

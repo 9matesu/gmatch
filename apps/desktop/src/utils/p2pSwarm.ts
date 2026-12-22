@@ -118,12 +118,56 @@ export function __localObjectCacheForTests(): { bytes: number; entries: number; 
  * in the store anymore). A re-transfer would need a fresh post.create op —
  * which the authorizer refuses to re-accept for the same objectId.
  */
+/** Ids purged recently. A persist that finishes after a purge must not write
+ *  the bytes or metadata back — a deleted post stays deleted. */
+const recentlyPurged = new Set<string>()
+const RECENT_PURGE_LIMIT = 256
+function markPurged(id: string): void {
+  if (recentlyPurged.size >= RECENT_PURGE_LIMIT) {
+    const oldest = recentlyPurged.values().next().value as string | undefined
+    if (oldest !== undefined) recentlyPurged.delete(oldest)
+  }
+  recentlyPurged.add(id)
+}
+
+/** One persist chain per id, so two registrations of the same id cannot race
+ *  their vault/IDB writes (an older blob overwriting a newer one). */
+const persistChains = new Map<string, Promise<boolean>>()
+async function enqueuePersist(id: string, blob: Blob, meta: LocalObjectMeta): Promise<boolean> {
+  const prev = persistChains.get(id) ?? Promise.resolve(true)
+  const run = prev.catch(() => false).then(async () => {
+    if (recentlyPurged.has(id)) return false
+    const ok = await persistToVault(id, blob, meta)
+    if (recentlyPurged.has(id)) {
+      try {
+        const { deleteObject } = await import('./storage')
+        await deleteObject(id)
+      } catch {
+        /* already gone */
+      }
+      return false
+    }
+    return ok
+  })
+  const tracked: Promise<boolean> = run.finally(() => {
+    if (persistChains.get(id) === tracked) persistChains.delete(id)
+  })
+  persistChains.set(id, tracked)
+  return tracked
+}
+
 export async function purgeSwarmObject(id: string): Promise<void> {
   if (!id || typeof id !== 'string' || id.length > 256) return
+  markPurged(id)
+  cancelSwarmObject(id)
   forgetLocalObject(id)
+  wantedObjects.delete(id)
+  lastHaveAsk.delete(id)
+  // A persist already under way is guarded by recentlyPurged: it cannot
+  // resurrect the row after the deletion below.
   try {
     if (typeof window !== 'undefined' && window.gmatch?.vaultRemove) {
-      window.gmatch.vaultRemove(id)
+      await window.gmatch.vaultRemove(id)
     }
   } catch {
     /* the vault may not know this id; the durable path covers the rest */
@@ -259,12 +303,13 @@ async function persistToVault(id: string, blob: Blob, meta: LocalObjectMeta = {}
         }
         return true
       }
-      return false
+      // Vault refused: fall through to IndexedDB instead of reporting a miss.
     } catch {
-      return false
+      /* fall through to IndexedDB */
     }
   }
-  // Browser dev / no bridge: IndexedDB survives reload but is not the app disk.
+  // Browser dev, no bridge, or a vault write that failed: IndexedDB survives
+  // reload (not the app disk), so the bytes have a durable home either way.
   try {
     const { saveObject } = await import('./storage')
     await saveObject({
@@ -380,29 +425,29 @@ export async function hydrateLocalObjects(maxBytes = RAM_LIMIT_BYTES): Promise<n
 
 export function registerLocalObject(id: string, blob: Blob, meta: LocalObjectMeta = {}): void {
   if (!id || id.length > 256 || !blob || blob.size === 0 || blob.size > SWARM_MAX_OBJECT_BYTES) return
+  if (recentlyPurged.has(id)) return
   rememberLocalObject(id, blob)
   // We hold it now, so it stops being "wanted".
   wantedObjects.delete(id)
-  // Durable bytes go to the encrypted vault first (disk). IndexedDB is the
-  // dev fallback. Fire-and-forget so hot paths (swarm assembly, forge) are
-  // not blocked; the RAM copy is available immediately.
-  void persistToVault(id, blob, meta)
+  // Durable bytes go to the encrypted vault first (disk), IndexedDB on failure.
+  // Serialized per id and fire-and-forget so hot paths (swarm assembly, forge)
+  // are not blocked; the RAM copy is available immediately.
+  void enqueuePersist(id, blob, meta).catch(() => {})
 }
 
 /** Register and confirm persistence before reporting an object as received. */
 async function persistLocalObject(id: string, blob: Blob, meta: LocalObjectMeta = {}): Promise<void> {
   if (!id || !blob || blob.size < 1 || blob.size > SWARM_MAX_OBJECT_BYTES) throw new Error('Invalid local object')
+  if (recentlyPurged.has(id)) throw new Error(`Swarm object ${id} was purged`)
   const previous = localObjects.get(id)
   rememberLocalObject(id, blob)
   wantedObjects.delete(id)
-  if (!await persistToVault(id, blob, meta)) {
-    if (previous) rememberLocalObject(id, previous)
-    else {
-      const current = localObjects.get(id)
-      if (current) localObjectBytes -= current.size
-      localObjects.delete(id)
-    }
-    throw new Error(`Swarm object ${id} could not be persisted`)
+  if (!await enqueuePersist(id, blob, meta) || recentlyPurged.has(id)) {
+    if (previous && !recentlyPurged.has(id)) rememberLocalObject(id, previous)
+    else forgetLocalObject(id)
+    throw new Error(recentlyPurged.has(id)
+      ? `Swarm object ${id} was purged`
+      : `Swarm object ${id} could not be persisted`)
   }
 }
 
