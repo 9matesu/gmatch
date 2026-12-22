@@ -43,7 +43,6 @@ import { displayMedia, readPostContent } from './postModel';
 import { PostBody } from './PostBody';
 import { FeedGrid } from './FeedGrid';
 import { GMatchStories } from '../GMatchStories';
-import { PostComments } from './PostComments';
 import { ProfileExpandedPost } from './ProfileExpandedPost';
 import { LiveCameraModal } from '../camera/LiveCameraModal';
 import { ObjectImage } from '../ObjectImage';
@@ -555,6 +554,7 @@ function GMatchFeedImpl({
       if (p.is_saved) initialSaves[p.id] = true;
       if (p.comments && p.comments.length > 0) {
         initialComments[p.id] = p.comments;
+        commentsLoadedRef.current.add(p.id);
       }
     });
 
@@ -1082,6 +1082,34 @@ function GMatchFeedImpl({
       withLiveNames(peerComments.get(postId) || []),
     );
   }, [commentsMap, peerComments, identity?.orbitId]);
+
+  // Instagram-style card preview: fetch the newest comments for visible posts
+  // that carry a count, without waiting for the post to be opened. Bounded
+  // batch per pass; a post already loaded is never requested again.
+  useEffect(() => {
+    if (!identity) return;
+    const pending = posts
+      .filter((p) => (p.comment_count ?? 0) > 0 && !commentsLoadedRef.current.has(p.id))
+      .slice(0, 12);
+    if (pending.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const post of pending) {
+        if (cancelled) return;
+        commentsLoadedRef.current.add(post.id);
+        try {
+          const res = await orbitFetch(`/api/posts/${post.id}/comments`, {}, identity);
+          if (!res.ok) continue;
+          const list = await res.json();
+          if (cancelled || !Array.isArray(list)) continue;
+          setCommentsMap((prev) => ({ ...prev, [post.id]: list }));
+        } catch {
+          /* preview is best-effort; opening the post retries nothing extra */
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [posts, identity]);
 
   // Fetch the comments for the post that is open — lightbox (profile grids,
   // Etapa B) or inline expansion. Keyed on the post that is actually open.

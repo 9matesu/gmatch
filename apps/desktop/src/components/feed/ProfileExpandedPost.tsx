@@ -216,12 +216,11 @@ export function ProfileExpandedPost({ post, columns = false, onClose, identity, 
   const mediaNode = mediaItems.length > 0 ? (
       <div
         className={classes(
-          'relative flex items-center justify-center overflow-hidden cursor-pointer',
+          'relative flex items-center justify-center overflow-hidden',
           // Keep ObjectImage MOUNTED: its own onLoad and retry listener are the
           // only ways a terminal miss can be promoted back without a remount.
           mediaDead ? 'hidden' : classes('min-h-[280px]', COLOR.canvas),
         )}
-        onClick={() => { if (post.id) window.dispatchEvent(new CustomEvent('gmatch-open-image', { detail: { id: post.id, authorName: post.author_name || 'You', url: primaryMedia?.url || post.url, contentHash: post.content_hash } })); }}
         onDoubleClick={handleDoubleTap}
       >
         {/* ObjectImage (with contentHash) is the ONE resolver — the same one the

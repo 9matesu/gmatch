@@ -100,6 +100,18 @@ describe('ProfileExpandedPost post model', () => {
     expect(screen.getByTestId('object-image')).toBeTruthy()
     expect(screen.getByText('hello')).toBeTruthy()
   })
+
+  it('clicking the image inside the open post does not open the fullscreen viewer', () => {
+    const onOpenImage = vi.fn()
+    window.addEventListener('gmatch-open-image', onOpenImage)
+    try {
+      renderPost(post())
+      fireEvent.click(screen.getByTestId('object-image'))
+      expect(onOpenImage).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('gmatch-open-image', onOpenImage)
+    }
+  })
 })
 
 describe('ProfileExpandedPost · feed overlay two columns', () => {
