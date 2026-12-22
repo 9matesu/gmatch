@@ -535,6 +535,16 @@ export function gridSizeForMode(mode: ViewMode): number {
  * on a KO), so a swap lands on local bytes instead of holding the defeated
  * picture while the replacement downloads.
  */
+/** Tag intent changed: drop the clicker picture cache so the next tag starts
+ *  clean (keepsakes/vault are separate and untouched). */
+function clearClickerPictureCache(): void {
+  try {
+    void imageCache.clearImageCache?.().catch(() => {})
+  } catch {
+    /* no cache bridge */
+  }
+}
+
 function warmFoe(post: BooruPost | null): void {
   const url = post?.url
   if (!url) return
@@ -1141,8 +1151,9 @@ export const useGame = create<GameState>((set, get) => ({
     if (!next) return false
     const tags = [...s.tags]
     tags[idx] = next
-    // Intent changed: old-tag memo slots must not serve again.
+    // Intent changed: old-tag memo slots and the picture cache must not serve again.
     void imageCache.clearFeedCache()
+    clearClickerPictureCache()
     if (next.selected === false) {
       // Deselected: drop its unseen tagged posts now (untagged posts can't
       // be attributed; gallery/past kept).
@@ -1168,6 +1179,7 @@ export const useGame = create<GameState>((set, get) => ({
     // Intent narrowed to one tag: drop the old-tag memo, flush unseen
     // posts from every other tag, then refill from the solo tag at once.
     void imageCache.clearFeedCache()
+    clearClickerPictureCache()
     const s = get()
     const keep = (p: BooruPost) => postMatchesIntent(p, name)
     set({
@@ -1188,6 +1200,7 @@ export const useGame = create<GameState>((set, get) => ({
     // Removal of a tag means removal of its cache: drop the memo and its
     // unseen posts now (gallery/past history and bytes kept).
     void imageCache.clearFeedCache()
+    clearClickerPictureCache()
     const drop = (p: BooruPost) => postMatchesIntent(p, name) && p.tags.length > 0
     set({
       tags: next,
@@ -1207,6 +1220,7 @@ export const useGame = create<GameState>((set, get) => ({
     // Consumed pills are gone as queries: drop the memo (queued posts stay,
     // they still match the merged pair's content).
     void imageCache.clearFeedCache()
+    clearClickerPictureCache()
     const name = `${a} ${b}`
     set({ tags: next, priorityTag: name, toasts: pushToast(s, `Merged into ${name} — combined search, best level kept.`) })
     void get().fetchFeed()
@@ -1267,6 +1281,8 @@ export const useGame = create<GameState>((set, get) => ({
     // The panel is now the ONE place a feed starts. Adding the first tag
     // must pull a round immediately, or the clicker would sit on the offline
     // card until something else happened to fetch.
+    void imageCache.clearFeedCache()
+    clearClickerPictureCache()
     void get().fetchFeed()
     // Background probe (silent: it must not mark the pool seen): only warns.
     void fetchPosts({ tags: verdict.name, limit: 5, page: 0, probe: true, silent: true })

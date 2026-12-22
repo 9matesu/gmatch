@@ -92,7 +92,7 @@ const STAGE_MEDIA = 'block h-full w-full object-contain'
  */
 function preloadNextFoes(posts: Array<{ url?: string; tags?: readonly string[] }>): void {
   if (typeof Image === 'undefined') return
-  for (const post of posts.slice(0, 3)) {
+  for (const post of posts.slice(0, 5)) {
     const url = post.url
     if (!url) continue
     void (async () => {
@@ -502,7 +502,7 @@ export default function GoonPanel({
       })
     // Bytes for the next ~10 foes are already being fetched; decode the next
     // three here so the stage never swaps to an unpainted picture.
-    preloadNextFoes(queue.slice(0, 3).filter(Boolean))
+    preloadNextFoes(queue.slice(0, 5).filter(Boolean))
     return () => { live = false }
   }, [current, queue, showOffline, isMotion, setImageReady])
 
@@ -911,8 +911,8 @@ export default function GoonPanel({
               />
             ) : null}
             {currentRarity && rarityChip(currentRarity, 'feed-rarity')}
-            {!stageLoaded && !showOffline && !isMotion && !revealActive && (
-              <span role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-canvas">
+            {!stageLoaded && !shownUrl && !showOffline && !isMotion && !revealActive && (
+              <span role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-raised">
                 <span className={`${MONO} ${COLOR.muted}`}>Loading…</span>
               </span>
             )}

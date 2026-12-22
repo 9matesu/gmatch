@@ -237,6 +237,64 @@ async function installMediaq({ uv, onProgress, signal }) {
 }
 
 /**
+ * wreq 0.13 returns a memoryview from resp.bytes(); mediaq 0.1.0 calls
+ * .decode()/json.loads() directly on it, so every site crashes. Patch the
+ * installed client idempotently to normalize bodies and stream chunks to
+ * bytes (works with both old and new wreq). Returns how many files changed.
+ */
+function patchMediaqHttpClient(toolsDir) {
+  let changed = 0
+  let files = []
+  try {
+    files = fs.readdirSync(toolsDir, { recursive: true })
+  } catch {
+    return 0
+  }
+  for (const rel of files) {
+    const kind = String(rel).replace(/\\/g, '/')
+    if (!/mediaq\/http\/client\.py$/.test(kind)) continue
+    const file = path.join(toolsDir, String(rel))
+    try {
+      let src = fs.readFileSync(file, 'utf8')
+      const before = src
+      // Repair a broken earlier patch (wrong indentation) first.
+      src = src.replace(
+        /^([ \t]*)body = await resp\.bytes\(\)\r?\n(?:[ \t]*if isinstance\(body, memoryview\):\r?\n[ \t]*body = body\.tobytes\(\)\r?\n[ \t]*elif not isinstance\(body, \(bytes, bytearray\)\):\r?\n[ \t]*body = bytes\(body\)\r?\n?)+/m,
+        '$1body = await resp.bytes()\n',
+      )
+      if (!src.includes('isinstance(body, memoryview)')) {
+        src = src.replace(/^([ \t]*)body = await resp\.bytes\(\)$/m, (line, ind) => [
+          line,
+          `${ind}if isinstance(body, memoryview):`,
+          `${ind}    body = body.tobytes()`,
+          `${ind}elif not isinstance(body, (bytes, bytearray)):`,
+          `${ind}    body = bytes(body)`,
+        ].join('\n'))
+      }
+      if (src.includes('async for chunk in streamer:') && !src.includes('isinstance(chunk, memoryview)')) {
+        src = src.replace(
+          /^([ \t]*)async for chunk in streamer:\r?\n[ \t]*if isinstance\(chunk, bytes\):\r?\n[ \t]*yield chunk$/m,
+          (_m, ind) => [
+            `${ind}async for chunk in streamer:`,
+            `${ind}    if isinstance(chunk, memoryview):`,
+            `${ind}        yield chunk.tobytes()`,
+            `${ind}    elif isinstance(chunk, (bytes, bytearray)):`,
+            `${ind}        yield bytes(chunk)`,
+          ].join('\n'),
+        )
+      }
+      if (src !== before) {
+        fs.writeFileSync(file, src)
+        changed += 1
+      }
+    } catch {
+      /* best effort: a patch miss leaves mediaq's own behaviour */
+    }
+  }
+  return changed
+}
+
+/**
  * Full one-shot install: uv (if needed) then mediaq. Cancellable through
  * `signal`. Returns the mediaq bin.
  * @param {{userData:string, onProgress?:(p:{phase:string,message:string,percent?:number})=>void, signal?:AbortSignal}} deps
@@ -245,6 +303,7 @@ async function installMediaqSuite({ userData, onProgress, signal }) {
   const uv = await ensureUv({ userData, onProgress, signal })
   const bin = await installMediaq({ uv, onProgress, signal })
   if (!bin) throw new Error('mediaq installed but its executable was not found')
+  patchMediaqHttpClient(path.dirname(path.dirname(bin)))
   onProgress?.({ phase: 'done', percent: 100, message: 'mediaq is ready' })
   return { uv, bin }
 }
@@ -275,6 +334,7 @@ module.exports = {
   installMediaq,
   installMediaqSuite,
   mediaqStatus,
+  patchMediaqHttpClient,
   // exported for tests
   _internal: { run, runStreaming, abortError },
 }

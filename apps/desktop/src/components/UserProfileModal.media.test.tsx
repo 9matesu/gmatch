@@ -109,7 +109,7 @@ describe('UserProfileModal media + name resolution', () => {
   it('shows the durable signed display name without the peer re-saving', () => {
     rememberName('u-1', 'Fresh Signed Name');
     render(<UserProfileModal user={baseUser} onClose={() => {}} />);
-    expect(screen.getByText('@Fresh Signed Name')).toBeInTheDocument();
-    expect(screen.queryByText('@Stale Name')).toBeNull();
+    expect(screen.getByText('Fresh Signed Name')).toBeInTheDocument();
+    expect(screen.queryByText('Stale Name')).toBeNull();
   });
 });

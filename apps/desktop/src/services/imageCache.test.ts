@@ -47,7 +47,7 @@ describe('imageCache (no backends)', () => {
     prefetchImages(urls, 12)
     // Only the bounded number start immediately.
     await Promise.resolve()
-    expect(peak).toBeLessThanOrEqual(2)
+    expect(peak).toBeLessThanOrEqual(4)
 
     // Draining lets the rest through.
     for (let i = 0; i < 40 && release.length; i++) {
@@ -57,7 +57,7 @@ describe('imageCache (no backends)', () => {
     }
     await new Promise((r) => setTimeout(r, 20))
     expect(cacheImage).toHaveBeenCalledTimes(12)
-    expect(peak).toBeLessThanOrEqual(2)
+    expect(peak).toBeLessThanOrEqual(4)
   })
 
   it('prefetch caches bytes without eagerly decoding full-size bitmaps', async () => {

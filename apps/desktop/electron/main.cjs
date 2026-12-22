@@ -1403,6 +1403,7 @@ app.whenReady().then(async () => {
         st = { bin: res && res.bin }
       }
       if (st.bin) {
+        try { mediaqInstaller.patchMediaqHttpClient?.(path.dirname(path.dirname(st.bin))) } catch { /* best effort */ }
         await mediaqSidecar.startMediaq({ mediaqBin: st.bin, onLog: (l) => mainLog('[mediaq] ' + l) })
         mediaqReady()
       }
