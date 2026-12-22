@@ -62,12 +62,12 @@ afterEach(() => {
 })
 
 describe('GMatchSettingsModal sections', () => {
-  it('shows the seven Discord-style sections, wallpaper on the default tab', () => {
+  it('shows the seven sections and keeps the duplicate wallpaper panel out of Preferences', () => {
     open()
     for (const name of ['General', 'Security', 'Audio', 'Camera', 'Network', 'Preferences', 'Blocklist']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
-    expect(screen.getByRole('button', { name: /wallpaper settings/i })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /wallpaper settings/i })).toBeNull()
   })
 
   it('keeps single-line settings text fields compact', () => {
@@ -75,11 +75,6 @@ describe('GMatchSettingsModal sections', () => {
     const excludes = screen.getByLabelText('Add an excluded tag')
     expect(excludes.className).toContain('py-1.5')
     expect(excludes.className).not.toMatch(/\bpy-(2|2\.5|3)\b/)
-
-    fireEvent.click(screen.getByRole('button', { name: /Expand wallpaper settings/i }))
-    const url = screen.getByPlaceholderText(/Direct image or video URL/)
-    expect(url.className).toContain('py-1.5')
-    expect(url.className).not.toMatch(/\bpy-(2|2\.5|3)\b/)
   })
 
   it('drops the dead display options from General', () => {

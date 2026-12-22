@@ -81,9 +81,6 @@ import {
   LogIn,
   LogOut,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
-  Upload,
   FileText,
   Volume2,
   Camera,
@@ -257,9 +254,7 @@ export function GMatchSettingsModal({
   }, []);
   const accountName = (() => { try { return localStorage.getItem('orbit_display_name') || ''; } catch { return ''; } })();
   const [showLegalCenter, setShowLegalCenter] = useState(false);
-  const [wallpaperExpanded, setWallpaperExpanded] = useState(() => initialTab === 'wallpaper');
   const [copiedId, setCopiedId] = useState(false);
-  const [customWallpaperInput, setCustomWallpaperInput] = useState(settings.wallpaperUrl || '');
   const isNodeAdmin = useNodeOwner(identity);
   // Community key: draft while typing, commit on blur so one keystroke does
   // not restart the mesh. Invalid keys are refused (and the draft resets).
@@ -280,7 +275,6 @@ export function GMatchSettingsModal({
 
   useEffect(() => {
     setActiveTab(resolveTab(initialTab));
-    setWallpaperExpanded(initialTab === 'wallpaper');
   }, [initialTab]);
 
   if (!isOpen) return null;
@@ -292,80 +286,6 @@ export function GMatchSettingsModal({
     setCopiedId(true);
     toast?.('Orbit ID copied to clipboard', 'info');
     setTimeout(() => setCopiedId(false), 2000);
-  };
-
-  const handleWallpaperFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const isVideo = file.type.startsWith('video/');
-
-    const finish = (url: string, mime: string) => {
-      updateSettings('wallpaperUrl', url);
-      updateSettings('wallpaperPreset', 'custom-file');
-      updateSettings('wallpaperMime', mime);
-      updateSettings('wallpaperSlideshow', false);
-      setCustomWallpaperInput(file.name);
-      toast?.(isVideo ? 'Video wallpaper applied' : 'Custom wallpaper applied', 'success');
-      e.target.value = '';
-    };
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      if (isVideo) {
-        finish(dataUrl, file.type);
-        return;
-      }
-      const img = new window.Image();
-      img.onload = () => {
-        const MAX = 1920;
-        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          finish(dataUrl, file.type || 'image/jpeg');
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        finish(canvas.toDataURL('image/jpeg', 0.82), 'image/jpeg');
-      };
-      img.onerror = () => finish(dataUrl, file.type || 'image/jpeg');
-      img.src = dataUrl;
-    };
-    reader.onerror = () => toast?.('Could not read wallpaper file', 'error');
-    reader.readAsDataURL(file);
-  };
-
-  const applyCustomWallpaper = () => {
-    if (!customWallpaperInput.trim()) {
-      updateSettings('wallpaperUrl', '');
-      updateSettings('wallpaperPreset', 'default');
-      updateSettings('wallpaperMime', '');
-      updateSettings('wallpaperSlideshow', false);
-      toast?.('Wallpaper reset to default', 'info');
-      return;
-    }
-    const url = customWallpaperInput.trim();
-    const isVideo = /\.(mp4|webm|ogv|mov)(\?|$)/i.test(url.split('?')[0]);
-    updateSettings('wallpaperUrl', url);
-    updateSettings('wallpaperPreset', 'custom');
-    updateSettings('wallpaperMime', isVideo ? 'video/mp4' : 'image/jpeg');
-    updateSettings('wallpaperSlideshow', false);
-    toast?.('Wallpaper URL updated', 'success');
-  };
-
-  const clearWallpaper = () => {
-    playPress(600);
-    updateSettings('wallpaperUrl', '');
-    updateSettings('wallpaperPreset', 'default');
-    updateSettings('wallpaperMime', '');
-    updateSettings('wallpaperSlideshow', false);
-    setCustomWallpaperInput('');
-    toast?.('Wallpaper reset to default', 'info');
   };
 
   useEffect(() => {
@@ -508,22 +428,6 @@ export function GMatchSettingsModal({
                       className="w-full accent-retro-accent cursor-pointer"
                     />
                   </div>
-                  <Row label="Feed Columns">
-                    <Segmented
-                      label="Feed columns"
-                      value={settings.feedCols}
-                      options={(['1', '2', '3', '4', '5'] as const).map((v) => ({ value: v, label: v }))}
-                      onChange={(value) => updateSettings('feedCols', value)}
-                    />
-                  </Row>
-                  <Row label="Gallery Columns">
-                    <Segmented
-                      label="Gallery columns"
-                      value={settings.galleryCols}
-                      options={[{ value: '2', label: '2' }, { value: '3', label: '3' }]}
-                      onChange={(value) => updateSettings('galleryCols', value)}
-                    />
-                  </Row>
                 </Panel>
                 <UpdateSection toast={toast} />
               </div>
@@ -673,15 +577,6 @@ export function GMatchSettingsModal({
                             className="w-full bg-retro-bg border border-edge rounded-md px-2 py-1.5 text-xs font-mono text-retro-fg outline-none"
                           />
                         </label>
-                        <label className="flex items-center justify-between gap-2 cursor-pointer">
-                          <span className="text-xs text-retro-muted">Hide which files I hold (salted)</span>
-                          <input
-                            type="checkbox"
-                            checked={settings.meshObfuscateHave}
-                            onChange={(e) => updateSettings('meshObfuscateHave', e.target.checked)}
-                            className="accent-retro-accent cursor-pointer"
-                          />
-                        </label>
                       </>
                     )}
                   </Panel>
@@ -697,95 +592,6 @@ export function GMatchSettingsModal({
             {/* ──────── PREFERENCES ──────── */}
             {activeTab === 'preferences' && (
               <div className="space-y-4 animate-orbit-fade-in">
-                {/* Wallpaper */}
-                <Panel title="Wallpaper background">
-                  <button
-                    type="button"
-                    onClick={() => setWallpaperExpanded(!wallpaperExpanded)}
-                    aria-label={wallpaperExpanded ? 'Collapse wallpaper settings' : 'Expand wallpaper settings'}
-                    aria-expanded={wallpaperExpanded}
-                    className="w-full flex items-center justify-between cursor-pointer text-left"
-                  >
-                    <span className="text-xs text-retro-muted">Custom image or video</span>
-                    <span className="min-w-[28px] min-h-[28px] flex items-center justify-center p-1 text-retro-muted">
-                      {wallpaperExpanded ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
-                    </span>
-                  </button>
-                  {wallpaperExpanded && (
-                    <div className="space-y-4 pt-3 border-t border-edge animate-orbit-fade-in">
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-retro-muted">Custom Image or Media</span>
-                          {settings.wallpaperUrl && (
-                            <button type="button" onClick={clearWallpaper} className="text-xs text-retro-error hover:underline cursor-pointer">
-                              Reset to Default
-                            </button>
-                          )}
-                        </div>
-                        <label title="Images or video, downscaled to 1920px" className="border border-dashed border-edge hover:border-retro-accent rounded-lg bg-glass-w5 p-3 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors text-center">
-                          <Upload className="w-5 h-5 text-retro-muted" />
-                          <span className="text-xs font-semibold text-retro-body">Browse file to upload</span>
-                          <input type="file" accept="image/*,video/*" onChange={handleWallpaperFile} className="hidden" />
-                        </label>
-                        <div className="flex gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={customWallpaperInput}
-                            onChange={(e) => setCustomWallpaperInput(e.target.value)}
-                            placeholder="Direct image or video URL (https://...)"
-                            className="flex-1 bg-surface-raised border border-edge rounded-lg px-3 py-1.5 text-xs text-retro-fg outline-none focus:border-retro-accent"
-                          />
-                          <button
-                            type="button"
-                            onClick={applyCustomWallpaper}
-                            className="px-4 py-2 bg-retro-accent hover:bg-retro-accent-hover text-retro-accent-text rounded-lg text-xs font-semibold cursor-pointer active:scale-(--scale-press) transition-colors"
-                          >
-                            Apply
-                          </button>
-                        </div>
-                      </div>
-                      <Row label="Image Fit">
-                        <Segmented
-                          label="Image Fit"
-                          value={settings.wallpaperFit}
-                          options={[
-                            { value: 'cover', label: 'Fill' },
-                            { value: 'contain', label: 'Fit' },
-                            { value: 'repeat', label: 'Repeat' },
-                          ]}
-                          onChange={(value) => updateSettings('wallpaperFit', value)}
-                        />
-                      </Row>
-                      <Row label="Card Slideshow" hint="Cycle collected cards as background">
-                        <Switch
-                          label="Card Slideshow"
-                          checked={settings.wallpaperSlideshow}
-                          onChange={() => { playPress(750); updateSettings('wallpaperSlideshow', !settings.wallpaperSlideshow); }}
-                        />
-                      </Row>
-                      {settings.wallpaperSlideshow && (
-                        <div className="flex items-center gap-2 pt-1">
-                          <span className="text-xs text-retro-muted">Interval:</span>
-                          <input
-                            type="number"
-                            min={3}
-                            max={120}
-                            step={1}
-                            aria-label="Slideshow interval in seconds"
-                            value={Math.round(settings.wallpaperSlideshowInterval / 1000)}
-                            onChange={(e) => {
-                              const s = Math.max(3, Math.min(120, Number(e.target.value) || 8));
-                              updateSettings('wallpaperSlideshowInterval', s * 1000);
-                            }}
-                            className="w-16 bg-surface-raised border border-edge rounded-lg px-2 py-1 text-xs text-retro-fg outline-none focus:border-retro-accent"
-                          />
-                          <span className="text-xs text-retro-muted">seconds</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Panel>
-
                 <FeedSettingsTab toast={toast} />
 
                 <Panel title="Local media vault">
