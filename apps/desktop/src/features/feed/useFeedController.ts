@@ -202,12 +202,20 @@ export function useFeedController(input: FeedControllerInput): FeedController {
   const [localMediaEpoch, setLocalMediaEpoch] = useState(0)
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const retry = () => setLocalMediaEpoch((n) => n + 1)
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const retry = () => {
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        setLocalMediaEpoch((n) => n + 1)
+      }, 150)
+    }
     window.addEventListener(PEER_ONLINE_EVENT, retry)
     window.addEventListener(MEDIA_RETRY_EVENT, retry)
     return () => {
       window.removeEventListener(PEER_ONLINE_EVENT, retry)
       window.removeEventListener(MEDIA_RETRY_EVENT, retry)
+      if (timer) clearTimeout(timer)
     }
   }, [])
   const [extraLocalKeys, setExtraLocalKeys] = useState<ReadonlySet<string>>(() => new Set())
@@ -225,28 +233,27 @@ export function useFeedController(input: FeedControllerInput): FeedController {
       const hash = contentHashFromRef(value)
       if (hash) keys.add(hash)
     }
+    const bounded = <T,>(p: Promise<T>, fallback: T): Promise<T> => Promise.race([
+      p.catch(() => fallback),
+      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), 1500)),
+    ])
     void (async () => {
       const keys = new Set<string>()
-      try {
-        const refs = await window.gmatch?.vaultList?.()
-        if (!live) return
-        for (const row of refs ?? []) {
-          addKey(keys, row?.ref)
-          if (row?.ref) addKey(keys, `vault://f/${row.ref}`)
-        }
-      } catch { /* no vault bridge: best effort */ }
-      try {
-        const cached = await listCachedPictures()
-        if (!live) return
-        for (const pic of cached) {
-          addKey(keys, pic.url)
-          addKey(keys, pic.local)
-        }
-      } catch { /* no cache bridge: best effort */ }
-      if (live) {
-        setExtraLocalKeys(keys)
-        setExtraKeysReady(true)
+      const [refs, cached] = await Promise.all([
+        bounded(window.gmatch?.vaultList?.() ?? Promise.resolve([]), [] as Array<{ ref?: string }>),
+        bounded(listCachedPictures(), [] as Awaited<ReturnType<typeof listCachedPictures>>),
+      ])
+      if (!live) return
+      for (const row of refs ?? []) {
+        addKey(keys, row?.ref)
+        if (row?.ref) addKey(keys, `vault://f/${row.ref}`)
       }
+      for (const pic of cached ?? []) {
+        addKey(keys, pic.url)
+        addKey(keys, pic.local)
+      }
+      setExtraLocalKeys(keys)
+      setExtraKeysReady(true)
     })()
     return () => { live = false }
   }, [localMediaEpoch])

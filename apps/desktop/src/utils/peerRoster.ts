@@ -1,5 +1,6 @@
 import type { User } from '@orbit/shared'
 import { areUsersStructurallyEqual } from './compare'
+import { forgetSwarmPeer } from './p2pSwarm'
 import { getActiveWorldId, namespaceStorageKey } from './serverWorlds'
 
 /**
@@ -297,6 +298,7 @@ export class PeerRoster {
     const known = this.map.get(id)
     if (!known || known.online === false) return false
     this.map.set(id, { ...known, online: false })
+    forgetSwarmPeer(id)
     this.emit()
     return true
   }

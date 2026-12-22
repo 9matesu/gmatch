@@ -103,7 +103,14 @@ function bunBin() {
   return 'bun'
 }
 
-async function startApi(storageKey) {
+let startPromise = null
+function startApi(storageKey) {
+  if (startPromise) return startPromise
+  startPromise = startApiInner(storageKey).finally(() => { startPromise = null })
+  return startPromise
+}
+
+async function startApiInner(storageKey) {
   intentionalStop = false
   // At-rest encryption key for blobs/PMs (apps/api/src/crypto.ts hard-requires
   // a 64-hex key). main.cjs passes the key it already generated for the vault
@@ -277,6 +284,18 @@ async function startApi(storageKey) {
     }
     throw new Error('API sidecar failed to start within 30s')
   } catch (err) {
+    // A failed start must not leave its Bun holding :8790.
+    if (proc === child) {
+      const pid = child.pid
+      try {
+        if (process.platform === 'win32' && pid) {
+          const { execSync } = require('node:child_process')
+          try { execSync(`taskkill /pid ${pid} /T /F`, { stdio: 'ignore', windowsHide: true }) } catch { /* already dead */ }
+        }
+      } catch { /* best effort */ }
+      try { child.kill('SIGKILL') } catch { /* already dead */ }
+      proc = null
+    }
     releaseLease()
     throw err
   }

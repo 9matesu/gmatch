@@ -248,6 +248,7 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 const TIMEOUT_MS = 3_500
+const MAX_HTTP_BODY_CHARS = 8 * 1024 * 1024
 // Budget for full HTML documents (babesource searches run ~500KB,
 // galleries ~300KB). JSON APIs stay on the tight TIMEOUT_MS.
 const HTML_TIMEOUT_MS = 8_000
@@ -306,7 +307,7 @@ function hasBadTag(tags) {
   })
 }
 
-async function httpGet(url, headers, timeoutMs) {
+async function httpGet(url, headers, timeoutMs, redirects = 5) {
   let ref = {}
   if (typeof url === 'string') {
     try {
@@ -339,20 +340,21 @@ async function httpGet(url, headers, timeoutMs) {
       const timer = setTimeout(() => controller.abort(), budgetMs)
       const unref = timer.unref
       if (typeof unref === 'function') unref.call(timer)
-      let res
       try {
-        res = await net.fetch(url, {
+        const res = await net.fetch(url, {
           headers: allHeaders,
           redirect: 'follow',
           signal: controller.signal,
         })
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`)
+        }
+        const text = await res.text()
+        if (text.length > MAX_HTTP_BODY_CHARS) throw new Error('response body too large')
+        return text
       } finally {
         clearTimeout(timer)
       }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`)
-      }
-      return await res.text()
     } catch (err) {
       // An aborted fetch is a TIMEOUT, not a network failure — report it as
       // the same quality-gate timeout the https path uses so callers treat
@@ -373,8 +375,9 @@ async function httpGet(url, headers, timeoutMs) {
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume()
+          if ((redirects || 0) <= 0) { reject(new Error('too many redirects')); return }
           const next = new URL(res.headers.location, url).toString()
-          httpGet(next, headers, timeoutMs).then(resolve, reject)
+          httpGet(next, headers, timeoutMs, (redirects || 0) - 1).then(resolve, reject)
           return
         }
         if (res.statusCode >= 400) {
@@ -383,8 +386,13 @@ async function httpGet(url, headers, timeoutMs) {
           return
         }
         let body = ''
+        let size = 0
         res.setEncoding('utf8')
-        res.on('data', (chunk) => (body += chunk))
+        res.on('data', (chunk) => {
+          size += chunk.length
+          if (size > MAX_HTTP_BODY_CHARS) { req.destroy(new Error('response body too large')); return }
+          body += chunk
+        })
         res.on('end', () => resolve(body))
       },
     )
@@ -418,7 +426,9 @@ async function postJson(url, body, timeoutMs, signal) {
       redirect: 'follow',
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return await res.json()
+    const text = await res.text()
+    if (text.length > MAX_HTTP_BODY_CHARS) throw new Error('response body too large')
+    return JSON.parse(text)
   } catch (err) {
     if (err && (err.name === 'AbortError' || /abort/i.test(String(err.message || err)))) {
       throw new Error('quality-gate timeout')

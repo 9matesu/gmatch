@@ -25,6 +25,8 @@ function createSidecarSupervisor({ apiSidecar, log, onError }) {
   let expected = false
   let restarts = 0
   let consecutiveFails = 0
+  let healthyStreak = 0
+  let errorLatched = false
   let restartTimer = null
   let restartInFlight = false
   let probeInFlight = false
@@ -36,7 +38,13 @@ function createSidecarSupervisor({ apiSidecar, log, onError }) {
   const markHealthy = () => {
     expected = true
     consecutiveFails = 0
-    restarts = 0
+    healthyStreak += 1
+    // One brief answer is not stability: reset the crash budget only after
+    // two consecutive healthy probes, so a crash-loop cannot restart forever.
+    if (healthyStreak >= 2) {
+      restarts = 0
+      errorLatched = false
+    }
     epoch += 1
     if (restartTimer) {
       clearTimeout(restartTimer)
@@ -51,12 +59,13 @@ function createSidecarSupervisor({ apiSidecar, log, onError }) {
     if (restartTimer || restartInFlight) return // one restart in flight at a time
     if (restarts >= SIDECAR_MAX_RESTARTS) {
       log(`sidecar: giving up after ${restarts} restarts (${reason})`)
-      if (onError) onError()
+      if (onError && !errorLatched) { errorLatched = true; onError() }
       return
     }
     const delay = SIDECAR_BACKOFF_MS[Math.min(restarts, SIDECAR_BACKOFF_MS.length - 1)]
     restarts += 1
     consecutiveFails = 0
+    healthyStreak = 0
     const startedAt = epoch
     log(`sidecar: restart #${restarts} in ${delay}ms (${reason})`)
     restartTimer = setTimeout(() => {

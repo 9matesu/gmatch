@@ -203,11 +203,18 @@ export function clearSwarmPeers(): void {
   onlinePeers.clear()
 }
 
+/** Forget one peer that went offline, so hasSwarmPeers() can become false
+ *  instead of leaving missing tiles to wait out full swarm timeouts. */
+export function forgetSwarmPeer(peerId: string): void {
+  if (peerId) onlinePeers.delete(peerId)
+}
+
 /** Register a peer in the swarm; `silent` skips the wake event but NOT the
  *  registration — a hydrated hint is still a real seeder this session. */
 export function announcePeerOnline(peerId: string, silent = false): void {
+  const fresh = Boolean(peerId) && !onlinePeers.has(peerId)
   if (peerId) onlinePeers.add(peerId)
-  if (silent) return
+  if (silent || !fresh) return
   try {
     if (typeof window !== 'undefined' && peerId) {
       window.dispatchEvent(new CustomEvent(PEER_ONLINE_EVENT, { detail: { peerId } }))

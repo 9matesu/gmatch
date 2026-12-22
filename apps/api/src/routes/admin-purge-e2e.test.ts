@@ -59,6 +59,7 @@ const E2E_TAGS = JSON.stringify(['e2e'])
 describe('admin purge-e2e', () => {
   beforeAll(async () => {
     env = await createMockEnv()
+    ;(env as unknown as { E2E_PURGE_ALLOWED?: string }).E2E_PURGE_ALLOWED = '1'
     admin = createTestIdentity()
     await register(admin)
     await grantAdmin(admin)

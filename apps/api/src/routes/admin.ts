@@ -1436,6 +1436,11 @@ admin.post('/purge-e2e', async (c) => {
   if (ids.length === 0) {
     return c.json({ success: true, dryRun: false, deleted: 0, errors: [] })
   }
+  // Destructive purge is only for test nodes; a real node could carry a user
+  // whose self-declared profile tag happens to be 'e2e'.
+  if ((c.env as unknown as { E2E_PURGE_ALLOWED?: string }).E2E_PURGE_ALLOWED !== '1' && process.env.GMATCH_E2E_NODE !== '1') {
+    return c.json({ error: 'purge-e2e is only allowed on a test node' }, 403)
+  }
 
   // Refuse to purge an admin account. An E2E run can legitimately hold the admin
   // PIN (playwright.config.ts pins one), so this is a live footgun.

@@ -952,6 +952,17 @@ objects.delete('/:id', orbitAuth, async (c) => {
   if (!obj) return c.json({ error: 'Not found' }, 404)
   if (obj.owner_id !== orbitId) return c.json({ error: 'Forbidden' }, 403)
 
+  await purgeObjectLikes(c.env.DB, id!)
+  await c.env.DB.atomicBatch([
+    c.env.DB.prepare('DELETE FROM Favorites WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM Recipients WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM PostLikes WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM Saves WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM CommentLikes WHERE comment_id IN (SELECT id FROM Comments WHERE object_id = ?)').bind(id),
+    c.env.DB.prepare('DELETE FROM Comments WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM StoryViews WHERE object_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM Objects WHERE id = ?').bind(id),
+  ])
   if (obj.mime_type !== 'text/url' && c.env.BUCKET) {
     try {
       await c.env.BUCKET.delete(`objects/${id}`)
@@ -959,11 +970,6 @@ objects.delete('/:id', orbitAuth, async (c) => {
       console.error(`[objects] Failed to delete blob for object ${id}:`, err)
     }
   }
-
-  await c.env.DB.prepare('DELETE FROM Favorites WHERE object_id = ?').bind(id).run()
-  await c.env.DB.prepare('DELETE FROM Recipients WHERE object_id = ?').bind(id).run()
-  await purgeObjectLikes(c.env.DB, id!)
-  await c.env.DB.prepare('DELETE FROM Objects WHERE id = ?').bind(id).run()
 
   return c.json({ success: true })
 })

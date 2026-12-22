@@ -243,13 +243,20 @@ export class DmStore {
     return readJson<Record<string, PeerKeys>>(this.keysKey, {})[orbitId]
   }
 
+  private threadsRaw: string | null = null
+  private threadsCache: Record<string, DmMessage[]> | null = null
+
   threads(): Record<string, DmMessage[]> {
+    const raw = getSecureItem(this.threadsKey)
+    if (this.threadsCache && raw === this.threadsRaw) return this.threadsCache
     const all = readJson<Record<string, unknown>>(this.threadsKey, {})
     const out: Record<string, DmMessage[]> = {}
     for (const [peer, thread] of Object.entries(all || {})) {
       if (!Array.isArray(thread)) continue
       out[peer] = thread.filter(isMessage)
     }
+    this.threadsRaw = raw
+    this.threadsCache = out
     return out
   }
 
@@ -298,7 +305,11 @@ export class DmStore {
         }
       }
     }
-    if (changed) writeJson(this.threadsKey, all)
+    if (changed) {
+      writeJson(this.threadsKey, all)
+      this.threadsRaw = getSecureItem(this.threadsKey)
+      this.threadsCache = all
+    }
   }
 
   private save(thread: DmMessage[], peerId: string): void {
@@ -307,7 +318,15 @@ export class DmStore {
     // leave the conversation out of order. Equal stamps keep arrival order.
     const ordered = thread.filter(isMessage).sort((a, b) => (a.ts || 0) - (b.ts || 0))
     all[peerId] = ordered.slice(-MAX_PER_THREAD)
-    writeJson(this.threadsKey, all)
+    try {
+      writeJson(this.threadsKey, all)
+      this.threadsRaw = getSecureItem(this.threadsKey)
+      this.threadsCache = all
+    } catch (err) {
+      this.threadsRaw = null
+      this.threadsCache = null
+      throw err
+    }
   }
 
   appendLocal(msg: DmMessage): void {

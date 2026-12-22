@@ -531,10 +531,14 @@ async function pinStream(url, { onProgress } = {}) {
     // Temp name is opaque: the real file is named by its content hash, which
     // is only known once the stream ends.
     const tmp = fileFor(`${nodeCrypto.randomBytes(8).toString('hex')}.part-${Date.now()}`)
+    const controller = new AbortController()
+    const deadline = setTimeout(() => controller.abort(), 5 * 60 * 1000)
+    if (typeof deadline.unref === 'function') deadline.unref()
     let res
     try {
-      res = await fetch(str, { redirect: 'follow' })
+      res = await fetch(str, { redirect: 'follow', signal: controller.signal })
     } catch {
+      clearTimeout(deadline)
       return fail('fetch')
     }
     if (!res || !res.ok || !res.body) {
@@ -575,6 +579,8 @@ async function pinStream(url, { onProgress } = {}) {
     let bytes = 0
     let lastEmit = 0
     const out = fs.createWriteStream(tmp)
+    let streamError = null
+    out.on('error', (e) => { streamError = e })
     try {
       if (cipher) {
         out.write(iv)
@@ -584,6 +590,7 @@ async function pinStream(url, { onProgress } = {}) {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
+        if (streamError) throw streamError
         if (!value || value.length === 0) continue
         // The .part file is not in the manifest, so it must fit on top of the
         // quota: evict unpinned entries before giving up (parity with pin()).
@@ -596,7 +603,12 @@ async function pinStream(url, { onProgress } = {}) {
         const chunk = cipher ? cipher.update(value) : value
         if (chunk.length > 0) {
           const okWrite = out.write(chunk)
-          if (!okWrite) await new Promise((resolve) => out.once('drain', resolve))
+          if (!okWrite) await new Promise((resolve, reject) => {
+            const onDrain = () => { out.off('error', onErr); resolve(undefined) }
+            const onErr = (e) => { out.off('drain', onDrain); reject(e) }
+            out.once('drain', onDrain)
+            out.once('error', onErr)
+          })
         }
         const now = Date.now()
         if (onProgress && now - lastEmit > 250) {
@@ -608,7 +620,12 @@ async function pinStream(url, { onProgress } = {}) {
         const tail = cipher.final()
         if (tail.length > 0) {
           const okWrite = out.write(tail)
-          if (!okWrite) await new Promise((resolve) => out.once('drain', resolve))
+          if (!okWrite) await new Promise((resolve, reject) => {
+            const onDrain = () => { out.off('error', onErr); resolve(undefined) }
+            const onErr = (e) => { out.off('drain', onDrain); reject(e) }
+            out.once('drain', onDrain)
+            out.once('error', onErr)
+          })
         }
       }
       await new Promise((resolve, reject) => {
@@ -617,10 +634,12 @@ async function pinStream(url, { onProgress } = {}) {
         out.end()
       })
     } catch (err) {
+      clearTimeout(deadline)
       try { out.destroy() } catch {}
       try { fs.rmSync(tmp, { force: true }) } catch {}
       return fail(err && err.message === 'quota' ? 'quota' : 'write')
     }
+    clearTimeout(deadline)
     if (bytes === 0) {
       try { fs.rmSync(tmp, { force: true }) } catch {}
       return fail('empty')

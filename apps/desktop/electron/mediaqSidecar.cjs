@@ -35,7 +35,14 @@ async function isHealthy(timeoutMs = 1500) {
  * second window). Returns true when /health answers.
  * @param {{ mediaqBin: string, onLog?: (line: string) => void }} deps
  */
-async function startMediaq({ mediaqBin, onLog }) {
+let startPromise = null
+function startMediaq(deps) {
+  if (startPromise) return startPromise
+  startPromise = startMediaqInner(deps).finally(() => { startPromise = null })
+  return startPromise
+}
+
+async function startMediaqInner({ mediaqBin, onLog }) {
   if (!mediaqBin) throw new Error('mediaq is not installed')
   intentionalStop = false
   if (await isHealthy()) return true
@@ -50,6 +57,8 @@ async function startMediaq({ mediaqBin, onLog }) {
     const line = String(d).trim()
     if (line && onLog) onLog(line)
   }
+  child.stdout.on('error', () => {})
+  child.stderr.on('error', () => {})
   child.stdout.on('data', pump)
   child.stderr.on('data', pump)
   child.on('error', (err) => {
@@ -69,6 +78,17 @@ async function startMediaq({ mediaqBin, onLog }) {
     if (!proc) break
     if (await isHealthy()) return true
     await new Promise((r) => setTimeout(r, 500))
+  }
+  // Never leave a hung child on :8765 after a failed start.
+  if (proc === child) {
+    try { child.kill('SIGKILL') } catch { /* already dead */ }
+    if (process.platform === 'win32' && child.pid) {
+      try {
+        const { execSync } = require('node:child_process')
+        execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: 'ignore', windowsHide: true })
+      } catch { /* already dead */ }
+    }
+    proc = null
   }
   throw new Error('mediaq did not answer /health in time')
 }

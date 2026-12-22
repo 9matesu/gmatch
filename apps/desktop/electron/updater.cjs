@@ -45,7 +45,7 @@ function baseOf(url) {
   try { return new URL(url).origin } catch { return url }
 }
 
-function get(url, { insecure = false } = {}, redirects = 5) {
+function get(url, { insecure = false } = {}, redirects = 5, totalMs = 20000) {
   return new Promise((resolve, reject) => {
     const mod = url.startsWith('https:') ? https : http
     if (url.startsWith('http:') && !insecure) { reject(new Error('plain http refused')); return }
@@ -54,12 +54,16 @@ function get(url, { insecure = false } = {}, redirects = 5) {
     }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume()
-        resolve(get(new URL(res.headers.location, url).href, { insecure }, redirects - 1))
+        clearTimeout(deadline)
+        resolve(get(new URL(res.headers.location, url).href, { insecure }, redirects - 1, totalMs))
         return
       }
+      res.on('close', () => clearTimeout(deadline))
       resolve(res)
     })
-    req.on('error', reject)
+    const deadline = setTimeout(() => req.destroy(new Error('timeout')), totalMs)
+    if (typeof deadline.unref === 'function') deadline.unref()
+    req.on('error', (err) => { clearTimeout(deadline); reject(err) })
     req.setTimeout(20000, () => req.destroy(new Error('timeout')))
   })
 }
@@ -67,20 +71,33 @@ function get(url, { insecure = false } = {}, redirects = 5) {
 async function getJson(url, opts) {
   const res = await get(url, opts)
   let body = ''
-  for await (const chunk of res) body += chunk
+  let size = 0
+  for await (const chunk of res) {
+    size += chunk.length
+    if (size > 2 * 1024 * 1024) { res.destroy(); throw new Error('release API body too large') }
+    body += chunk
+  }
   if (res.statusCode !== 200) throw new Error(`release API ${res.statusCode}`)
   return JSON.parse(body)
 }
 
 /** Stream `url` to `dest` reporting (pct, received); resolves { sha256, bytes }. */
 function download(url, dest, onProgress, opts) {
-  return get(url, opts).then((res) => new Promise((resolve, reject) => {
+  return get(url, opts, 5, 10 * 60 * 1000).then((res) => new Promise((resolve, reject) => {
     if (res.statusCode !== 200) { res.resume(); reject(new Error(`download HTTP ${res.statusCode}`)); return }
     const total = Number(res.headers['content-length'] || 0)
     const hash = createHash('sha256')
     const out = fs.createWriteStream(dest)
     let received = 0
     let lastPct = -2
+    let settled = false
+    const fail = (err) => {
+      if (settled) return
+      settled = true
+      try { res.destroy() } catch { /* already closed */ }
+      try { out.destroy() } catch { /* already closed */ }
+      reject(err)
+    }
     res.on('data', (chunk) => {
       hash.update(chunk)
       received += chunk.length
@@ -88,9 +105,13 @@ function download(url, dest, onProgress, opts) {
       if (pct !== lastPct) { lastPct = pct; onProgress(pct, received) }
     })
     res.pipe(out)
-    out.on('finish', () => { out.close(); resolve({ sha256: hash.digest('hex'), bytes: received }) })
-    out.on('error', reject)
-    res.on('error', reject)
+    out.on('finish', () => {
+      if (settled) return
+      settled = true
+      out.close(() => resolve({ sha256: hash.digest('hex'), bytes: received }))
+    })
+    out.on('error', fail)
+    res.on('error', fail)
   }))
 }
 

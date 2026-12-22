@@ -692,20 +692,22 @@ posts.delete('/:id', async (c) => {
   if (!obj) return c.json({ error: 'Post not found' }, 404)
   if (obj.owner_id !== orbitId) return c.json({ error: 'Forbidden' }, 403)
 
+  await purgeObjectLikes(db, id)
+  await db.atomicBatch([
+    db.prepare('DELETE FROM Favorites WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM Recipients WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM PostLikes WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM Saves WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM CommentLikes WHERE comment_id IN (SELECT id FROM Comments WHERE object_id = ?)').bind(id),
+    db.prepare('DELETE FROM Comments WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM StoryViews WHERE object_id = ?').bind(id),
+    db.prepare('DELETE FROM Objects WHERE id = ?').bind(id),
+  ])
   if (obj.mime_type !== 'text/url' && c.env.BUCKET) {
     try {
       await c.env.BUCKET.delete(`objects/${id}`)
     } catch {}
   }
-
-  await db.prepare('DELETE FROM Favorites WHERE object_id = ?').bind(id).run()
-  await db.prepare('DELETE FROM Recipients WHERE object_id = ?').bind(id).run()
-  await db.prepare('DELETE FROM PostLikes WHERE object_id = ?').bind(id).run()
-  await db.prepare('DELETE FROM Saves WHERE object_id = ?').bind(id).run()
-  await db.prepare('DELETE FROM CommentLikes WHERE comment_id IN (SELECT id FROM Comments WHERE object_id = ?)').bind(id).run()
-  await db.prepare('DELETE FROM Comments WHERE object_id = ?').bind(id).run()
-  await purgeObjectLikes(db, id)
-  await db.prepare('DELETE FROM Objects WHERE id = ?').bind(id).run()
 
   if (obj.is_public === 1) {
     await db.prepare('UPDATE Users SET posts_count = MAX(COALESCE(posts_count, 0) - 1, 0) WHERE id = ?').bind(orbitId).run().catch(() => {})
