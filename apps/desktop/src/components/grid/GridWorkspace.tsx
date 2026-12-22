@@ -25,7 +25,7 @@ import { NESTED_VIEWER_SELECTOR } from '../../ui/MediaViewerModal'
 import CardQte from './CardQte'
 import { useToast } from '../Toast'
 import { useGame } from '../../game/store'
-import { feedQuery, tagCost } from '../../game/tags'
+import { tagCost } from '../../game/tags'
 import { nextDryKos, type MintTicket } from '../../game/mint'
 import { CLICKER_CARD_TAG, createCardFromMedia } from '../../utils/cardCollection'
 import { mediaUrlToCachedFile } from '../../utils/cacheMedia'
@@ -816,25 +816,29 @@ export default function GridWorkspace({
             ))}
             {!current && <span className={classes(MONO, TYPE.body, COLOR.muted)}>No foe</span>}
           </div>
-          {/* Active feed tags (the SSOT feedQuery) inline — managing them
-              never requires opening the Tags modal first. Click toggles. */}
+          {/* Owned tags stay pinned here: clicking pauses/resumes the tag
+              instead of removing it from the panel. */}
           <div className="tag-scroll flex items-center gap-1 overflow-x-auto pb-1" role="group" aria-label="Active tags">
-            {feedQuery(ownedTags).length === 0 ? (
-              <span className={classes(MONO, TYPE.body, COLOR.muted)}>No active tags</span>
+            {ownedTags.filter((t) => t.level > 0).length === 0 ? (
+              <span className={classes(MONO, TYPE.body, COLOR.muted)}>No tags</span>
             ) : (
-              feedQuery(ownedTags).map((tag) => {
-                const owned = ownedTags.find((t) => t.name === tag)
+              ownedTags.filter((t) => t.level > 0).map((tag) => {
+                const active = tag.selected !== false
                 return (
                   <button
-                    key={tag}
+                    key={tag.name}
                     type="button"
-                    onClick={() => toggleTag(tag)}
-                    title={`${tag} active — click to pause`}
-                    aria-label={`${tag} active, click to pause`}
-                    aria-pressed="true"
-                    className="relative shrink-0 whitespace-nowrap rounded-full border border-retro-accent bg-retro-accent/20 px-2 py-1 text-2xs font-mono font-bold text-retro-fg cursor-pointer after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+                    onClick={() => toggleTag(tag.name)}
+                    title={active ? `${tag.name} active — click to pause` : `${tag.name} paused — click to resume`}
+                    aria-label={`${tag.name} ${active ? 'active' : 'paused'}, click to ${active ? 'pause' : 'resume'}`}
+                    aria-pressed={active}
+                    className={`relative shrink-0 whitespace-nowrap rounded-full border px-2 py-1 text-2xs font-mono font-bold cursor-pointer transition-colors after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] ${
+                      active
+                        ? 'border-retro-accent bg-retro-accent/20 text-retro-fg'
+                        : 'border-dashed border-edge-strong bg-surface-canvas text-retro-muted hover:text-retro-fg'
+                    }`}
                   >
-                    {tag}{owned && owned.level > 1 ? ` ·${owned.level}` : ''}
+                    {tag.name}{tag.level > 1 ? ` ·${tag.level}` : ''}
                   </button>
                 )
               })

@@ -25,7 +25,7 @@
 
 import { DurableObject } from 'cloudflare:workers'
 
-type Env = { RENDEZVOUS_DO: DurableObjectNamespace }
+type Env = { RENDEZVOUS_DO: DurableObjectNamespace; RELAY_DO: DurableObjectNamespace }
 
 const TOKEN_RE = /^[0-9a-f]{32,64}$/i
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/
@@ -176,11 +176,20 @@ export class RendezvousDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     void this.ctx.blockConcurrencyWhile(async () => {
+      // Legacy single-blob state (migration path).
       const saved = await this.ctx.storage.get<Persisted>('state')
       if (saved) {
         for (const [token, rows] of Object.entries(saved.mail || {})) this.mail.set(token, rows)
         for (const [id, row] of Object.entries(saved.servers || {})) this.servers.set(id, row)
       }
+      // Per-token mail rows: a write only touches the box it changed.
+      const mailRows = await this.ctx.storage.list<StoredMail[]>({ prefix: 'mail:' })
+      for (const [key, rows] of mailRows) {
+        const token = key.slice(5)
+        if (Array.isArray(rows) && rows.length) this.mail.set(token, rows)
+      }
+      const serverRows = await this.ctx.storage.get<Record<string, ServerRow & { storedAt: number }>>('servers')
+      if (serverRows) for (const [id, row] of Object.entries(serverRows)) this.servers.set(id, row)
       // The DO hibernates: after idle it wakes in a NEW isolate where `sockets`
       // is empty, so a frame arriving on a still-open WebSocket would fan out to
       // nobody. The hibernation API keeps the sockets attached to the object —
@@ -191,11 +200,16 @@ export class RendezvousDO extends DurableObject<Env> {
     })
   }
 
-  private async persist(): Promise<void> {
-    const data: Persisted = { mail: {}, servers: {} }
-    for (const [token, rows] of this.mail) data.mail[token] = rows
-    for (const [id, row] of this.servers) data.servers[id] = row
-    await this.ctx.storage.put('state', data)
+  private async persistMail(token: string): Promise<void> {
+    const rows = this.mail.get(token)
+    if (rows && rows.length) await this.ctx.storage.put(`mail:${token}`, rows)
+    else await this.ctx.storage.delete(`mail:${token}`)
+  }
+
+  private async persistServers(): Promise<void> {
+    const data: Record<string, ServerRow & { storedAt: number }> = {}
+    for (const [id, row] of this.servers) data[id] = row
+    await this.ctx.storage.put('servers', data)
   }
 
   private purgeExpired(now: number): void {
@@ -244,7 +258,7 @@ export class RendezvousDO extends DurableObject<Env> {
       const rows = this.mail.get(token) || []
       const kept = rows.filter((r) => !ids.has(r.env.id))
       this.mail.set(token, kept)
-      await this.persist()
+      await this.persistMail(token)
       return reply({ ok: true, deleted: rows.length - kept.length }, 200)
     }
 
@@ -266,7 +280,7 @@ export class RendezvousDO extends DurableObject<Env> {
           const oldest = this.mail.keys().next().value
           if (oldest !== undefined && oldest !== token) this.mail.delete(oldest)
         }
-        await this.persist()
+        await this.persistMail(token)
         return reply({ ok: true }, 202)
       }
       if (request.method === 'GET') {
@@ -282,7 +296,7 @@ export class RendezvousDO extends DurableObject<Env> {
         const rows = this.mail.get(token) || []
         const kept = ids ? rows.filter((r) => !ids.includes(r.env.id)) : []
         this.mail.set(token, kept)
-        await this.persist()
+        await this.persistMail(token)
         return reply({ ok: true, deleted: rows.length - kept.length }, 200)
       }
       return reply({ error: 'method not allowed' }, 405)
@@ -322,7 +336,7 @@ export class RendezvousDO extends DurableObject<Env> {
           const oldest = [...this.servers.entries()].sort((a, b) => a[1].storedAt - b[1].storedAt)[0]
           if (oldest) this.servers.delete(oldest[0])
         }
-        await this.persist()
+        await this.persistServers()
         return reply({ server: row }, 201)
       }
       return reply({ error: 'method not allowed' }, 405)
@@ -415,6 +429,67 @@ function allowRequest(ip: string, now: number): boolean {
   return entry.count <= RATE_LIMIT
 }
 
+/** Dedicated relay object: video/SWARM_FRAME fan-out never blocks mail or
+ *  the directory, which stay on RendezvousDO. Nothing is persisted. */
+export class RelayDO extends DurableObject<Env> {
+  private sockets = new Set<WebSocket>()
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    void this.ctx.blockConcurrencyWhile(async () => {
+      for (const ws of this.ctx.getWebSockets()) this.sockets.add(ws)
+    })
+  }
+
+  private addSocket(ws: WebSocket): void {
+    this.sockets.add(ws)
+    if (this.sockets.size > MAX_SWARM_SOCKETS) {
+      const oldest = this.sockets.values().next().value
+      if (oldest) this.dropSocket(oldest)
+    }
+  }
+
+  private dropSocket(ws: WebSocket): void {
+    this.sockets.delete(ws)
+    try { ws.close() } catch { /* already closed */ }
+  }
+
+  private relaySwarmFrame(sender: WebSocket, raw: string): void {
+    if (raw.length > MAX_RELAY_MESSAGE_BYTES) return
+    let parsed: unknown
+    try { parsed = JSON.parse(raw) } catch { return }
+    if (!isSwarmFrameEnvelope(parsed)) return
+    let swarmBytes = 0
+    try { swarmBytes = JSON.stringify(parsed.swarm).length } catch { return }
+    if (swarmBytes > MAX_SWARM_OBJECT_BYTES) return
+    for (const other of this.sockets) {
+      if (other === sender) continue
+      try { other.send(raw) } catch { this.dropSocket(other) }
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    if (url.pathname !== '/api/swarm/ws' || request.headers.get('Upgrade') !== 'websocket') {
+      return reply({ error: 'websocket upgrade required' }, 426)
+    }
+    const pair = new WebSocketPair()
+    const [client, server] = Object.values(pair)
+    this.ctx.acceptWebSocket(server)
+    this.addSocket(server)
+    for (const ws of this.ctx.getWebSockets()) this.sockets.add(ws)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof message !== 'string') return
+    this.relaySwarmFrame(ws, message)
+  }
+
+  override webSocketClose(ws: WebSocket): void { this.sockets.delete(ws) }
+  override webSocketError(ws: WebSocket): void { this.sockets.delete(ws) }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -433,6 +508,9 @@ export default {
       return reply({ error: 'rate limited' }, 429)
     }
     const url = new URL(request.url)
+    if (url.pathname === '/api/swarm/ws' && env.RELAY_DO) {
+      return env.RELAY_DO.get(env.RELAY_DO.idFromName('relay')).fetch(request)
+    }
     const id = env.RENDEZVOUS_DO.idFromName('global')
     const stub = env.RENDEZVOUS_DO.get(id)
     // Directory reads are polled by every client/node; cache for 30s at the

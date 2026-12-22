@@ -9,6 +9,14 @@ workers_dev = true
 name = "RENDEZVOUS_DO"
 class_name = "RendezvousDO"
 
+[[durable_objects.bindings]]
+name = "RELAY_DO"
+class_name = "RelayDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RendezvousDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RelayDO"]
