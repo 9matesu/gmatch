@@ -859,6 +859,12 @@ export default function Home() {
   // OS-level wallpaper (Windows desktop, not just in-app). Resolves the URL
   // to bytes through the same ladder as the in-app background, then hands
   // them to the Electron wallpaper bridge. Images only; no-op in browser.
+  const handleSetWallpaperTarget = (url: string, second?: string, third?: string) => {
+    if (second === 'os') { void handleSetOsWallpaper(url); return }
+    if (second === 'app') { handleSetWallpaper(url, third); return }
+    handleSetWallpaper(url, second)
+  }
+
   const handleSetOsWallpaper = async (url: string) => {
     if (!url) return;
     // Check the bridge BEFORE resolving the image. Fetching first meant a
@@ -4290,7 +4296,7 @@ export default function Home() {
                       onRepostImage={openCreatePostWithMedia}
                       onAddToStory={(m) => void shareMediaAs(m, 'story')}
                       onCreateCard={openCreateCardWithMedia}
-                      onSetWallpaper={handleSetWallpaper}
+                      onSetWallpaper={handleSetWallpaperTarget}
                     />
                   )}
 
@@ -4444,7 +4450,7 @@ export default function Home() {
                         onRepostImage={openCreatePostWithMedia}
                         onAddToStory={(m) => void shareMediaAs(m, 'story')}
                         onCreateCard={openCreateCardWithMedia}
-                        onSetWallpaper={handleSetWallpaper}
+                        onSetWallpaper={handleSetWallpaperTarget}
                         onCloseForge={registerForgeClose}
                       />
                     </div>
@@ -4499,7 +4505,7 @@ export default function Home() {
                       onOpenCreateCard={openCreateCardModal}
                       onCreateCardFromMedia={openCreateCardWithMedia}
                       onItemContextMenu={(e, item) => openContextMenu('item', item)(e)}
-                      onSetWallpaper={handleSetWallpaper}
+                      onSetWallpaper={handleSetWallpaperTarget}
                       users={users}
                       identity={identity!}
                       setExpandedItemId={setViewerItem}
@@ -4622,7 +4628,7 @@ export default function Home() {
                     onClose={closeViewer}
                     onNavigate={(id) => setExpandedItemId(id)}
                     onDelete={handleDelete}
-                    onSetWallpaper={handleSetWallpaper}
+                    onSetWallpaper={handleSetWallpaperTarget}
                     onToggleFavorite={toggleFavorite}
                   />
                 )}
@@ -4645,7 +4651,7 @@ export default function Home() {
                     identity={identity}
                     onClose={() => setViewerMessage(null)}
                     onNavigate={() => { }}
-                    onSetWallpaper={handleSetWallpaper}
+                    onSetWallpaper={handleSetWallpaperTarget}
                   />
                 )}
 
@@ -5146,10 +5152,7 @@ export default function Home() {
         onRepostItem={(item) => void shareObjectAs(item, 'repost')}
         onAddToStory={(item) => void shareObjectAs(item, 'story')}
         onRepostImage={(url) => openCreatePostWithMedia({ url })}
-        onSetWallpaper={(url, target, mime) => {
-          if (target === 'os') void handleSetOsWallpaper(url);
-          else handleSetWallpaper(url, mime);
-        }}
+        onSetWallpaper={handleSetWallpaperTarget}
       />
     </main>
   );

@@ -15,8 +15,8 @@ let failSet = false
 Module._load = function (request, parent, isMain) {
   if (request === 'child_process') {
     return {
-      execFile: (_exe, args, _opts, cb) => {
-        const cmd = args[args.indexOf('-Command') + 2] // first arg after the script
+      execFile: (_exe, _args, opts, cb) => {
+        const cmd = opts && opts.env ? opts.env.GMATCH_WP_CMD : ''
         if (cmd === 'get') return cb(null, originalPath, '')
         if (cmd === 'set') {
           if (failSet) return cb(new Error('powershell failed'), '', 'boom')

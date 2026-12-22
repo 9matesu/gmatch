@@ -26,14 +26,14 @@ Add-Type -Name W -Namespace N -MemberDefinition '
   [DllImport("user32.dll", CharSet=CharSet.Auto)]
   public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 '
-$cmd = $args[0]
+$cmd = $env:GMATCH_WP_CMD
 if ($cmd -eq 'get') {
   $buf = New-Object System.Text.StringBuilder 260
   $rc = [N.W]::SystemParametersInfo(0x0014, 260, $buf, 0)
   # SPI_GETDESKWALLPAPER returns 0 on failure and leaves the buffer empty.
   if ($rc -ne 0) { Write-Output $buf.ToString() }
 } elseif ($cmd -eq 'set') {
-  $p = $args[1]
+  $p = $env:GMATCH_WP_PATH
   if (-not (Test-Path -LiteralPath $p)) { exit 2 }
   # SPI_SETDESKWALLPAPER returns 0 on failure. The old snippet cast it to
   # [void] and wrote 'ok' regardless, so a wallpaper that never changed still
@@ -49,10 +49,14 @@ if ($cmd -eq 'get') {
  * string so callers can tell a MISSING PowerShell (ENOENT — PATH/policy) from a
  * command that ran and failed (non-zero exit / timeout).
  */
-function runPs(args) {
+function runPs(cmd, filePath) {
   return new Promise((resolve) => {
-    execFile(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT, ...args],
-      { windowsHide: true, timeout: 15000 },
+    execFile(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT],
+      {
+        windowsHide: true,
+        timeout: 15000,
+        env: { ...process.env, GMATCH_WP_CMD: String(cmd || ''), GMATCH_WP_PATH: String(filePath || '') },
+      },
       (err, stdout, stderr) => {
         if (err) {
           const reason = err.code === 'ENOENT' ? 'no-powershell' : 'error'
@@ -75,7 +79,7 @@ const tmpFiles = new Set() // deleted on restore() AFTER the fade-out window
  */
 async function getWallpaper() {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await runPs(['get'])
+    const res = await runPs('get')
     const p = getWallpaperPath(res)
     if (p) return p
   }
@@ -104,7 +108,7 @@ async function setWallpaperFromBuffer(buf, mime) {
       try { fs.unlinkSync(victim) } catch { /* gone */ }
     }
     if (previousPath === null) previousPath = await getWallpaper()
-    const res = await runPs(['set', tmpFile])
+    const res = await runPs('set', tmpFile)
     const outcome = classifySetResult(res)
     if (!outcome.ok) {
       // The file was never installed; drop it now so a failed set cannot leak
@@ -144,7 +148,7 @@ async function restoreWallpaper() {
     // desktop — so a user whose original wallpaper had been deleted got a
     // blank background instead of their own.
     if (plan.set && fs.existsSync(plan.set)) {
-      const res = await runPs(['set', plan.set])
+      const res = await runPs('set', plan.set)
       if (!res.ok) return { ok: false, reason: 'restore-failed' }
     }
   } catch {
