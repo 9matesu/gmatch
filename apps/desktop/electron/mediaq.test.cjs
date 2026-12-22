@@ -47,16 +47,24 @@ test('toBooruPost prefers the full media source over the thumbnail', () => {
   assert.equal(v.kind, 'video')
 })
 
-test('fetch builds sites from the allowed categories and maps items', async () => {
+test('fetch builds sites from the allowed categories and resolves full media', async () => {
   const calls = []
-  const postJson = async (url, body) => { calls.push({ url, body }); return { items: [item()] } }
+  const postJson = async (url, body) => {
+    calls.push({ url, body })
+    if (url.endsWith('/fetch')) {
+      return { items: [{ ...item(), sources: [{ kind: 'image', url: 'https://img.rule34.xxx/full.webp' }] }] }
+    }
+    return { items: [item()] }
+  }
   const prov = createMediaqProvider({ baseUrl: 'http://127.0.0.1:8765', postJson })
   const out = await prov.fetch('blonde', 10, { allowReal: true, allowHentai: false })
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2)
   assert.equal(calls[0].url, 'http://127.0.0.1:8765/search')
   assert.ok(calls[0].body.sites.includes('pornhub'))
   assert.ok(!calls[0].body.sites.includes('nhentai'))
+  assert.equal(calls[1].url, 'http://127.0.0.1:8765/fetch')
   assert.equal(out.length, 1)
+  assert.equal(out[0].url, 'https://img.rule34.xxx/full.webp')
   assert.equal(out[0].rating, 'explicit')
 })
 

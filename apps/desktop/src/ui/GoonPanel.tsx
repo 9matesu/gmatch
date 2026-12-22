@@ -92,7 +92,7 @@ const STAGE_MEDIA = 'block h-full w-full object-contain'
  */
 function preloadNextFoes(posts: Array<{ url?: string; tags?: readonly string[] }>): void {
   if (typeof Image === 'undefined') return
-  for (const post of posts.slice(0, 5)) {
+  for (const post of posts.slice(0, 3)) {
     const url = post.url
     if (!url) continue
     void (async () => {
@@ -502,7 +502,7 @@ export default function GoonPanel({
       })
     // Bytes for the next ~10 foes are already being fetched; decode the next
     // three here so the stage never swaps to an unpainted picture.
-    preloadNextFoes(queue.slice(0, 5).filter(Boolean))
+    preloadNextFoes(queue.slice(0, 3).filter(Boolean))
     return () => { live = false }
   }, [current, queue, showOffline, isMotion, setImageReady])
 
@@ -787,6 +787,7 @@ export default function GoonPanel({
                       fallbackSrc={cell.post.preview}
                       alt="goon grid square"
                       referrerPolicy="no-referrer"
+                      thumb
                       onError={() => dropCell(i)}
                       draggable={false}
                     />

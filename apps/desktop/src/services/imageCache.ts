@@ -72,7 +72,7 @@ export { devFetchable } from './booruSources'
 // the IPC channel to the main-process cache — are never starved by a prefetch
 // sweep. This only ever gates PREFETCH: the on-demand path (resolveImageNow)
 // deliberately bypasses it, because the player is waiting on that one.
-const BG_FETCH_LIMIT = 4
+const BG_FETCH_LIMIT = 3
 let activeBgFetches = 0
 const bgFetchQueue: Array<() => void> = []
 const inFlightUrls = new Set<string>()

@@ -1622,7 +1622,10 @@ app.on('before-quit', () => {
   // field report: X / taskbar-close did nothing, only Task Manager worked,
   // and the updater relaunched into the still-running old process). Sidecars
   // are already stopped above; app.exit skips the stuck handler chain.
-  const forceExit = setTimeout(() => { try { app.exit(0) } catch { /* already gone */ } }, 5000)
+  // Wallpaper restores run PowerShell/gsettings with 12-15s timeouts; 5s cut
+  // them off and left the prank wallpaper installed. Keep a bounded backstop
+  // just above the restore ceiling.
+  const forceExit = setTimeout(() => { try { app.exit(0) } catch { /* already gone */ } }, 20000)
   forceExit.unref?.()
 })
 app.on('will-quit', () => {

@@ -229,7 +229,9 @@ function createImhentaiSource(deps) {
     ? results
     : parseImhentaiSearch(searchBody, GALLERY_CAP).map((id) => ({ id, coverUrl: '' }))
   if (entries.length === 0) return []
-  const perGallery = Math.max(1, Math.ceil(n / Math.min(entries.length, GALLERY_LANES)))
+  // Keep a full gallery available (up to 20 pages) instead of slicing it to
+  // a couple of covers; roundRobinPosts still bounds the final round to n.
+  const perGallery = 20
   const sets = await mapLimit(entries, GALLERY_LANES, async ({ id, coverUrl }) => {
     try {
       const galleryBody = await imhGet(`${IMHENTAI_ROOT}/gallery/${encodeURIComponent(id)}/`, undefined, HTML_TIMEOUT_MS)

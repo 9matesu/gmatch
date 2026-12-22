@@ -26,7 +26,7 @@ const HENTAI_SITES = ['nhentai', 'rule34', 'gelbooru']
 
 // A search is a fallback, not the fast path: local mirrors usually win the race.
 // This bound only matters when mediaq is the only source with results.
-const SEARCH_TIMEOUT_MS = 5_000
+const SEARCH_TIMEOUT_MS = 8_000
 
 // isPostAllowed (renderer) and the main gate require a known media extension;
 // mediaq thumbs usually carry one, but an extensionless CDN url must be dropped
@@ -120,12 +120,43 @@ function createMediaqProvider({ baseUrl, postJson, timeoutMs = SEARCH_TIMEOUT_MS
       // sources. A mediaq that is not running therefore costs one attempt per
       // cooldown, not an error the user sees.
       const res = await postJson(`${root}/search`, body, timeoutMs, opts.signal)
-      const items = res && Array.isArray(res.items) ? res.items : []
+      let items = res && Array.isArray(res.items) ? res.items.slice() : []
+      // Search returns thumbnail-only items on most sites. Resolve them through
+      // mediaq's /fetch so the clicker gets the real full-size media URL.
+      const unresolved = items.filter((it) => !Array.isArray(it?.sources) || it.sources.length === 0)
+      if (unresolved.length > 0) {
+        try {
+          const fetched = await postJson(`${root}/fetch`, { items: unresolved }, timeoutMs, opts.signal)
+          const resolved = Array.isArray(fetched?.items) ? fetched.items : []
+          const byRef = new Map()
+          for (const it of resolved) {
+            if (!it || typeof it !== 'object') continue
+            byRef.set(`${it.site}:${it.kind}:${it.id}`, it)
+          }
+          items = items.map((it) => byRef.get(`${it?.site}:${it?.kind}:${it?.id}`) || it)
+        } catch {
+          /* fetch failed: fall back to the thumbnails from search */
+        }
+      }
       const out = []
-      for (const item of items) {
+      const push = (item) => {
         const post = toBooruPost(item)
         if (post) out.push(post)
+      }
+      for (const item of items) {
         if (out.length >= limit) break
+        if (Array.isArray(item?.children) && item.children.length > 0) {
+          for (const child of item.children) {
+            if (out.length >= limit) break
+            push({
+              ...child,
+              tags: Array.isArray(child?.tags) && child.tags.length ? child.tags : item.tags,
+              site: child?.site || item.site,
+            })
+          }
+          continue
+        }
+        push(item)
       }
       return out
     },

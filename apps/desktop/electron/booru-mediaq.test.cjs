@@ -9,7 +9,7 @@ const { createFetchBooru, FAST_PHASE } = require('./booruSources.cjs')
 const { createMediaqProvider } = require('./providers/mediaq.cjs')
 
 const ok = (id, tags) => ({ id, url: `http://x/${id}.jpg`, tags, rating: 'e' })
-const mqItem = (over = {}) => ({ site: 'pornhub', kind: 'video', id: 'p1', page_url: 'https://pornhub.com/view/p1', thumb_url: 'https://thumb/p1.jpg', tags: [], ...over })
+const mqItem = (over = {}) => ({ site: 'pornhub', kind: 'video', id: 'p1', page_url: 'https://pornhub.com/view/p1', thumb_url: 'https://thumb/p1.jpg', sources: [{ url: 'https://cdn/p1.mp4', kind: 'video' }], tags: [], ...over })
 
 function mqProvider(bodies, items) {
   return createMediaqProvider({
