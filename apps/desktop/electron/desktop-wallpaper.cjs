@@ -116,9 +116,9 @@ function createDesktopWallpaper(deps = {}) {
     const uri = core.fileUri(filePath)
     const gnome = await safeRun('gsettings', core.gnomeSetArgs(uri))
     if (gnome.ok) {
-      // Dark mode uses a separate key; fire-and-forget so a slow second call
-      // never delays the IPC answer. The primary key already succeeded.
-      void safeRun('gsettings', ['set', 'org.gnome.desktop.background', 'picture-uri-dark', uri])
+      // Dark mode uses a separate key; set it too so the wallpaper actually
+      // changes in both light and dark GNOME sessions.
+      await safeRun('gsettings', ['set', 'org.gnome.desktop.background', 'picture-uri-dark', uri])
       return { ok: true, backend: 'gnome', uri }
     }
     const kde = await runKde(core.kdeSetScript(uri))

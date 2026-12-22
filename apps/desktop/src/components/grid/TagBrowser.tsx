@@ -54,11 +54,16 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
   const [source, setSource] = useState('')
   const [draft, setDraft] = useState('')
   const [addError, setAddError] = useState('')
+  const [searchDraft, setSearchDraft] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [page, setPage] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
   // Discards stale responses: a slow round must not overwrite a newer one.
   const requestRef = useRef(0)
 
-  const query = browseQuery([...selected])
+  const query = [browseQuery([...selected]), searchText.trim()].filter(Boolean).join(' ')
 
   const toggle = (name: string) => {
     setSelected((prev) => {
@@ -96,13 +101,16 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
     // A new query never inherits the previous query's pictures: that stale
     // grid under an offline label is the "opens but stuck" symptom.
     setPosts([])
+    setPage(0)
+    setHasMore(false)
     setLoading(true)
     setStatus('Browsing…')
-    void fetchPosts({ tags: query, limit: PAGE_LIMIT, silent: true, source: source || undefined })
+    void fetchPosts({ tags: query, limit: PAGE_LIMIT, page: 0, silent: true, source: source || undefined })
       .then((res) => {
         if (reqId !== requestRef.current) return // a newer query won
         const clean = dedupePosts(res.posts || [])
         setPosts(clean)
+        setHasMore(clean.length >= PAGE_LIMIT)
         // For silent calls fetchPosts collapses "nothing returned" and
         // "transport failed" into offline:true. One honest line covers both.
         setStatus(clean.length > 0 ? provenanceLabel(res, clean.length) : 'Sources offline')
@@ -114,6 +122,26 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
         if (reqId === requestRef.current) setLoading(false)
       })
   }, [query, retry, source])
+
+  const loadMore = async () => {
+    if (!query || loadingMore || !hasMore) return
+    const reqId = requestRef.current
+    const nextPage = page + 1
+    setLoadingMore(true)
+    try {
+      const res = await fetchPosts({ tags: query, limit: PAGE_LIMIT, page: nextPage, silent: true, source: source || undefined })
+      if (reqId !== requestRef.current) return
+      const more = dedupePosts(res.posts || [])
+      setPosts((prev) => dedupePosts([...prev, ...more]))
+      setPage(nextPage)
+      setHasMore(more.length >= PAGE_LIMIT)
+      if (more.length === 0) setStatus(provenanceLabel(res, 0))
+    } catch {
+      if (reqId === requestRef.current) setStatus('Sources offline')
+    } finally {
+      if (reqId === requestRef.current) setLoadingMore(false)
+    }
+  }
 
   const viewer = viewerId ? posts.find((p) => p.id === viewerId) || null : null
 
@@ -135,6 +163,25 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
             </button>
           )}
         </div>
+        <form
+          onSubmit={(e) => { e.preventDefault(); setSearchText(searchDraft.trim()) }}
+          className="mb-2 flex items-center gap-1.5"
+        >
+          <input
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
+            placeholder="Search tags (space = AND)"
+            aria-label="Search all tags"
+            className="min-w-0 flex-1 rounded-md border border-edge bg-retro-bg px-2 py-1 text-xs text-retro-fg focus:outline-none focus:border-retro-accent"
+          />
+          <button
+            type="submit"
+            aria-label="Run tag search"
+            className="cursor-pointer rounded-md border border-edge bg-surface-raised px-2.5 py-1 text-xs font-semibold text-retro-fg hover:border-edge-strong"
+          >
+            Search
+          </button>
+        </form>
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
@@ -212,6 +259,7 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
             compact
           />
         ) : (
+          <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
             {posts.map((p) => (
               <button
@@ -251,6 +299,19 @@ export default function TagBrowser({ onClose }: { onClose?: () => void }) {
               </button>
             ))}
           </div>
+          {hasMore && (
+            <div className="flex justify-center pt-3">
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+                className="cursor-pointer rounded-md border border-edge bg-surface-raised px-3 py-1.5 text-xs font-semibold text-retro-fg hover:border-edge-strong disabled:opacity-50"
+              >
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
 

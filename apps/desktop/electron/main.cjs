@@ -1403,6 +1403,7 @@ app.whenReady().then(async () => {
   // the background and start it. Local mirrors stay the fallback while this
   // runs or if it fails. Set GMATCH_MEDIAQ_AUTO=0 to opt out.
   const mediaqReady = () => { if (typeof fetchBooru.clearCooldown === 'function') fetchBooru.clearCooldown('mediaq') }
+  mediaqSidecar.setReadyHandler?.(mediaqReady)
   void (async () => {
     try {
       const userData = app.getPath('userData')

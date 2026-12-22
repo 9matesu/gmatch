@@ -14,6 +14,24 @@ const BASE = `http://127.0.0.1:${PORT}`
 
 let proc = null
 let intentionalStop = false
+let lastDeps = null
+let restartTimer = null
+let restartAttempt = 0
+let readyHandler = null
+
+function setReadyHandler(fn) { readyHandler = fn || null }
+
+function scheduleRestart() {
+  if (restartTimer || intentionalStop || !lastDeps) return
+  const delay = Math.min(30_000, 1000 * 2 ** Math.min(restartAttempt, 5))
+  restartAttempt += 1
+  restartTimer = setTimeout(() => {
+    restartTimer = null
+    if (intentionalStop || !lastDeps) return
+    startMediaq(lastDeps).catch(() => scheduleRestart())
+  }, delay)
+  if (typeof restartTimer.unref === 'function') restartTimer.unref()
+}
 
 async function isHealthy(timeoutMs = 1500) {
   try {
@@ -45,7 +63,12 @@ function startMediaq(deps) {
 async function startMediaqInner({ mediaqBin, onLog }) {
   if (!mediaqBin) throw new Error('mediaq is not installed')
   intentionalStop = false
-  if (await isHealthy()) return true
+  lastDeps = { mediaqBin, onLog }
+  if (await isHealthy()) {
+    restartAttempt = 0
+    try { readyHandler?.() } catch { /* best effort */ }
+    return true
+  }
 
   const child = spawn(mediaqBin, ['server', 'start', '--foreground'], {
     env: { ...process.env, MEDIAQ_SERVER__PORT: String(PORT) },
@@ -71,12 +94,19 @@ async function startMediaqInner({ mediaqBin, onLog }) {
   child.on('exit', () => {
     if (proc !== child) return
     proc = null
-    if (!intentionalStop && onLog) onLog('mediaq exited')
+    if (!intentionalStop) {
+      if (onLog) onLog('mediaq exited — restarting')
+      scheduleRestart()
+    }
   })
 
   for (let i = 0; i < 60; i++) {
     if (!proc) break
-    if (await isHealthy()) return true
+    if (await isHealthy()) {
+      restartAttempt = 0
+      try { readyHandler?.() } catch { /* best effort */ }
+      return true
+    }
     await new Promise((r) => setTimeout(r, 500))
   }
   // Never leave a hung child on :8765 after a failed start.
@@ -97,6 +127,7 @@ async function startMediaqInner({ mediaqBin, onLog }) {
  *  an adopted server (healthy on boot, no child here) is not ours to kill. */
 function stopMediaq() {
   intentionalStop = true
+  if (restartTimer) { clearTimeout(restartTimer); restartTimer = null }
   if (!proc) return { stopped: false }
   const pid = proc.pid
   try {
@@ -130,4 +161,4 @@ process.on('SIGTERM', () => {
   process.exit(0)
 })
 
-module.exports = { startMediaq, stopMediaq, isHealthy, BASE, PORT }
+module.exports = { startMediaq, stopMediaq, isHealthy, setReadyHandler, BASE, PORT }
