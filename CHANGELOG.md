@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.9.6 — stability, cross-node domination, media suite and OS wallpaper
+
+- Clicker tags stay pinned when paused; paused tags toggle active/inactive
+  without leaving the panel. Changing a tag clears the picture cache.
+- Clicker stage no longer sticks at 0 damage when a queue top-up reruns the
+  image effect; warm-cache images mark ready after render.
+- KO card drops no longer auto-save the defeated picture; Keep/Capture is
+  the only way a foe enters the vault. Drop tickets forge from their own tags.
+- Tag Browser is a full search suite: free-text search (AND), owned-tag chips,
+  source picker, pagination with Load more and cross-page dedupe.
+- mediaq is the primary clicker provider: auto-install/start, HTTP client
+  memoryview patch, `/fetch` full-media resolution, auto-restart with backoff
+  and cooldown clearing; imhentai parses the new gallery markup and up to 20
+  pages per gallery.
+- Cross-node domination: mesh-addressable roster peers appear as targets,
+  sealed send with receiver consent gate, outbox retry on peer online.
+- OS wallpaper: "Set as desktop" targets the OS (Windows SPI/registry,
+  Linux gsettings/KDE), PowerShell uses env-passed path/cmd, GNOME sets both
+  light/dark keys, and the quit backstop waits for restore.
+- Worker: per-token mail persistence, separate RelayDO for swarm sockets,
+  30s directory cache and per-IP rate limit.
+- Stability: single-flight sidecars, fetch/updater/vault deadlines, atomic
+  post/object deletes, supervisor crash budget, safer test purge, DM parse
+  cache, feed local-media coalescing, migration 060 orphan cleanup.
+- UI: aligned chat/feed/server rows, @handles removed, server microcopy and
+  dead settings removed, comment preview on feed cards, no fullscreen on
+  expanded image click, compact Create Post with tags beside caption,
+  full-res profile posts, stretched card art, chat image without box,
+  cache viewers list local and main caches, Diagnostics auto-repair.
+
 ## Unreleased — the requests that were coded but never worked
 
 Every item below was requested, was already "implemented" in some form, and
