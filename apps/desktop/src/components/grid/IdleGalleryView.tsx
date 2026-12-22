@@ -491,10 +491,10 @@ export default function IdleGalleryView({
           break
         case 'backdrop': {
           const url = forwardUrlRef.current(img)
-          const target = (detail as { target?: string }).target === 'os' ? 'os' : 'app'
-          setBackground(url)
-          // Local keepsake -> OS wallpaper needs NO consent (it is this machine's
-  // own bytes, an explicit user action). The app tier is the in-app background.
+          const target = (detail as { target?: string }).target === 'app' ? 'app' : 'os'
+          // "Set as desktop" changes the OS wallpaper only; the app background
+          // changes only when the user explicitly chose the app tier.
+          if (target === 'app') setBackground(url)
           onSetWallpaper?.(url, target, img.kind === 'video' ? 'video/mp4' : undefined)
           break
         }

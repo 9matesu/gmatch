@@ -16,6 +16,8 @@ export interface MintTicket {
   id: string
   rarity: MintRarity
   source?: string
+  /** Source foe tags carried by a drop ticket (no gallery row required). */
+  tags?: string[]
   /** Random drop from `rollCardDrop`; absent on legacy deterministic mints. */
   drop?: CardDrop
 }

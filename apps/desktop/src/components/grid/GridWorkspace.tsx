@@ -442,17 +442,14 @@ export default function GridWorkspace({
         return false
       }
       const row = rowFor(ticket)
-      if (!row) {
-        toast('The source keepsake is no longer in your gallery — cannot forge this card.', 'error')
-        return false
-      }
+      const sourceTags = row?.tags ?? ticket.tags ?? []
       const identity = getCurrentIdentity()
       if (!identity) {
         toast('Sign in to forge a card — nothing was created.', 'error')
         return false
       }
-      const name = row.tags.find(Boolean)?.replace(/_/g, ' ') ?? 'Clicker find'
-      const tags = [...new Set([...row.tags, CLICKER_CARD_TAG])]
+      const name = sourceTags.find(Boolean)?.replace(/_/g, ' ') ?? ticket.drop?.name ?? 'Clicker find'
+      const tags = [...new Set([...sourceTags, CLICKER_CARD_TAG])]
       try {
         const file = await mediaUrlToCachedFile(ticket.source)
         // Dynamic import keeps the heavy forge graph out of the shell's boot.
@@ -566,11 +563,8 @@ export default function GridWorkspace({
         return
       }
       const row = rowFor(ticket)
-      if (!row) {
-        toast('The source keepsake is no longer in your gallery — cannot edit this card.', 'error')
-        return
-      }
-      const name = row.tags.find(Boolean)?.replace(/_/g, ' ') ?? 'Clicker find'
+      const sourceTags = row?.tags ?? ticket.tags ?? []
+      const name = sourceTags.find(Boolean)?.replace(/_/g, ' ') ?? ticket.drop?.name ?? 'Clicker find'
       // Mark the ticket busy on the SAME guard Accept uses, so Accept on this row
       // is disabled while the creator is open (Edit → Accept must not double-forge).
       forgingRef.current.add(ticket.id)
@@ -583,7 +577,7 @@ export default function GridWorkspace({
         onCloseForge?.(() => {
           if (editedTicketRef.current?.id === ticket.id) releaseEdit()
         }) ?? null
-      onCreateCard({ url: ticket.source, tags: row.tags, name, clicker: true, ticketId: ticket.id })
+      onCreateCard({ url: ticket.source, tags: sourceTags, name, clicker: true, ticketId: ticket.id })
       // The ticket stays until an identified creation confirms the card exists.
     },
     [rowFor, onCreateCard, onCloseForge, releaseEdit, toast],

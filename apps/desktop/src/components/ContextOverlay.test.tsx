@@ -72,15 +72,15 @@ describe('ContextOverlay Custom Context Menu', () => {
         }}
       />
     )
-    await userEvent.click(screen.getByText('Set as background'))
-    await userEvent.click(screen.getByText('Apply'))
-    expect(onSetWallpaper).toHaveBeenCalledWith('/api/objects/abc123', 'app', 'image/jpeg')
-
-    // Same menu, one parameter: switch the target and apply again.
-    await userEvent.click(screen.getByText('Set as background'))
-    await userEvent.selectOptions(screen.getByLabelText('Apply to'), 'os')
+    await userEvent.click(screen.getByText('Set as desktop'))
     await userEvent.click(screen.getByText('Apply'))
     expect(onSetWallpaper).toHaveBeenCalledWith('/api/objects/abc123', 'os', 'image/jpeg')
+
+    // Same menu, one parameter: switch the target and apply again.
+    await userEvent.click(screen.getByText('Set as desktop'))
+    await userEvent.selectOptions(screen.getByLabelText('Apply to'), 'app')
+    await userEvent.click(screen.getByText('Apply'))
+    expect(onSetWallpaper).toHaveBeenCalledWith('/api/objects/abc123', 'app', 'image/jpeg')
 
     // Avatars/icons opt out: no wallpaper entry at all.
     rerender(
@@ -90,7 +90,7 @@ describe('ContextOverlay Custom Context Menu', () => {
         contextMenu={{ x: 100, y: 100, type: 'media', data: { src: 'https://x/a.jpg', isVideo: false, noWallpaper: true } }}
       />
     )
-    expect(screen.queryByText('Set as background')).toBeNull()
+    expect(screen.queryByText('Set as desktop')).toBeNull()
   })
 
   it('offers wallpaper entries on keepsake item menus', async () => {

@@ -406,11 +406,11 @@ export default function GoonPanel({
         // ticket rides the usual Accept/Edit/Decline QTE.
         const drop = rollCardDrop()
         if (drop) {
-          useGame.getState().addGalleryImage(post.url, post.tags)
           onMint?.({
             id: `${post.id}:${before.clicks + 1}`,
             rarity: drop.rarity,
             source: post.url,
+            tags: post.tags,
             drop,
           })
         }
@@ -438,11 +438,11 @@ export default function GoonPanel({
       if (post) {
         const drop = rollCardDrop()
         if (drop) {
-          useGame.getState().addGalleryImage(post.url, post.tags)
           onMint?.({
             id: `${post.id}:${before.clicks + 1}`,
             rarity: drop.rarity,
             source: post.url,
+            tags: post.tags,
             drop,
           })
         }
@@ -502,9 +502,25 @@ export default function GoonPanel({
       })
     // Bytes for the next ~10 foes are already being fetched; decode the next
     // three here so the stage never swaps to an unpainted picture.
-    preloadNextFoes(queue.slice(0, 3).filter(Boolean))
     return () => { live = false }
-  }, [current, queue, showOffline, isMotion, setImageReady])
+  }, [current?.id, current?.url, showOffline, isMotion, setImageReady])
+
+  // Prefetch the upcoming foes separately: a queue top-up must never rerun
+  // the stage-load effect and clear imageReady for the current foe.
+  useEffect(() => {
+    preloadNextFoes(queue.slice(0, 3).filter(Boolean))
+  }, [queue])
+
+  // If the browser decoded the image before React attached onLoad (warm
+  // cache), mark the stage ready instead of staying at 0 damage forever.
+  useEffect(() => {
+    if (!shownUrl || showOffline || isMotion) return
+    const el = stageImgRef.current
+    if (el?.complete && el.naturalWidth > 0) {
+      setStageLoaded(true)
+      setImageReady(true)
+    }
+  }, [shownUrl, current?.id, showOffline, isMotion, setImageReady])
 
   // Hold-and-commit: a KO leaves the drained picture mounted with cleared HP
   // while the store parks the replacement. Decode it OFF stage, then swap in

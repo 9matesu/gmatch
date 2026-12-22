@@ -33,7 +33,7 @@ const GALLERY_ACTIONS: Array<{ id: GalleryActionId; label: string; icon: React.R
   { id: 'repost', label: 'Repost to feed', icon: <Repeat className="w-3.5 h-3.5" /> },
   { id: 'story', label: 'Add to story', icon: <Sparkles className="w-3.5 h-3.5" /> },
   { id: 'feature', label: 'Re-feature in the panel', icon: <RefreshCw className="w-3.5 h-3.5" /> },
-  { id: 'backdrop', label: 'Set as background', icon: <Monitor className="w-3.5 h-3.5" /> },
+  { id: 'backdrop', label: 'Set as desktop', icon: <Monitor className="w-3.5 h-3.5" /> },
   { id: 'delete', label: 'Delete keepsake', icon: <Trash2 className="w-3.5 h-3.5" />, danger: true },
 ];
 
@@ -149,17 +149,17 @@ export function MediaContextMenu({ ctx, onDismiss, toast, onRepostImage, onSetWa
   if (onSetWallpaper && !noWallpaper && !keepsakeId) {
     actions.push({
       id: 'background',
-      label: 'Set as background',
+      label: 'Set as desktop',
       separatorBefore: true,
       icon: <Monitor className="w-3.5 h-3.5" />,
       params: [{
         id: 'target',
         label: 'Apply to',
         type: 'select',
-        value: 'app',
+        value: 'os',
         options: [
-          { value: 'app', label: 'This app' },
           { value: 'os', label: 'Whole desktop' },
+          { value: 'app', label: 'This app' },
         ],
       }],
       run: ({ target }) => onSetWallpaper(wallpaperUrl, target === 'os' ? 'os' : 'app', wallpaperMime),
@@ -180,10 +180,10 @@ export function MediaContextMenu({ ctx, onDismiss, toast, onRepostImage, onSetWa
             id: 'target',
             label: 'Apply to',
             type: 'select',
-            value: 'app',
+            value: 'os',
             options: [
-              { value: 'app', label: 'This app' },
               { value: 'os', label: 'Whole desktop' },
+              { value: 'app', label: 'This app' },
             ],
           }],
           run: ({ target }) => requestGalleryAction({ action: 'backdrop', keepsakeId, target: target === 'os' ? 'os' : 'app' }),
