@@ -6,8 +6,6 @@ import { useCropper } from '../../hooks/useCropper';
 import { isCropableImage } from '../CropModal';
 import {
   X,
-  MapPin,
-  Tag,
   UploadCloud,
   Camera,
   FolderOpen,
@@ -28,7 +26,7 @@ import { isMediaVideo, isTwitterUrl, isVideoPageUrl, isVideoPost, resolveTwitter
 import { forgeMediaLocally } from '../../services/mediaForge';
 import { devFetchable } from '../../services/imageCache';
 import { Button, Input, Textarea } from '../../ui/kit';
-import { classes, CHROME, COLOR, FIELD, GAP, MOTION, PADDING, PADDING_X, PADDING_Y, RADIUS, TYPE, WEIGHT } from '../../ui/tokens';
+import { classes, CHROME, COLOR, GAP, MOTION, PADDING, PADDING_X, PADDING_Y, RADIUS, TYPE, WEIGHT } from '../../ui/tokens';
 
 /** One opaque plate for every media surface on the composer. The glass roles
  *  let the page show through a dialog; a media box must not (a half-loaded
@@ -79,7 +77,7 @@ export function CreatePostModal({
   const [mediaList, setMediaList] = useState<PostMediaItem[]>(() => initialMedia || []);
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
   const [caption, setCaption] = useState(initialCaption || '');
-  const [location, setLocation] = useState('');
+  const location = '';
   const [tags, setTags] = useState(initialTags || '');
   const [aspectRatio, setAspectRatio] = useState<'square' | 'portrait' | 'landscape'>('portrait');
   const [uploading, setUploading] = useState(false);
@@ -638,6 +636,17 @@ function addLinkToCaption(raw: string): void {
               </div>
   )
 
+  const tagsField = (
+    <Textarea
+      id="post-tags"
+      value={tags}
+      onChange={(e) => setTags(e.target.value)}
+      placeholder="Tags"
+      aria-label="Tags"
+      rows={1}
+    />
+  )
+
   const addFromPicker = () => void openMediaPicker().then((sel) => { if (sel) void takePickerSelection(sel); });
 
   /** One URL row, shared by the empty box and the "add more" row. */
@@ -752,9 +761,10 @@ function addLinkToCaption(raw: string): void {
           />
           {textMode ? (
             <div className="space-y-3">
-              <div className={`${OPAQUE_PLATE} p-4`}>
+              <div className={`${OPAQUE_PLATE} p-4 space-y-3`}>
                 <label className={`${TYPE.body} font-bold text-retro-body`} htmlFor="text-post-body">Your post</label>
-                <div className="mt-2">{captionField}</div>
+                <div>{captionField}</div>
+                {tagsField}
               </div>
               <Button variant="secondary" size="md" onClick={() => setTextMode(false)}>
                 <FolderOpen className="w-4 h-4" />
@@ -767,6 +777,8 @@ function addLinkToCaption(raw: string): void {
               <div className="space-y-3 md:order-2">
                 <label htmlFor="text-post-body" className={classes(TYPE.body, WEIGHT.bold, COLOR.fg)}>Caption</label>
                 {captionField}
+                <label htmlFor="post-tags" className={classes(TYPE.body, WEIGHT.bold, COLOR.fg)}>Tags</label>
+                {tagsField}
               </div>
             )}
             <div className="space-y-3 md:order-1">
@@ -981,32 +993,6 @@ function addLinkToCaption(raw: string): void {
 
 
 
-              {/* Location & Tags are post metadata; a story carries no text. */}
-              {mode !== 'story' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className={FIELD.compactShell}>
-                  <MapPin className="w-4 h-4 text-retro-muted shrink-0" />
-                  <Input
-                    type="text"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Location"
-                    bare
-                  />
-                </div>
-
-                <div className={FIELD.compactShell}>
-                  <Tag className="w-4 h-4 text-retro-muted shrink-0" />
-                  <Input
-                    type="text"
-                    value={tags}
-                    onChange={(e) => setTags(e.target.value)}
-                    placeholder="Tags"
-                    bare
-                  />
-                </div>
-              </div>
-              )}
             </div>
           )}
             </div>

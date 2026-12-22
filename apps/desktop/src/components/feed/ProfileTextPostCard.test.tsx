@@ -20,7 +20,7 @@ describe('ProfileTextPostCard', () => {
     const { container } = render(<ProfileTextPostCard post={post} />)
     expect(screen.getByTestId('profile-text-post')).toBeTruthy()
     expect(screen.getByText('Text Author')).toBeTruthy()
-    expect(screen.getByText(/@author-1/)).toBeTruthy()
+    expect(screen.queryByText(/@author-1/)).toBeNull()
     expect(screen.getByText(/First paragraph\./)).toBeTruthy()
     expect(screen.getByText(/Second paragraph with/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'https://example.com' })).toBeTruthy()
@@ -61,7 +61,7 @@ describe('ProfileTextPostCard', () => {
       <ProfileTextPostCard post={{ ...post, is_reposted: true, reposted_by: 'peer-1' }} />,
     )
     expect(screen.getByText(/Reposted by/)).toBeTruthy()
-    expect(screen.getByText(/@peer-1/)).toBeTruthy()
+    expect(screen.getByText(/peer-1/)).toBeTruthy()
     expect(container.querySelectorAll('[data-testid="profile-text-post"] p').length).toBe(2)
   })
 })

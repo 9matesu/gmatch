@@ -39,9 +39,32 @@ const MEDIA_EXT = /\.(jpe?g|png|gif|webp|mp4|webm)(?:[?#]|$)/i
  * @param {any} item
  * @returns {null | { id: string, url: string, tags: string[], rating: string, preview?: string, source_url?: string }}
  */
+function sourceUrl(value) {
+  if (typeof value === 'string') return value
+  if (!value || typeof value !== 'object') return ''
+  for (const k of ['url', 'src', 'link', 'source_url']) {
+    if (typeof value[k] === 'string' && value[k]) return value[k]
+  }
+  return ''
+}
+
+/** Full-size media URL from item.sources, preferring a video/large image over
+ *  the thumbnail. MediaSource shapes differ across mediaq sites, so this
+ *  accepts strings or objects with url/src/link. */
+function pickFullMedia(item) {
+  const sources = Array.isArray(item?.sources) ? item.sources : []
+  const urls = sources.map(sourceUrl).filter((u) => u && MEDIA_EXT.test(u))
+  if (urls.length === 0) return ''
+  const thumb = item.thumb_url || item.preview_url || ''
+  const nonThumb = urls.find((u) => u !== thumb && !/thumb/i.test(u)) || urls.find((u) => u !== thumb) || urls[0]
+  const video = nonThumb && /\.(mp4|webm)(?:[?#]|$)/i.test(nonThumb)
+  return { url: nonThumb, video: Boolean(video) }
+}
+
 function toBooruPost(item) {
   if (!item || typeof item !== 'object') return null
-  const url = item.thumb_url || item.preview_url
+  const full = pickFullMedia(item)
+  const url = full ? full.url : (item.thumb_url || item.preview_url)
   if (typeof url !== 'string' || !url || !MEDIA_EXT.test(url)) return null
   const site = typeof item.site === 'string' && item.site ? item.site : 'x'
   const id = item.id != null ? String(item.id) : Math.random().toString(36).slice(2, 10)
@@ -57,6 +80,7 @@ function toBooruPost(item) {
   const preview = item.preview_url || item.thumb_url
   if (typeof preview === 'string' && preview && preview !== url) post.preview = preview
   if (typeof item.page_url === 'string' && item.page_url) post.source_url = item.page_url
+  if (full?.video || /\.(mp4|webm)(?:[?#]|$)/i.test(url)) post.kind = 'video'
   return post
 }
 
@@ -70,6 +94,9 @@ function createMediaqProvider({ baseUrl, postJson, timeoutMs = SEARCH_TIMEOUT_MS
     id: 'mediaq',
     // A single POST — a fast-phase provider (races with local mirrors).
     kind: 'mediaq',
+    // Primary provider: tried before local mirrors, which remain the fallback
+    // when mediaq is absent, cooling, empty or slow.
+    primary: true,
     // One provider, two categories — never duplicated per category.
     capabilities: { categories: ['real', 'hentai'], tagSupport: 'unknown' },
     async fetch(variant, n, opts = {}) {

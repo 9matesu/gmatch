@@ -94,7 +94,6 @@ export function ProfilePostCard({
               autoPlay={false}
               playsInline
               hideUnavailable
-              thumb
               onMediaUnavailable={() => setDeadUrl(url)}
             />
           ) : video ? (
@@ -121,7 +120,7 @@ export function ProfilePostCard({
         {post.is_reposted && (
           <div className={classes('flex items-center', GAP[1.5], TYPE.caption, COLOR.muted, 'pb-2')}>
             <Repeat className={classes(ICON.sm, COLOR.fg)} />
-            <span>Reposted by <strong className={classes(WEIGHT.medium, COLOR.fg)}>@{post.reposted_by || 'Peer'}</strong></span>
+            <span>Reposted by <strong className={classes(WEIGHT.medium, COLOR.fg)}>{post.reposted_by || 'Peer'}</strong></span>
           </div>
         )}
 
@@ -157,7 +156,6 @@ export function ProfilePostCard({
               ) : (
                 <span className={classes('truncate', TYPE.body, WEIGHT.semibold, COLOR.fg)}>{post.author_name}</span>
               )}
-              <span className={classes(TYPE.caption, COLOR.muted)}>@{post.author_id.slice(0, 8)}</span>
               <PostTimestamp createdAt={post.created_at} className={classes(TYPE.caption, COLOR.muted)} />
             </div>
             <PostBody text={content.text} className="pt-2" />

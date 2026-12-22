@@ -30,6 +30,23 @@ test('toBooruPost drops extensionless thumbs and junk (never shows a broken tile
   assert.equal(toBooruPost({}), null)
 })
 
+test('toBooruPost prefers the full media source over the thumbnail', () => {
+  const p = toBooruPost(item({
+    sources: [
+      { url: 'https://img.rule34.xxx/thumb.jpg', kind: 'thumb' },
+      { url: 'https://img.rule34.xxx/full.webp', kind: 'image' },
+    ],
+  }))
+  assert.equal(p.url, 'https://img.rule34.xxx/full.webp')
+  assert.equal(p.preview, 'https://img.rule34.xxx/preview.jpg')
+  const v = toBooruPost(item({
+    kind: 'video',
+    sources: [{ url: 'https://cdn/p1.mp4' }],
+  }))
+  assert.equal(v.url, 'https://cdn/p1.mp4')
+  assert.equal(v.kind, 'video')
+})
+
 test('fetch builds sites from the allowed categories and maps items', async () => {
   const calls = []
   const postJson = async (url, body) => { calls.push({ url, body }); return { items: [item()] } }

@@ -70,7 +70,7 @@ export function MobileVirusOverlay({
               Your screen is locked
             </h1>
             <p className="text-xs text-danger-fg/80 truncate">
-              <strong>@{attackerName}</strong> used a hack from the store on you
+              <strong>{attackerName}</strong> used a hack from the store on you
             </p>
           </div>
         </div>

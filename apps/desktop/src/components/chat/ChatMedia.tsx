@@ -85,9 +85,8 @@ export function ChatAttachment({ url, objectId, mimeType, contentHash, identity 
         mimeType={mimeType}
         identity={identity}
         alt="Attached image"
-        className="max-w-64 sm:max-w-72 max-h-64 rounded-lg object-contain hover:opacity-90 transition-opacity"
-        videoClassName="max-w-64 sm:max-w-72 max-h-64 rounded-lg object-contain hover:opacity-90 transition-opacity"
-        thumb
+        className="block h-auto w-auto max-w-[min(72vw,280px)] max-h-[360px] rounded-lg object-contain hover:opacity-90 transition-opacity"
+        videoClassName="block h-auto w-auto max-w-[min(72vw,280px)] max-h-[360px] rounded-lg object-contain hover:opacity-90 transition-opacity"
         hideUnavailable
         onLoad={() => setReady(true)}
         onMediaUnavailable={() => setFailed(true)}

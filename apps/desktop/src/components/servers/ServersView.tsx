@@ -33,7 +33,7 @@ import type { WorldRowState } from './WorldRow'
 import { claimPendingHost } from '../../hooks/usePendingServerHost'
 import { SERVER_MARKER_KEY } from '../../firstRun/onboardingState'
 import { playPress } from '../../utils/sounds'
-import { resolveMediaUrl } from '../../utils/media'
+import { Avatar } from '../Avatar'
 import { CentralAdminPanel } from './CentralAdminPanel'
 import { subscribeApiBase } from '../../utils/api'
 import type { PeerRoster } from '../../utils/peerRoster'
@@ -336,7 +336,7 @@ export function ServersView({
       if (switchedAway()) return
 
       // Also query /api/users to populate all server members including offline members
-      const uRes = await orbitFetch('/api/users?limit=100', { method: 'GET' }, identity).catch(() => null)
+      const uRes = await orbitFetch('/api/users?limit=200&all=1', { method: 'GET' }, identity).catch(() => null)
       if (uRes && uRes.ok) {
         const uList = await uRes.json().catch(() => null)
         const rawUsers: Array<{ id: string; display_name?: string; pfp_url?: string; last_seen?: string | null; online?: boolean }> =
@@ -1358,11 +1358,6 @@ export function ServersView({
   /** The host form — handed to the Add server dialog so hosting has one door. */
   const hostForm = identity ? (
     <div className="space-y-3">
-      <p className={classes(TYPE.body, COLOR.muted)}>
-        This machine becomes the server: you are logged into it (and off the node
-        you were connected to) automatically, and you are its admin. Friends join
-        from the address below.
-      </p>
       <div className={classes('grid grid-cols-1 sm:grid-cols-2', GAP[3])}>
         <label className={FORM_LABEL}>
           Server name
@@ -1800,14 +1795,9 @@ export function ServersView({
                   </div>
                 </div>
 
-                {onlineUsers.length === 0 ? (
-                  <div className={classes(TYPE.body, COLOR.muted, 'py-3 text-center')}>
-                    No members online right now
-                  </div>
-                ) : (
+                {onlineUsers.length === 0 ? null : (
                   <div className={classes('grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3', GAP[2])}>
                     {onlineUsers.map((u) => {
-                      const initial = (u.display_name || u.id || '?').charAt(0).toUpperCase()
                       return (
                         <button
                           type="button"
@@ -1824,11 +1814,7 @@ export function ServersView({
                               RADIUS.pill, COLOR.surfaceRaised, COLOR.edgeSubtle,
                               TYPE.body, WEIGHT.bold, COLOR.muted,
                             )}>
-                              {u.pfp_url ? (
-                                <img src={resolveMediaUrl(u.pfp_url)} alt="" className="size-full object-cover" />
-                              ) : (
-                                <span>{initial}</span>
-                              )}
+                              <Avatar id={u.id} imageUrl={u.pfp_url} size={32} />
                               <span
                                 className={classes(
                                   'absolute bottom-0 right-0 size-2 ring-1 ring-retro-bg',
@@ -1873,14 +1859,9 @@ export function ServersView({
                   </div>
                 </div>
 
-                {offlineUsers.length === 0 ? (
-                  <div className={classes(TYPE.body, COLOR.muted, 'py-3 text-center')}>
-                    No offline members recorded
-                  </div>
-                ) : (
+                {offlineUsers.length === 0 ? null : (
                   <div className={classes('grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3', GAP[2])}>
                     {offlineUsers.map((u) => {
-                      const initial = (u.display_name || u.id || '?').charAt(0).toUpperCase()
                       return (
                         <button
                           type="button"
@@ -1898,11 +1879,7 @@ export function ServersView({
                               RADIUS.pill, COLOR.surfaceRaised, COLOR.edgeSubtle,
                               TYPE.body, WEIGHT.bold, COLOR.muted,
                             )}>
-                              {u.pfp_url ? (
-                                <img src={resolveMediaUrl(u.pfp_url)} alt="" className="size-full object-cover" />
-                              ) : (
-                                <span>{initial}</span>
-                              )}
+                              <Avatar id={u.id} imageUrl={u.pfp_url} size={32} />
                             </div>
                             <div className="min-w-0">
                               <div className={classes(
@@ -1933,15 +1910,6 @@ export function ServersView({
         ) : (
           /* BROWSE SERVERS VIEW */
           <section className="relative flex flex-col min-h-0 h-full overflow-hidden" aria-label="Server directory">
-            {!identity && (
-              <div className={classes(
-                COLOR.interactiveSoft, 'border-b shrink-0', COLOR.edgeSubtle,
-                PADDING_X[3], PADDING_Y[1.5], TYPE.body, COLOR.muted,
-              )}>
-                No account yet. One is created for you on the server you pick.
-              </div>
-            )}
-
             {/* ONE list: every server this client knows, the current one first.
                 A solid backing (not glass): a world list is data you read, and
                 the rows sit on it with clear contrast. */}

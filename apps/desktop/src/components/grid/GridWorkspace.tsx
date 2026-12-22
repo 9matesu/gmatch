@@ -927,7 +927,7 @@ export default function GridWorkspace({
       {/* The one-shot mint is a centered modal: it owns the screen for its
           5s window, then closes. It is NOT a sidebar row. */}
       <CardQte
-        tickets={tickets}
+        tickets={forgingIds.length > 0 ? [] : tickets}
         onAccept={handleAccept}
         onEdit={handleEdit}
         onDecline={handleDecline}

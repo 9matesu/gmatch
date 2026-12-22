@@ -264,7 +264,7 @@ describe('ServersView', () => {
     render(<ServersView identity={identity} toast={() => {}} />)
     const active = await screen.findByLabelText('Open World, current server')
     const activeRow = active.closest('li')!
-    expect(within(activeRow).getByText('Current')).toBeInTheDocument()
+    expect(within(activeRow).getByLabelText('Current')).toBeInTheDocument()
     expect(activeRow).toHaveAttribute('aria-current', 'true')
     expect(within(activeRow).getByText('1 online · 4 members')).toBeInTheDocument()
 
@@ -326,7 +326,7 @@ describe('ServersView', () => {
     render(<ServersView identity={identity} toast={() => {}} />)
     await screen.findByText('Ghost Node')
     const ghost = rowOf('Ghost Node')
-    expect(within(ghost).getByText('Unavailable')).toBeInTheDocument()
+    expect(within(ghost).getByLabelText('Unavailable')).toBeInTheDocument()
     expect(within(ghost).getByRole('button', { name: /connect to ghost node/i })).toBeDisabled()
   })
 
@@ -512,7 +512,7 @@ describe('ServersView', () => {
     })
     render(<ServersView identity={null as never} toast={() => {}} />)
     await screen.findByText('Alpha Node')
-    expect(screen.getByText(/no account yet/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no account yet/i)).toBeNull()
     expect(calls.some((c) => c.url.includes('/api/servers/dashboard'))).toBe(false)
     expect(calls.some((c) => c.url.includes('/api/servers/node'))).toBe(false)
   })

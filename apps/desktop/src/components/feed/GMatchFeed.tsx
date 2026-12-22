@@ -535,7 +535,6 @@ function GMatchFeedImpl({
       >
         {post.author_name || generateFallbackName(post.author_id)}
       </button>
-      <span className={`shrink-0 ${TYPE.body} text-retro-faint`}>@{post.author_id.slice(0, 8)}</span>
       <span className={`shrink-0 ${TYPE.body} text-retro-faint`} aria-hidden="true">·</span>
       <PostTimestamp createdAt={post.created_at} className={`shrink-0 ${TYPE.body} text-retro-faint`} />
     </div>
@@ -1583,7 +1582,7 @@ function GMatchFeedImpl({
                       {post.is_reposted && (
                         <div className={`flex items-center gap-1.5 pb-1 ${TYPE.body} text-retro-muted`}>
                           <Repeat className="w-3.5 h-3.5 text-retro-fg" />
-                          <span>Reposted by <strong className="text-retro-fg font-medium">@{post.reposted_by || 'Peer'}</strong></span>
+                          <span>Reposted by <strong className="text-retro-fg font-medium">{post.reposted_by || 'Peer'}</strong></span>
                         </div>
                       )}
                       {renderAuthorLine(post)}
@@ -1596,7 +1595,7 @@ function GMatchFeedImpl({
                     {post.is_reposted && (
                       <div className={`flex items-center gap-1.5 px-3 pt-2.5 ${TYPE.body} text-retro-muted`}>
                         <Repeat className="w-3.5 h-3.5 text-retro-fg" />
-                        <span>Reposted by <strong className="text-retro-fg font-medium">@{post.reposted_by || 'Peer'}</strong></span>
+                        <span>Reposted by <strong className="text-retro-fg font-medium">{post.reposted_by || 'Peer'}</strong></span>
                       </div>
                     )}
 
@@ -1612,7 +1611,7 @@ function GMatchFeedImpl({
 
                     {/* Written body — under the author line. */}
                     {content.text ? (
-                      <p className={`px-3 pt-1 pb-2 ${TYPE.body} leading-snug text-retro-body whitespace-pre-wrap break-words`}>
+                      <p className={`px-3 sm:px-4 pt-1 pb-2 ${TYPE.body} leading-snug text-retro-body whitespace-pre-wrap break-words`}>
                         <Linkify text={content.text} />
                       </p>
                     ) : null}
@@ -1623,13 +1622,13 @@ function GMatchFeedImpl({
                     the media so the whole tile reads as one object. */}
                 <div className={`px-3 sm:px-4 pt-2.5 pb-3 flex flex-col gap-2`}>
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
+                    <div className="-ml-2.5 flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => toggleLike(post)}
                         aria-label="Like post"
                         aria-pressed={isLiked}
-                        className="flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
+                        className="relative flex min-h-11 min-w-11 items-center justify-center p-1.5 rounded-md hover:bg-glass-w10 cursor-pointer transition-transform duration-150 active:scale-(--scale-press)"
                       >
                         <Heart
                           className={`w-4 h-4 transition-colors stroke-[1.75] ${isLiked ? 'text-danger-fg fill-danger' : 'text-retro-muted hover:text-retro-fg'
@@ -1656,7 +1655,7 @@ function GMatchFeedImpl({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="-mr-2.5 flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => toggleSave(post)}

@@ -103,6 +103,25 @@ describe('DiagnosticsSection', () => {
     expect(await screen.findByText(/fetch failed · unknown presence peers/)).toBeTruthy()
   })
 
+  it('auto-repairs a dead local node and an empty roster on Diagnose, never clearing cache', async () => {
+    let restarted = false
+    const d = makeDeps({
+      readServer: vi.fn(async () => ({ packaged: true, mode: 'host' as const, url: '' })),
+      health: vi.fn(async () => restarted
+        ? { ok: true, status: 200, body: { status: 'ok' } }
+        : { ok: false, status: null, body: null, error: 'fetch failed' }),
+      restartSidecar: vi.fn(async () => { restarted = true; return { ok: true } }),
+      countPeers: vi.fn(async () => 0),
+      repullRoster: vi.fn(async () => ({ peers: 2, via: 'online roster' })),
+    })
+    await renderPanel(d)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Diagnose' })) })
+    expect(d.restartSidecar).toHaveBeenCalledTimes(1)
+    expect(d.repullRoster).toHaveBeenCalledTimes(1)
+    expect(d.clearCache).not.toHaveBeenCalled()
+    expect(await screen.findByText(/auto-fix: local node restarted/i)).toBeTruthy()
+  })
+
   it('groups a structured summary in the console when DEV logging is enabled', () => {
     const group = vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {})
     const end = vi.spyOn(console, 'groupEnd').mockImplementation(() => {})

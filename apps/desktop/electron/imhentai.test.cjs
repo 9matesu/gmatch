@@ -23,7 +23,7 @@ const imh = createImhentaiSource({
   roundRobinPosts: (lists, limit) => lists.flat().slice(0, limit),
 })
 
-const { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTags, parseImhentaiGalleryPages } =
+const { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTags, parseImhentaiGalleryPages, parseImhentaiThumbPages, parseImhentaiFullImage } =
   imh._parsers
 
 // --- search page: thumb blocks carry the id and the cover -------------------
@@ -70,6 +70,18 @@ const { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTag
   assert.deepStrictEqual(bare, [{ url: 'https://imhentai.xxx/images/galleries/x/1.jpg', width: 0, height: 0 }])
   // The per-round cap holds.
   assert.strictEqual(parseImhentaiGalleryPages(html, 2).length, 2)
+}
+
+// --- new markup: `<n>t.jpg` thumbs and the /view/ page's full image ----------
+{
+  const gallery = `
+    <a href="/view/1796212/1/"><img data-src="https://m11.imhentai.xxx/033/abc/cover.jpg" /></a>
+    <a href="/view/1796212/1/"><img data-src="https://m11.imhentai.xxx/033/abc/1t.jpg" /></a>
+    <a href="/view/1796212/2/"><img data-src="https://m11.imhentai.xxx/033/abc/2t.jpg" /></a>
+    <a href="/view/1796212/3/"><img data-src="https://m11.imhentai.xxx/033/abc/3t.jpg" /></a>`
+  assert.deepStrictEqual(parseImhentaiThumbPages(gallery), [1, 2, 3])
+  const view = '<img id="gimg" class="preloader" src="https://m11.imhentai.xxx/033/abc/1.webp" alt="page 1" />'
+  assert.strictEqual(parseImhentaiFullImage(view), 'https://m11.imhentai.xxx/033/abc/1.webp')
 }
 
 // --- gallery tags: the gallery's own words, not the search key -------------

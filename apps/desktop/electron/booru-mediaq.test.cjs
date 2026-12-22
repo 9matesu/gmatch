@@ -18,11 +18,25 @@ function mqProvider(bodies, items) {
   })
 }
 
-test('mediaq is a fast-phase provider (a single POST, races with local mirrors)', () => {
+test('mediaq is a fast-phase primary provider', () => {
   assert.equal(FAST_PHASE.has('mediaq'), true)
 })
 
-test('a fast local mirror wins WITHOUT querying mediaq (no wasted request)', async () => {
+test('mediaq is tried first and wins when it answers', async () => {
+  const bodies = []
+  const mq = mqProvider(bodies, [mqItem({ tags: ['alpha'], thumb_url: 'https://img/mq.jpg' })])
+  let localCalled = false
+  const local = { id: 'tbib', kind: 'dapi', category: 'hentai', fetch: async () => { localCalled = true; return [ok('g1', ['alpha'])] } }
+  const fetchBooru = createFetchBooru({ sources: [local, mq], httpGet: async () => '' })
+
+  const r = await fetchBooru({ tags: 'alpha', limit: 10, allowReal: true, allowHentai: true })
+  assert.equal(r.source, 'mediaq')
+  assert.equal(r.ok, true)
+  assert.equal(bodies.length, 1)
+  assert.equal(localCalled, false)
+})
+
+test('when mediaq is empty, local mirrors answer as the fallback', async () => {
   const bodies = []
   const mq = mqProvider(bodies, [])
   const local = { id: 'tbib', kind: 'dapi', category: 'hentai', fetch: async () => [ok('g1', ['alpha'])] }
@@ -31,7 +45,7 @@ test('a fast local mirror wins WITHOUT querying mediaq (no wasted request)', asy
   const r = await fetchBooru({ tags: 'alpha', limit: 10, allowReal: true, allowHentai: true })
   assert.equal(r.source, 'tbib')
   assert.equal(r.ok, true)
-  assert.equal(bodies.length, 0, 'mediaq must not be queried when a local mirror answers first')
+  assert.ok(bodies.length >= 1)
 })
 
 test('when local mirrors are empty, mediaq answers with the hentai sites only', async () => {

@@ -400,7 +400,18 @@ async function cacheImage(url, tags) {
       // into a storm of full-index rewrites.
       const now = Date.now()
       hit.ts = now
-      if (now - (lastTouchSave.get(url) || 0) >= TOUCH_SAVE_MS) {
+      // A prefetch may have cached the bytes without tags; the first tagged
+      // view must attach them so the cache viewer can gate and show the row.
+      const incoming = Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : []
+      let tagsChanged = false
+      if (incoming.length > 0) {
+        const merged = [...new Set([...(hit.tags || []), ...incoming])].slice(0, 40)
+        if (merged.length !== (hit.tags || []).length) {
+          hit.tags = merged
+          tagsChanged = true
+        }
+      }
+      if (tagsChanged || now - (lastTouchSave.get(url) || 0) >= TOUCH_SAVE_MS) {
         lastTouchSave.set(url, now)
         saveIndex()
       }

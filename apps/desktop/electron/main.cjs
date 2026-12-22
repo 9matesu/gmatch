@@ -1389,13 +1389,27 @@ app.whenReady().then(async () => {
     // very next fetch, not after a stale source cooldown expires.
     onReady: () => { if (typeof fetchBooru.clearCooldown === 'function') fetchBooru.clearCooldown('mediaq') },
   })
-  // Start the mediaq sidecar if the one-shot setup suite has installed it. Off
-  // (installed=false) this is a cheap no-op; a failure leaves mediaq off, never
-  // blocks boot, and the feed still runs on local sources.
-  void mediaqInstaller
-    .mediaqStatus({ userData: app.getPath('userData') })
-    .then((st) => (st.bin ? mediaqSidecar.startMediaq({ mediaqBin: st.bin, onLog: (l) => mainLog('[mediaq] ' + l) }) : false))
-    .catch(() => false)
+  // Automatic media suite: if installed, start it; if not, install it once in
+  // the background and start it. Local mirrors stay the fallback while this
+  // runs or if it fails. Set GMATCH_MEDIAQ_AUTO=0 to opt out.
+  const mediaqReady = () => { if (typeof fetchBooru.clearCooldown === 'function') fetchBooru.clearCooldown('mediaq') }
+  void (async () => {
+    try {
+      const userData = app.getPath('userData')
+      let st = await mediaqInstaller.mediaqStatus({ userData })
+      if (!st.bin && process.env.GMATCH_MEDIAQ_AUTO !== '0') {
+        mainLog('[mediaq] not installed — installing in background')
+        const res = await mediaqInstaller.installMediaqSuite({ userData })
+        st = { bin: res && res.bin }
+      }
+      if (st.bin) {
+        await mediaqSidecar.startMediaq({ mediaqBin: st.bin, onLog: (l) => mainLog('[mediaq] ' + l) })
+        mediaqReady()
+      }
+    } catch (err) {
+      mainLog('[mediaq] auto setup failed: ' + String((err && err.message) || err))
+    }
+  })()
   // Secure KV + encrypted picture cache: handlers live in ./ipc/*.cjs (deps injected).
   registerSecureHandlers({ ipcMain, secureKV, secureAvailable })
   registerCacheHandlers({ ipcMain, imageCache })

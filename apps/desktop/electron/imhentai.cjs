@@ -183,6 +183,28 @@ function createImhentaiSource(deps) {
   return [{ url: src, width: 0, height: 0 }]
   }
   
+  /** New gallery markup: page thumbs `<n>t.ext` + `/view/<id>/<n>/` links. */
+  function parseImhentaiThumbPages(html) {
+    const out = []
+    if (!html || typeof html !== 'string') return out
+    const re = /data-src="([^"]+\/(\d+)t\.(?:jpg|jpeg|png|webp|gif|avif)(?:[?#][^"]*)?)"/gi
+    let m
+    while ((m = re.exec(html))) {
+      const n = Number(m[2])
+      if (Number.isFinite(n) && n >= 1 && !out.includes(n)) out.push(n)
+    }
+    out.sort((a, b) => a - b)
+    return out
+  }
+
+  /** Full page image URL from a /view/<id>/<n>/ page. */
+  function parseImhentaiFullImage(html) {
+    if (!html || typeof html !== 'string') return ''
+    const m = /<img[^>]+id=["']gimg["'][^>]*\bsrc=["']([^"']+)["']/i.exec(html)
+      || /<img[^>]+\bsrc=["']([^"']+\/\d+\.(?:jpg|jpeg|png|webp|gif|avif)(?:[?#][^"']*)?)["'][^>]*\bid=["']gimg["']/i.exec(html)
+    return m ? m[1] : ''
+  }
+
   // Galleries expanded per gallery-source round; lanes expanded in parallel.
   async function fetchImhentai(variant, n) {
   const key = redgifsWords(variant)
@@ -211,7 +233,31 @@ function createImhentaiSource(deps) {
   const sets = await mapLimit(entries, GALLERY_LANES, async ({ id, coverUrl }) => {
     try {
       const galleryBody = await imhGet(`${IMHENTAI_ROOT}/gallery/${encodeURIComponent(id)}/`, undefined, HTML_TIMEOUT_MS)
-      const pages = parseImhentaiGalleryPages(galleryBody, perGallery)
+      let pages = parseImhentaiGalleryPages(galleryBody, perGallery)
+      // New markup: the gallery page only carries `<n>t.jpg` thumbs and view
+      // links; the full page extension lives on the first /view/ page.
+      if (pages.length <= 1) {
+        const nums = parseImhentaiThumbPages(galleryBody)
+        if (nums.length > 0) {
+          try {
+            const viewBody = await imhGet(`${IMHENTAI_ROOT}/view/${encodeURIComponent(id)}/${nums[0]}/`, undefined, HTML_TIMEOUT_MS)
+            const full = parseImhentaiFullImage(viewBody)
+            if (full) {
+              const root = full.slice(0, full.lastIndexOf('/') + 1)
+              const ext = full.slice(full.lastIndexOf('.') + 1).split(/[?#]/)[0]
+              if (root && ext) {
+                pages = nums.slice(0, perGallery).map((num) => ({
+                  url: `${root}${num}.${ext}`,
+                  width: 0,
+                  height: 0,
+                }))
+              }
+            }
+          } catch {
+            /* fall back to cover thumb */
+          }
+        }
+      }
       const thumb = pages.length > 0 ? pages[0].url : coverUrl
       // Prefer the gallery's OWN tags: then the renderer gate can actually
       // verify relevance instead of trusting a stamp. Fall back to the search
@@ -247,7 +293,7 @@ function createImhentaiSource(deps) {
 
   return {
     fetch: fetchImhentai,
-    _parsers: { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTags, parseImhentaiGalleryPages },
+    _parsers: { parseImhentaiSearch, parseImhentaiSearchResults, parseImhentaiGalleryTags, parseImhentaiGalleryPages, parseImhentaiThumbPages, parseImhentaiFullImage },
   }
 }
 

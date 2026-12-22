@@ -224,7 +224,7 @@ export function FollowersFollowingModal({
               </h3>
               {isTargetMode && targetDisplayName && (
                 <p className={classes(TYPE.caption, COLOR.muted, 'truncate')}>
-                  @{targetDisplayName}
+                  {targetDisplayName}
                 </p>
               )}
             </div>
@@ -349,7 +349,7 @@ export function FollowersFollowingModal({
                   <div className="min-w-0 flex-1">
                     <div className={classes('flex items-center', GAP[1])}>
                       <span className={classes(TYPE.body, WEIGHT.bold, COLOR.fg, 'truncate hover:underline')}>
-                        @{user.display_name?.trim() || 'Unknown User'}
+                        {user.display_name?.trim() || 'Unknown User'}
                       </span>
                       {user.online && (
                         <span className={classes('w-1.5 h-1.5 shrink-0', RADIUS.pill, 'bg-success')} />

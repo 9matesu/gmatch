@@ -426,6 +426,14 @@ product path.
   answers, the install/start path clears mediaq's failure cooldown
   (`fetchBooru.clearCooldown`) so the very next clicker fetch uses it without a
   restart or a wait.
+  **mediaq is now primary and automatic (2026-12-22):** main installs it once
+  in the background when missing (`GMATCH_MEDIAQ_AUTO=0` opts out) and starts
+  the sidecar; `booruSources` tries a `primary` provider before local mirrors,
+  falling back to them when mediaq is cooling, absent, empty or slow. The
+  provider prefers a full media URL in `item.sources` over the thumbnail so a
+  gallery opens its real pages/video, not just the cover. The cache viewer in
+  Settings lists both IndexedDB objects and the main encrypted picture cache;
+  the clicker cache viewer no longer hides rows whose tags were never recorded.
 
 ### 6b. Feed/market queries (no hardcodes, clicker panel is the entry point)
 

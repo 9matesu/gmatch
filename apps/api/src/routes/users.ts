@@ -289,9 +289,11 @@ users.get('/', async (c) => {
     }
   })
 
-  // Filter out stale accounts (offline >24h)
+  // Filter out stale accounts (offline >24h) unless the caller asks for the
+  // full player history (Servers hub: every logged player, online or offline).
+  const includeAll = c.req.query('all') === '1'
   const STALE_CUTOFF = 24 * 60 * 60 * 1000
-  const staleFiltered = mapped.filter(u => {
+  const staleFiltered = includeAll ? mapped : mapped.filter(u => {
     if (u.id === orbitId) return true
     if (u.online || u.attention) return true
     if (!u.last_seen) return false

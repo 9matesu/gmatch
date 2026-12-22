@@ -96,13 +96,12 @@ export function ClickerCacheView({
   for (const p of [...past, ...queue]) remember(p.url, p.tags)
   for (const c of grid) remember(c.post.url, c.post.tags)
   for (const g of gallery) remember(g.url, g.tags)
-  // A cached row carries its own tags across restarts; fall back to a foe the
-  // session still holds. A row with NO known tags is hidden: after a ban (or a
-  // restart) the viewer must never re-serve a picture whose tags it cannot
-  // prove are safe.
+  // Gate on tags when they are known (persisted with the row or held by a
+  // current foe). Rows cached before tags were recorded still render; hiding
+  // them made the whole viewer read empty even though the bytes were local.
   const visible = items.filter((p) => {
     const tags = tagsByUrl.get(p.url) ?? p.tags
-    return !!tags && tags.length > 0 && !anyTagBlocked(tags)
+    return !tags || tags.length === 0 || !anyTagBlocked(tags)
   })
   const total = visible.reduce((n, p) => n + (p.bytes || 0), 0)
 

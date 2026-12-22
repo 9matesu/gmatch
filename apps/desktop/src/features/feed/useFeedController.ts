@@ -14,6 +14,7 @@ import {
   clearAllGoodFeeds, lastGoodFeed, readCachedFeed, rememberGoodFeed, writeCachedFeed,
 } from './feedSnapshotCache'
 import { PEER_ONLINE_EVENT } from '../../utils/p2pSwarm'
+import { OPERATION_LOG_CHANGED_EVENT } from '../../services/socialOperationLog'
 import { MEDIA_RETRY_EVENT } from '../../hooks/useObjectImage'
 import { listCachedPictures } from '../../services/imageCache'
 import { contentHashFromRef } from '../../utils/contentAddressedMedia'
@@ -443,6 +444,26 @@ export function useFeedController(input: FeedControllerInput): FeedController {
     return () => {
       cancelled = true
       if (livenessTimer.current) clearTimeout(livenessTimer.current)
+    }
+  }, [identity, load])
+
+  // Event-driven delivery: a peer post or interaction accepted into the
+  // durable operation log refreshes the timeline at once instead of waiting
+  // for the 10s liveness tick. Coalesced so a burst of operations is one read.
+  useEffect(() => {
+    if (!identity || typeof window === 'undefined') return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const onChange = () => {
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        void load()
+      }, 600)
+    }
+    window.addEventListener(OPERATION_LOG_CHANGED_EVENT, onChange)
+    return () => {
+      window.removeEventListener(OPERATION_LOG_CHANGED_EVENT, onChange)
+      if (timer) clearTimeout(timer)
     }
   }, [identity, load])
 

@@ -109,10 +109,8 @@ describe('answering a SWARM_HAVE', () => {
   }
 
   it('a HAVE retry refuses bytes that do not match the hash of the timed-out fetch', async () => {
-    // Let fire-and-forget persists from earlier tests settle before stubbing
-    // the vault, or they would call this test's put with their own bytes.
-    await new Promise((r) => setTimeout(r, 20))
     const realHash = await sha256HexBlob(new Blob(['the real object bytes']))
+    const attackerHash = await sha256HexBlob(new Blob(['attacker bytes']))
     const put = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('window', { gmatch: { vaultPutBytes: put } })
     setSwarmTransport(() => {})
@@ -128,7 +126,12 @@ describe('answering a SWARM_HAVE', () => {
     await new Promise((r) => setTimeout(r, 30))
 
     expect(hasLocalObject('have-hash')).toBe(false)
-    expect(put).not.toHaveBeenCalled()
+    // Neither the contracted hash nor the attacker's hash may be written. A
+    // leftover fire-and-forget persist from another test may still hit this
+    // stub with its own unrelated bytes, so filter by hash.
+    const written = put.mock.calls.map((c) => c[0])
+    expect(written).not.toContain(realHash)
+    expect(written).not.toContain(attackerHash)
     setSwarmTransport(null)
     vi.unstubAllGlobals()
   })

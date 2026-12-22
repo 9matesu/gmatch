@@ -129,11 +129,11 @@ describe('ClickerCacheView', () => {
     expect(screen.queryByLabelText('Save to gallery: https://x/banned.jpg')).toBeNull()
   })
 
-  it('hides a cached row whose tags cannot be proven safe', async () => {
+  it('shows a cached row with no recorded tags instead of hiding the whole cache', async () => {
     mockedList.mockResolvedValue([{ ...pic('https://x/unknown.jpg'), tags: [] }])
     render(<ClickerCacheView />)
-    await waitFor(() => expect(screen.getByText('Temporary picture cache (0)')).toBeTruthy())
-    expect(screen.queryByLabelText('Save to gallery: https://x/unknown.jpg')).toBeNull()
+    await waitFor(() => expect(screen.getByText('Temporary picture cache (1)')).toBeTruthy())
+    expect(screen.getByLabelText('Save to gallery: https://x/unknown.jpg')).toBeTruthy()
   })
 
   it('keeps a legal cached tag that merely contains a banned substring', async () => {

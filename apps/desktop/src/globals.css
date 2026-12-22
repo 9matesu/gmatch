@@ -744,11 +744,21 @@
    card, frame and art together); two opposite tilts read as the art moving
    inverse to the border. The foil shine still tracks the pointer. */
 .tcg-art-window [data-card-art],
-.tcg-art-window [data-card-art] > div {
+.tcg-art-window [data-card-art] > div,
+.tcg-art-window [data-card-art] > div > div {
   width: 100%;
   height: 100%;
+  max-width: none;
   margin: 0;
   transform: none !important;
+}
+.tcg-art-window [data-card-art] img,
+.tcg-art-window [data-card-art] video {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
 }
 
 .tcg-rarity-chip {

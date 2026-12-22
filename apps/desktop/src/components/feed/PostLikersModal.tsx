@@ -188,9 +188,7 @@ export function PostLikersModal({
                       <span className="text-xs font-semibold text-retro-fg truncate group-hover:underline">
                         {liker.display_name}
                       </span>
-                      <span className="text-2xs text-retro-muted font-mono truncate">
-                        @{liker.user_id.slice(0, 14)}...
-                      </span>
+
                     </div>
                   </div>
                   <span className="text-xs font-medium text-retro-muted group-hover:text-retro-fg shrink-0 transition-colors px-2 py-1 rounded bg-glass-w06">

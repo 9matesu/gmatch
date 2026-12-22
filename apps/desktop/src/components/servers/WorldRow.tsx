@@ -151,7 +151,7 @@ export function WorldRow({
           />
         </span>
         <span className="min-w-0 flex-1">
-          <span className={classes('flex min-w-0 items-baseline', GAP[2])}>
+          <span className={classes('flex min-w-0 items-center', GAP[1.5])}>
             <span className={classes('truncate', TYPE.sub, WEIGHT.semibold, COLOR.fg, COLOR.hoverAccent, TRANSITION.micro)}>
               {server.name}
             </span>
@@ -159,9 +159,10 @@ export function WorldRow({
               <span
                 data-testid="verified-chip"
                 title="Verified identity"
-                className={classes('flex shrink-0 items-center uppercase', GAP[1], TYPE.caption, TRACKING.wider, STATUS.success)}
+                aria-label="Verified identity"
+                className={classes('flex shrink-0 items-center justify-center', STATUS.success)}
               >
-                <ShieldCheck className={ICON.sm} aria-hidden /> Verified
+                <ShieldCheck className={ICON.sm} aria-hidden />
               </span>
             )}
             {state.kind && (
@@ -169,11 +170,13 @@ export function WorldRow({
             )}
             {status && (
               <span
-                data-testid={status === 'Connecting' ? `connecting-${server.id}` : undefined}
-                className={classes('flex shrink-0 items-center uppercase', GAP[1], TYPE.caption, TRACKING.wider, STATUS_TONE[status])}
+                data-testid={status === 'Connecting' ? `connecting-${server.id}` : `status-${server.id}`}
+                title={status}
+                aria-label={status}
+                className={classes('flex shrink-0 items-center justify-center', STATUS_TONE[status])}
               >
                 {status === 'Connecting' && <Loader2 className={classes(ICON.sm, 'animate-spin')} aria-hidden />}
-                {status}
+                {status !== 'Connecting' && <span className={classes('size-2 rounded-full', DOT[status])} aria-hidden />}
               </span>
             )}
             {!!server.password_required && (
@@ -243,11 +246,6 @@ export function WorldRow({
       )}
 
       <div className={classes(BROWSER_COLUMNS.actions, GAP[1])}>
-        {!current && (
-          <span aria-hidden className={classes('hidden uppercase', TYPE.caption, TRACKING.wider, COLOR.muted, 'sm:inline')}>
-            join
-          </span>
-        )}
         <div className="relative">
           <button
             type="button"

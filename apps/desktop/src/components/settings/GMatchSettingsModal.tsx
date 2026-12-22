@@ -7,6 +7,7 @@ import type { OrbitIdentity } from '@orbit/crypto';
 import { playPress, playMsgReceive } from '../../utils/sounds';
 import { LegalCenter } from '../../components/LegalCenter';
 import { vaultStats, vaultClear } from '../../services/vault';
+import { nameFor, signedNameFor } from '../../game/nameDirectory';
 
 /** Vault disk usage line (desktop bridge only). */
 function VaultUsage() {
@@ -454,7 +455,7 @@ export function GMatchSettingsModal({
                 {identity?.orbitId?.substring(0, 1).toUpperCase() || 'U'}
               </div>
               <div className="min-w-0">
-                <span className="text-xs font-medium block truncate">{identity?.orbitId ? `@${identity.orbitId.substring(0, 8)}` : 'Guest'}</span>
+                <span className="text-xs font-medium block truncate">{identity?.orbitId ? (nameFor(identity.orbitId) || signedNameFor(identity.orbitId) || 'Account') : 'Guest'}</span>
                 <span className="text-2xs text-retro-online">Online</span>
               </div>
             </div>

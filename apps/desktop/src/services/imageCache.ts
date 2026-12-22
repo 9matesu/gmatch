@@ -147,8 +147,12 @@ export async function resolveImage(url: string, tags?: readonly string[]): Promi
   if (!url) return url
   destroyLegacyIdb()
   const known = resolvedCache.get(url)
-  if (known) return known
   const b = bridge()
+  if (known) {
+    // Attach the foe's tags even when the bytes were prefetched untagged.
+    if (tags && tags.length > 0 && b?.cacheImage) void b.cacheImage(url, [...tags]).catch(() => {})
+    return known
+  }
   if (b?.cacheImage) {
     try {
       const res = tags ? await b.cacheImage(url, [...tags]) : await b.cacheImage(url)

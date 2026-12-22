@@ -73,7 +73,7 @@ describe('CreatePostModal layout', () => {
     expect(screen.queryByText(/images and video, up to/i)).toBeNull();
   });
 
-  it('uses compact metadata placeholders once media is attached', () => {
+  it('has no location box and places tags beside the caption at the same text size', () => {
     render(
       <CreatePostModal
         identity={identity}
@@ -82,8 +82,10 @@ describe('CreatePostModal layout', () => {
         initialMedia={[{ id: 'm1', previewUrl: 'blob:preview' }]}
       />,
     );
-    expect(screen.getByPlaceholderText('Location')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Tags')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Location')).toBeNull();
+    const tags = screen.getByPlaceholderText('Tags');
+    const body = screen.getByPlaceholderText(/write a caption/i);
+    expect(tags.className).toBe(body.className);
   });
 
   it('opens the media stage at a portrait 4:5 ratio', () => {

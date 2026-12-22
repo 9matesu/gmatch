@@ -435,7 +435,7 @@ export function UserProfileModal({
 
             {/* Name & ID */}
             <div className="space-y-1">
-              <h3 className={`${TYPE.sub} font-semibold text-retro-fg`}>@{displayName}</h3>
+              <h3 className={`${TYPE.sub} font-semibold text-retro-fg`}>{displayName}</h3>
               <div className={`flex items-center gap-2 ${TYPE.body} text-retro-muted font-mono`}>
                 <span className="truncate max-w-[220px]">{user.id}</span>
                 <button

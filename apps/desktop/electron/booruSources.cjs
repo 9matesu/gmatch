@@ -236,13 +236,24 @@ function createFetchBooru({ sources, httpGet, cache, blocked = () => false, dead
 
     const rotate = (arr) => arr.map((_, i) => arr[(rrIndex + i) % arr.length])
 
-    // Phase 1: cheap single-request sources. Phase 2: the multi-fetch HTML
-    // scrapers, and only if phase 1 found nothing AND budget remains.
+    // Primary provider (mediaq) first, alone, with local mirrors as fallback
+    // when it is cooling, absent, empty or slow.
     const live = pool.filter((s) => !isCooling(s.id))
-    const fast = rotate(live.filter((s) => FAST_PHASE.has(s.kind)))
-    const slow = rotate(live.filter((s) => !FAST_PHASE.has(s.kind)))
+    const primary = rotate(live.filter((s) => s.primary === true))
+    const locals = live.filter((s) => s.primary !== true)
+    let { posts: winner, meta } = { posts: null, meta: null }
+    if (primary.length > 0 && Date.now() < deadline) {
+      const first = await runPhase(primary)
+      winner = first.posts
+      meta = first.meta
+    }
 
-    let { posts: winner, meta } = await runPhase(fast)
+    // Phase 1: cheap single-request local sources. Phase 2: the multi-fetch
+    // HTML scrapers, and only if phase 1 found nothing AND budget remains.
+    const fast = rotate(locals.filter((s) => FAST_PHASE.has(s.kind)))
+    const slow = rotate(locals.filter((s) => !FAST_PHASE.has(s.kind)))
+
+    if (!winner) ({ posts: winner, meta } = await runPhase(fast))
     if (!winner && slow.length > 0 && Date.now() < deadline) {
       usedSlow = true
       // Scrapers legitimately take longer (gallery crawls): a wider soft

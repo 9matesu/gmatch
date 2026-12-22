@@ -127,7 +127,7 @@ describe('UserProfileModal presence sync', () => {
       />
     );
     expect(screen.queryByText('@User')).toBeNull();
-    expect(screen.getByText(`@${generateFallbackName('u-ph-1')}`)).toBeInTheDocument();
+    expect(screen.getByText(generateFallbackName('u-ph-1'))).toBeInTheDocument();
   });
 
   it('refuses a server-minted User_<hex> placeholder the same way', () => {
@@ -138,11 +138,11 @@ describe('UserProfileModal presence sync', () => {
       />
     );
     expect(screen.queryByText('@User_1da964')).toBeNull();
-    expect(screen.getByText(`@${generateFallbackName('u-ph-2')}`)).toBeInTheDocument();
+    expect(screen.getByText(generateFallbackName('u-ph-2'))).toBeInTheDocument();
   });
 
   it('keeps a real display name as-is', () => {
     render(<UserProfileModal user={baseUser} onClose={() => {}} />);
-    expect(screen.getByText('@Test User')).toBeInTheDocument();
+    expect(screen.getByText('Test User')).toBeInTheDocument();
   });
 });

@@ -66,7 +66,7 @@ describe('FollowersFollowingModal (local-first profile lists)', () => {
     state.edges.followers = new Set(['peer-1'])
     renderModal()
 
-    await waitFor(() => expect(screen.getByText('@Kenny')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Kenny')).toBeInTheDocument())
     expect(screen.getByText('1 Followers')).toBeInTheDocument()
   })
 
@@ -84,7 +84,7 @@ describe('FollowersFollowingModal (local-first profile lists)', () => {
     const props = renderModal({ followingIds: [], onToggleFollow: vi.fn() })
 
     fireEvent.click(screen.getByText('1 Following'))
-    await waitFor(() => expect(screen.getByText('@Dana')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Dana')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('Follow'))
     expect(props.onToggleFollow).toHaveBeenCalledWith('peer-2')
@@ -94,7 +94,7 @@ describe('FollowersFollowingModal (local-first profile lists)', () => {
     nodeRows([{ id: 'peer-1', display_name: 'Kenny' }])
     renderModal({ followingIds: ['peer-1'], onToggleFollow: vi.fn() })
 
-    await waitFor(() => expect(screen.getByText('@Kenny')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Kenny')).toBeInTheDocument())
     expect(screen.getByText('Following')).toBeInTheDocument()
   })
 })

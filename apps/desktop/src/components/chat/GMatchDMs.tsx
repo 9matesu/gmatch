@@ -1295,7 +1295,7 @@ export function GMatchDMs({
                             title={`${mentions} mention${mentions === 1 ? '' : 's'}`}
                             className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-retro-accent text-retro-accent-text text-2xs font-semibold flex items-center justify-center tabular-nums"
                           >
-                            @{mentions}
+                            {mentions}
                           </span>
                         ) : unread > 0 ? (
                           <span
@@ -1592,14 +1592,13 @@ export function GMatchDMs({
                       )}
                       <div className={`flex flex-col max-w-[86%] sm:max-w-[76%] ${isOwn ? 'items-end' : 'items-start'}`}>
                         {!isOwn && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-2xs ml-2 mb-0.5 select-text"
-                          onClick={() => onOpenProfile?.(first.senderId)}
-                            >
-                          {senderName}
-</Button>
+                          <button
+                            type="button"
+                            className="ml-2 mb-0.5 text-left text-2xs leading-tight text-retro-muted hover:text-retro-fg select-text cursor-pointer"
+                            onClick={() => onOpenProfile?.(first.senderId)}
+                          >
+                            {senderName}
+                          </button>
                         )}
                         {block.map((msg) => {
                           const replyTarget = findMessage(msg.replyToId);
@@ -1699,7 +1698,7 @@ export function GMatchDMs({
                                     }}
                                     aria-label="Open image viewer"
                                     title="Open image viewer"
-                                    className={classes(BUTTON_FEEDBACK, '-mx-1 -mt-1 mb-1.5 rounded-md overflow-hidden block', COLOR.canvas, msg.text ? '' : 'mb-0')}
+                                    className={classes(BUTTON_FEEDBACK, '-mx-1 -mt-1 mb-1.5 rounded-lg overflow-hidden block bg-transparent p-0', msg.text ? '' : 'mb-0')}
                                   >
                                     <ChatAttachment
                                       url={msg.attachmentUrl}

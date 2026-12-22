@@ -314,21 +314,59 @@ export function DiagnosticsSection({
   }
 
   const diagnose = async (): Promise<WorkResult> => {
-    const [server, base, health, peers, metrics] = await Promise.all([
+    const [server, base, health0, peers0, metrics] = await Promise.all([
       deps.readServer(),
       Promise.resolve(deps.getApiBase()),
       deps.health(deps.getApiBase()),
       deps.countPeers(),
       Promise.resolve(deps.metrics()),
     ])
+    let health = health0
+    let peers = peers0
+    const repairs: string[] = []
+
+    // Safe auto-repairs: restart a dead local node, re-probe/reconnect a
+    // client pointer, re-pull the roster. Clearing the media cache is NEVER
+    // automatic (the Clear cache button owns that).
+    if (!health.ok) {
+      if (!server || server.mode === 'host') {
+        try {
+          await deps.restartSidecar()
+          health = await deps.health(base)
+          repairs.push(health.ok ? 'local node restarted' : 'local node restart did not answer')
+        } catch (e) {
+          repairs.push(`local node restart failed: ${failure(e)}`)
+        }
+      }
+      if (!health.ok && server?.mode === 'client') {
+        try {
+          await deps.reconnect(base)
+          health = await deps.health(base)
+          repairs.push(health.ok ? 'node reconnected' : 'node reconnect did not answer')
+        } catch (e) {
+          repairs.push(`node reconnect failed: ${failure(e)}`)
+        }
+      }
+    }
+    if (peers === null || peers === 0) {
+      try {
+        const r = await deps.repullRoster()
+        peers = r.peers
+        repairs.push(`roster re-pulled (${r.peers ?? 0})`)
+      } catch (e) {
+        repairs.push(`roster re-pull failed: ${failure(e)}`)
+      }
+    }
+
     const report: DiagnosticsSummary = { at: Date.now(), base, server, health, peers, metrics }
     const counters = metrics?.counters
     const metricBits = counters
       ? `media ${counters['media.hit'] ?? 0} hit / ${counters['media.miss'] ?? 0} miss · swarm ${counters['swarm.ask'] ?? 0} asks · ${counters['http.404'] ?? 0} 404s`
       : 'metrics unavailable'
+    const repaired = repairs.length ? ` · auto-fix: ${repairs.join('; ')}` : ''
     return {
       status: health.ok ? 'ok' : 'error',
-      message: `${healthLabel(health)} · ${peers ?? 'unknown'} presence peers · ${metricBits}`,
+      message: `${healthLabel(health0)} · ${peers0 ?? 'unknown'} presence peers · ${metricBits}${repaired}`,
       summary: report,
     }
   }

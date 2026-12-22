@@ -568,7 +568,7 @@ export function GMatchProfile({
             {profileTab === 'reposts' && renderPostGrid(repostPosts, 'No reposts yet')}
     
             {profileTab === 'cards' && (
-              <div className={classes('grid grid-cols-2 sm:grid-cols-3', GAP[2])}>
+              <div className={classes('grid grid-cols-3 sm:grid-cols-4', GAP[2])}>
                 {cards.slice(0, 12).map((card) => {
                   const value = Number((card as { value?: number }).value ?? (card as { gacha_downloads_count?: number }).gacha_downloads_count ?? 0)
                   const isVid = videoCardIds.has(card.id)
@@ -576,7 +576,7 @@ export function GMatchProfile({
                     <button
                       key={card.id}
                       type="button"
-                      className="block w-full cursor-pointer border-0 bg-transparent p-0 text-left"
+                      className="mx-auto block w-full max-w-[170px] cursor-pointer border-0 bg-transparent p-0 text-left"
                       aria-label={`Open card ${(card as { caption?: string }).caption || (card as { display_name?: string }).display_name || card.id}`}
                       onClick={() => openCardDetail(card)}
                     >
