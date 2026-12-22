@@ -399,6 +399,22 @@ export class RendezvousDO extends DurableObject<Env> {
   }
 }
 
+// Small per-isolate abuse guard: anonymous mail writes and polling can burn
+// the free daily request budget fast. 300 requests/min per IP is far above a
+// normal client (presence + mail + directory) and blocks scripted floods.
+const rate = new Map<string, { window: number; count: number }>()
+const RATE_LIMIT = 300
+function allowRequest(ip: string, now: number): boolean {
+  if (rate.size > 4096) rate.clear()
+  const entry = rate.get(ip)
+  if (!entry || now - entry.window >= 60_000) {
+    rate.set(ip, { window: now, count: 1 })
+    return true
+  }
+  entry.count += 1
+  return entry.count <= RATE_LIMIT
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -412,8 +428,26 @@ export default {
         },
       })
     }
+    const ip = request.headers.get('cf-connecting-ip') || 'anonymous'
+    if (!allowRequest(ip, Date.now())) {
+      return reply({ error: 'rate limited' }, 429)
+    }
+    const url = new URL(request.url)
     const id = env.RENDEZVOUS_DO.idFromName('global')
     const stub = env.RENDEZVOUS_DO.get(id)
+    // Directory reads are polled by every client/node; cache for 30s at the
+    // edge so they do not each become a Durable Object request.
+    if (request.method === 'GET' && url.pathname === '/api/servers' && typeof caches !== 'undefined') {
+      const cache = (caches as unknown as { default: Cache }).default
+      const hit = await cache.match(request)
+      if (hit) return hit
+      const res = await stub.fetch(request)
+      const headers = new Headers(res.headers)
+      headers.set('Cache-Control', 'public, max-age=30')
+      const out = new Response(res.body, { status: res.status, headers })
+      try { await cache.put(request, out.clone()) } catch { /* cache unavailable */ }
+      return out
+    }
     return stub.fetch(request)
   },
 }

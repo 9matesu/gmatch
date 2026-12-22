@@ -75,6 +75,7 @@ interface Props {
       action: string,
       payload: unknown,
       senderName?: string,
+      id?: string,
     ) => Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
   };
 }
@@ -87,6 +88,9 @@ interface DominationTarget {
   online?: boolean;
   last_seen?: string | null;
   consents?: Record<string, boolean>;
+  /** Peer discovered via signed presence/roster (another node): no local
+   *  consent map, so the mesh path is used and the receiver's gate decides. */
+  meshOnly?: boolean;
 }
 
 /** Every consent key the server stores. Presets spread over this base so a
@@ -243,6 +247,24 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
     window.addEventListener('gmatch:domination-receipt', onReceipt);
     return () => window.removeEventListener('gmatch:domination-receipt', onReceipt);
   }, []);
+  // A peer that was offline when a mesh effect was sent may come online later:
+  // re-offer pending rows with the SAME id (receiver dedupes) so an offline
+  // target is not stuck on "sent" forever.
+  useEffect(() => {
+    if (!mesh || !identity) return
+    const onPeerOnline = () => {
+      for (const row of meshOutgoing) {
+        if (row.status !== 'sent' && row.status !== 'failed') continue
+        void mesh.send(row.victim_id || '', row.action, row.payload, ownDisplayName() || undefined, row.id)
+          .then((r) => {
+            if (r.ok) return
+          })
+          .catch(() => {})
+      }
+    }
+    window.addEventListener('orbit-peer-online', onPeerOnline)
+    return () => window.removeEventListener('orbit-peer-online', onPeerOnline)
+  }, [mesh, identity, meshOutgoing])
   const [historyState, setHistoryState] = useState<LoadState>('idle');
   const [historyPane, setHistoryPane] = useState<'incoming' | 'outgoing'>('outgoing');
   const [actionModal, setActionModal] = useState<{ action: string; title: string } | null>(null);
@@ -271,6 +293,28 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
         const name = (t.displayName || '').trim();
         return Boolean(name) && !isDefaultPeerName(name) && t.enabled === true && t.online === true;
       });
+      // Cross-node peers are absent from the local node's target table. If
+      // they are addressable on the mesh, offer them here; their own client
+      // enforces consent and returns a declined receipt when not allowed.
+      if (mesh) {
+        const seen = new Set(list.map((t) => t.id));
+        for (const u of allUsers) {
+          const id = (u as { orbitId?: string; id?: string }).orbitId || u.id;
+          if (!id || id === identity.orbitId || seen.has(id)) continue;
+          if (!mesh.peerKnown(id)) continue;
+          const name = String(u.display_name || '').trim();
+          if (!name || isDefaultPeerName(name)) continue;
+          list.push({
+            id,
+            displayName: name,
+            pfpUrl: u.pfp_url,
+            enabled: true,
+            online: true,
+            meshOnly: true,
+          });
+          seen.add(id);
+        }
+      }
       setTargets(list);
       setSelectedTarget((prev) => {
         if (!prev) return list[0] || null;
@@ -286,7 +330,7 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
     } catch {
       setTargetsState('error');
     }
-  }, [identity, settings.pcDominationEnabled, update]);
+  }, [identity, settings.pcDominationEnabled, update, allUsers, mesh]);
 
   useEffect(() => {
     loadTargets();
@@ -378,13 +422,14 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
     // Mesh-first (Fase 5/6): peer mesh-addressable + consented => sealed
     // courier send, no server in the path. Anything else (unknown keys,
     // mesh throw) falls through to the server trigger route below.
-    if (mesh && mesh.peerKnown(selectedTarget.id) && consented) {
+    if (mesh && mesh.peerKnown(selectedTarget.id) && (consented || selectedTarget.meshOnly === true)) {
       try {
         const r = await mesh.send(selectedTarget.id, action, payload, ownDisplayName() || undefined);
         if (r.ok) {
           setMeshOutgoing((prev) => [
             {
               id: r.id,
+              victim_id: selectedTarget.id,
               action,
               payload,
               victim_name: selectedTarget.displayName,
@@ -395,6 +440,11 @@ export function PCDominationTab({ identity, allUsers, profilePics, points, toast
             ...prev,
           ]);
           toastFn(`${label} sent to ${selectedTarget.displayName}. Receipt shows in Outbox.`, 'success');
+          setSending(null);
+          return;
+        }
+        if (selectedTarget.meshOnly) {
+          toastFn(`Could not reach ${selectedTarget.displayName} over the mesh.`, 'error');
           setSending(null);
           return;
         }

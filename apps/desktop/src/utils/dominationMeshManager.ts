@@ -83,6 +83,7 @@ export class DominationMeshManager {
     action: string,
     payload: unknown,
     senderName?: string,
+    idOverride?: string,
   ): Promise<
     | { ok: true; id: string }
     | { ok: false; reason: 'no-keys' | 'unknown-action' | 'invalid-payload' }
@@ -92,7 +93,7 @@ export class DominationMeshManager {
     if (!keys) return { ok: false, reason: 'no-keys' };
     const checked = validateDomPayload(action, payload);
     if (!checked.ok) return { ok: false, reason: 'invalid-payload' };
-    const id = newDomId();
+    const id = idOverride || newDomId();
     await this.deps.mail.send(
       encodeDomRequest({
         id,

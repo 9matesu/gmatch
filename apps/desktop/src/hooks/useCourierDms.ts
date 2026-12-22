@@ -475,9 +475,9 @@ export function useCourierDms(identity: OrbitIdentity | null, deps: CourierDeps 
    *  Null when the peer has no known keys — the caller falls back to the
    *  server route; the mesh never fires blind. */
   const meshSend = useCallback(
-    async (targetOrbitId: string, action: string, payload: unknown, senderName?: string) => {
+    async (targetOrbitId: string, action: string, payload: unknown, senderName?: string, id?: string) => {
       if (!domMgrRef.current) return { ok: false as const, reason: 'not-ready' as const };
-      return domMgrRef.current.sendEffect(targetOrbitId, action, payload, senderName);
+      return domMgrRef.current.sendEffect(targetOrbitId, action, payload, senderName, id);
     },
     [],
   )
